@@ -7,7 +7,12 @@ pub linear struct Gpu {
     priv adapter: bgpu.Adapter
     priv device: bgpu.Device
     priv report: AdapterReport
+    /// What times a pass on the GPU, if the adapter can: see [[Gpu.begin]].
+    priv clock: Option<PassClock>
 }
+
+/// Two timestamps, the buffer they are resolved into and the one they are read from.
+@derive(Copy) priv struct PassClock { set: bgpu.QuerySet, resolved: bgpu.Buffer, staging: bgpu.Buffer }
 
 /// Opens the Vulkan adapter. Mistakes in later calls are kept for [[Gpu.check]] instead of stopping the program.
 pub fn Gpu.open(options: Options = Options {}) -> Gpu needs { Host } fails { Error } {
@@ -26,13 +31,22 @@ fn Gpu.finish(move instance: bgpu.Instance, move adapter: bgpu.Adapter) -> Gpu n
         instance.close()
         fail e
     } }
-    let device = try { adapter.request_device()? } catch { bgpu.Error { kind, message } => {
+    // Timestamps are asked for when the adapter has them; nothing else needs a feature.
+    let timed = adapter.features().contains(bgpu_types.Features.TIMESTAMP_QUERY)
+    let device = try { adapter.request_device(.{ required_features: if timed { bgpu_types.Features.TIMESTAMP_QUERY } else { bgpu_types.Features {} } })? } catch { bgpu.Error { kind, message } => {
         adapter.close()
         instance.close()
         fail Error { kind: kind_of(kind), message }
     } }
     device.keep_errors()
-    Gpu { instance, adapter, device, report }
+    let clock: Option<PassClock> = if timed {
+        .Some(PassClock {
+            set: device.create_query_set(.{ label: "pulse pass clock", ty: .Timestamp, count: 2 }),
+            resolved: device.create_buffer(label: "pulse pass clock", size: 16, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC),
+            staging: device.create_buffer(label: "pulse pass clock readback", size: 16, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ),
+        })
+    } else { .None }
+    Gpu { instance, adapter, device, report, clock }
 }
 
 pub fn Gpu.close(move g: Gpu) needs { Host } {
@@ -107,6 +121,8 @@ pub struct PipelineOptions {
     pub blend: Blend = .Opaque
     /// Triangles seen from behind are left out. The front is the side from which the corners go counter-clockwise.
     pub cull_back: bool = true
+    /// The front of a triangle is the side that shows it clockwise: for meshes drawn mirrored.
+    pub front_cw: bool = false
 }
 
 /// A shader with a vertex stage `vs_main` and a fragment stage `fs_main`, ready to draw on targets of one format.
@@ -144,7 +160,7 @@ pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format, options
     let raw = g.device.create_render_pipeline(
         label: name.clone(), vertex: .{ module: module, entry_point: "vs_main", buffers },
         fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format.raw, blend: blend })] }),
-        primitive: .{ front_face: .Ccw, cull_mode: if options.cull_back { .Some(bgpu_types.Face.Back) } else { .None } },
+        primitive: .{ front_face: if options.front_cw { .Cw } else { .Ccw }, cull_mode: if options.cull_back { .Some(bgpu_types.Face.Back) } else { .None } },
         depth_stencil: .Some(depth_stencil),
     )
     try { g.check()? } catch { Error { message, .. } => fail Error { kind: .Shader, message: "$name: $message" } }
@@ -232,21 +248,24 @@ pub linear struct Pass {
     priv pass: bgpu.RenderPass
     /// How many draws were recorded.
     pub draws: u32
+    priv timed: bool
 }
 
-/// Starts a pass that first fills the target with `clear`: linear red, green, blue and alpha.
-pub fn Gpu.begin(g: Gpu, target: Target, clear: [f64; 4]) -> Pass needs { Host } {
-    g.begin_on(g.device.create_view(target.texture), g.device.create_view(target.depth), clear)
+/// Starts a pass that first fills the target with `clear`: linear red, green, blue and alpha. A `timed` pass is
+/// measured on the GPU, for [[Gpu.pass_ns]].
+pub fn Gpu.begin(g: Gpu, target: Target, clear: [f64; 4], timed: bool = false) -> Pass needs { Host } {
+    g.begin_on(g.device.create_view(target.texture), g.device.create_view(target.depth), clear, timed)
 }
 
-fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, depth: bgpu.TextureView, clear: [f64; 4]) -> Pass needs { Host } {
+fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, depth: bgpu.TextureView, clear: [f64; 4], timed: bool = false) -> Pass needs { Host } {
     let encoder = g.device.create_command_encoder()
     let pass = encoder.begin_render_pass(
         color_attachments: [.Some(.{ view: on, ops: .{ load: .Clear(.{ r: clear[0], g: clear[1], b: clear[2], a: clear[3] }) } })],
         // Cleared to the far plane. Nothing reads the depth afterwards.
         depth_stencil_attachment: .Some(.{ view: depth, depth_ops: .Some(.{ load: .Clear(1.0), store: .Discard }) }),
+        timestamp_writes: if timed && g.clock is .Some(c) { .Some(.{ query_set: c.set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }) } else { .None },
     )
-    Pass { encoder, pass, draws: 0 }
+    Pass { encoder, pass, draws: 0, timed }
 }
 
 pub fn Pass.bind(mut p: Pass, pipeline: Pipeline) { p.pass.set_pipeline(pipeline.raw) }
@@ -277,9 +296,25 @@ pub fn Pass.draw_instanced(mut p: Pass, vertices: u32, b: InstanceBuffer, count:
 
 /// Ends the pass and hands it to the GPU.
 pub fn Pass.submit(move p: Pass, g: Gpu) needs { Host } {
-    let Pass { encoder, pass, .. } = move p
+    let Pass { encoder, pass, timed, .. } = move p
     pass.end(mut encoder)
+    if timed && g.clock is .Some(c) {
+        encoder.resolve_query_set(c.set, 0..2, c.resolved, 0)
+        encoder.copy_buffer_to_buffer(c.resolved, 0, c.staging, 0, .Some(16))
+    }
     let _ = g.device.submit([encoder.finish()])
+}
+
+/// How long the GPU worked on the last timed pass that was submitted, in nanoseconds: from the start of the pass
+/// to its end, by the GPU's own clock. Waits for the pass. `.None` if the adapter has no timestamp queries.
+pub fn Gpu.pass_ns(g: Gpu) -> Option<u64> needs { Host } fails { Error } {
+    let .Some(c) = g.clock else { return .None }
+    let b = try { g.device.read_buffer(c.staging)? } catch { bgpu.Error { kind, message } => fail Error { kind: kind_of(kind), message } }
+    let ticks: [u64; 2] = [0, 0]
+    for i in 0..16 { ticks[i / 8] |= b[i].to_u64() << (8 * (i % 8)) }
+    // A clock that ran backwards has measured nothing.
+    if ticks[1] < ticks[0] { return .None }
+    .Some(((ticks[1] - ticks[0]).to_f64() * g.device.get_timestamp_period().to_f64()).to_u64())
 }
 
 /// Waits until the GPU has finished everything that was submitted. For timing; drawing does not need it.

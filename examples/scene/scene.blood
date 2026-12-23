@@ -38,13 +38,16 @@ impl pulse.App for Viewer {
     fn new(scene: pulse.Scene) -> Viewer {
         let world = pulse.World { ambient: AMBIENT, clear: BACKGROUND }
         let _ = world.add_scene(scene, SHADER, 0, pulse.TextureId { index: scene.textures.len().to_u32() })
+        // The camera looks at the middle of the scene from where all of it is in view.
+        let (middle, radius) = scene.ball()
+        let distance = radius * 2.2
         let camera = world.spawn("camera")
-        world.lenses.push(pulse.Lens { entity: camera })
+        world.lenses.push(pulse.Lens { entity: camera, near: distance / 100.0, far: distance * 10.0 })
         let sun = world.spawn("sun")
         world.suns.push(pulse.Sun { entity: sun, color: SUN })
         let textures = scene.textures.clone()
         textures.push(pulse.Texture.solid("white", [255, 255, 255, 255]))
-        let v = Viewer { world, meshes: scene.meshes.clone(), textures, camera, sun, orbit: pulse.Orbit { target: math.Vec3.new(0.0, 0.9, 0.0), yaw: 0.5, pitch: 0.3, distance: 7.0 }, light: math.Vec2.new(-0.4, 0.8) }
+        let v = Viewer { world, meshes: scene.meshes.clone(), textures, camera, sun, orbit: pulse.Orbit { target: middle, yaw: 0.5, pitch: 0.3, distance }, light: math.Vec2.new(-0.4, 0.8) }
         // Tick 0 already shows the camera and the light where they start.
         orbit(mut v, pulse.Step { tick: 0 })
         light(mut v, pulse.Step { tick: 0 })

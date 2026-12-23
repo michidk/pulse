@@ -50,7 +50,7 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M3: textures the right way up, sRGB in, linear lighting, sRGB out | `scene.pixels`, `scene.orientation_negative_control`, `scene.negative_control` | pass: the four quarters of the sign are within 6 of 255 of `texture × (ambient + light × n·l)` computed on the CPU, at the pixels where the camera projects them; asking for an upside-down texture, or leaving out the draws, fails all four |
 | M3: camera and light through public controls | `scene.camera`, `scene.camera_moves`, `scene.light`, `scene.light_moves` | pass: with `Input.orbit` the sign is where the turned camera puts it; with `Input.light` turned by π it shows ambient light only; both pictures fail the checks of the unturned state |
 | M3: a second GLB without renderer changes | `scene.second_asset` | pass: `assets/second.glb` (interleaved buffer, 8- and 32-bit indices, no hierarchy) loads and draws |
-| M3: malformed and unsupported input | `just test` (`pkg/gltf/gltf_tests.blood`); `build/pulse inspect scene --asset README.md` | pass: cut-short files, non-GLB bytes, broken JSON, a required extension (named in the message), an accessor past its buffer, references to nothing, a loop in the nodes and glTF 1.0 are each refused with the right kind; the CLI exits 1 with the message on stderr |
+| M3: malformed and unsupported input | `just test` (`pkg/gltf/gltf_tests.blood`); `build/pulse inspect scene --asset README.md` | pass: cut-short files, non-GLB bytes, broken JSON, a required extension (named in the message), an accessor past its buffer, references to nothing, a loop in the nodes, glTF 1.0, sparse accessors, external buffers and images, strips, whole-number texture coordinates, a second set of them, blended materials, WebP images and broken JPEG bytes are each refused with the right kind; the CLI exits 1 with the message on stderr |
 | M3: validation and window | `scene.validation`, `scene.window` | pass |
 | M3: entity parents, scene to world, lens and sun | `just test` (`pkg/pulse/app_tests.blood`) | pass |
 | M4: warm and cool light under a dark sky | `just verify`, checks `particles.pixels`, `particles.repeatable`, `particles.negative_control` | pass: at tick 240, 64,546 pixels glow, 21,405 warm and 14,618 cool; the fixed seed gives identical pixels twice; without the instanced draw nothing glows |
@@ -64,7 +64,9 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | Physics: bodies fall, rest and repeat | `just test` (`pkg/physics`) | pass: a crate dropped from 2 m rests at a height of 0.5; the same bodies and steps give bit-equal poses |
 | Physics: Rapier's poses reach the pixels | `crates.poses`, `crates.poses_negative_control` | pass: five crates show their colors where Rapier has them at ticks 0, 20 and 240; the picture at tick 240 fails all 5 checks of the poses at tick 0 |
 | Physics: the demo | `crates.pixels`, `crates.validation`, `crates.window` | pass: the ball moves crates by more than 0.3 m, the picture is the same twice, 22 draws for 22 bodies |
-| Unit tests | `just test` | 34 of 34 pass |
+| M3: mirrored and two-sided parts, a camera that frames any scene | `just test` (`pkg/pulse`, `pkg/gltf`) | pass |
+| M4: the pass is timed by the GPU's clock | `just test` (`pkg/gpu`), with validation on; `just bench` | pass: two timestamps in order, nothing reported by the validation layers |
+| Unit tests | `just test` | 39 of 39 pass |
 | Acceptance checks | `just verify` | 43 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
 
@@ -76,14 +78,14 @@ The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `
 25.2.8, in the container on a VM with 8 shared virtual CPUs. 120 frames after 10 of warmup, 800 × 600 off screen.
 Milliseconds as p50 / p95.
 
-| Particles | Layout | Update | Extract | Upload | Submit | Wait | Frame |
-|---|---|---|---|---|---|---|---|
-| 1,000 | records | 0.007 / 0.020 | 0.020 / 0.052 | 0.036 / 0.056 | 0.094 / 0.142 | 2.678 / 3.915 | 2.844 / 4.117 |
-| 1,000 | columns | 0.004 / 0.011 | 0.020 / 0.039 | 0.026 / 0.043 | 0.074 / 0.120 | 2.358 / 2.816 | 2.501 / 2.940 |
-| 10,000 | records | 0.061 / 0.101 | 0.150 / 0.216 | 0.088 / 0.124 | 0.132 / 0.179 | 12.512 / 19.296 | 12.989 / 19.783 |
-| 10,000 | columns | 0.035 / 0.067 | 0.146 / 0.229 | 0.073 / 0.110 | 0.119 / 0.161 | 10.434 / 14.155 | 10.822 / 14.543 |
-| 100,000 | records | 0.570 / 0.642 | 1.275 / 1.846 | 0.320 / 0.462 | 0.132 / 0.176 | 79.138 / 99.167 | 81.232 / 102.331 |
-| 100,000 | columns | 0.286 / 0.411 | 1.339 / 2.448 | 0.318 / 0.514 | 0.134 / 0.195 | 75.721 / 108.603 | 78.089 / 112.209 |
+| Particles | Layout | Update | Extract | Upload | Submit | Wait | GPU pass | Frame |
+|---|---|---|---|---|---|---|---|---|
+| 1,000 | records | 0.006 / 0.018 | 0.017 / 0.045 | 0.024 / 0.050 | 0.071 / 0.143 | 2.482 / 3.667 | 2.297 / 3.424 | 2.608 / 3.893 |
+| 1,000 | columns | 0.004 / 0.006 | 0.018 / 0.044 | 0.026 / 0.049 | 0.071 / 0.127 | 2.503 / 3.317 | 2.311 / 2.958 | 2.648 / 3.478 |
+| 10,000 | records | 0.056 / 0.067 | 0.123 / 0.183 | 0.065 / 0.095 | 0.106 / 0.170 | 9.179 / 11.818 | 8.926 / 11.527 | 9.557 / 12.328 |
+| 10,000 | columns | 0.034 / 0.050 | 0.131 / 0.208 | 0.066 / 0.097 | 0.109 / 0.149 | 9.120 / 11.353 | 8.860 / 11.069 | 9.526 / 11.712 |
+| 100,000 | records | 0.554 / 0.641 | 1.132 / 1.510 | 0.292 / 0.350 | 0.118 / 0.161 | 60.923 / 73.574 | 60.284 / 72.954 | 62.695 / 75.471 |
+| 100,000 | columns | 0.255 / 0.340 | 1.237 / 1.955 | 0.289 / 0.355 | 0.124 / 0.180 | 60.048 / 70.920 | 59.531 / 70.335 | 61.928 / 72.865 |
 
 What these numbers are, and are not:
 
@@ -91,8 +93,9 @@ What these numbers are, and are not:
   and it is nearly all of the frame. No hardware GPU has run this.
 - **One run.** Nothing was repeated, the machine is shared, and the 1,000-particle rows are near the noise of the
   clock (see the p95 of the columns row). Read ratios, not digits.
-- **Time on the GPU is not measured.** `gpu_ms` is `null`: no timestamp queries.
-- **What holds on this machine:** the update is 1.7 to 2.0 times as fast in columns at 10,000 and 100,000 particles;
+- **`GPU pass` is the adapter's own clock** (timestamp queries at the start and the end of the pass). Here the
+  adapter is a CPU, so it is CPU time too, a little less than `wait`. On a hardware GPU it would be time on the GPU.
+- **What holds on this machine:** the update is 1.6 to 2.2 times as fast in columns at 10,000 and 100,000 particles;
   extraction (the instance record of each particle written in place) costs two to five times the update and is about
   the same from either layout; upload and submission are small. Both layouts ended with the same checksum at every
   count. Writing the records in place instead of pushing each float made extraction about 2.7 times as fast.
@@ -109,10 +112,15 @@ What these numbers are, and are not:
 - **Keys in the window.** Pause, step, reset and orbit are tested on the simulation, not by pressing keys: nothing
   sends key events under Xvfb.
 - **Frame pacing.** `just run` follows the clock with whole ticks; no test measures it.
-- **glTF files from other tools.** Only the two fixtures written by `tools/make_assets.py` have been loaded. No file
-  exported from Blender or taken from the Khronos sample assets has been tried, and no fuzzing was done.
-- **Each refusal of the glTF reader.** Unit tests cover eight kinds of bad input. Sparse accessors, external buffers,
-  non-PNG images, non-opaque materials, strips and integer texture coordinates are refused in code that no test runs.
+- **glTF files from other tools, by hand only.** 23 models of the Khronos glTF Sample Assets were loaded once with
+  `just inspect`, and 12 of them drawn and looked at (Duck, DamagedHelmet, CesiumMilkTruck, Fox, Lantern, Avocado,
+  BrainStem, BoxVertexColors, and the Orientation, TextureCoordinate and NegativeScale tests): all were right, without
+  their vertex colors, animations and non-color textures. `AlphaBlendModeTest` is refused for its blended materials. The models are not in the repository, so no
+  test repeats this. Nothing exported from Blender was tried, and no fuzzing was done.
+- **JPEG textures and mirrored nodes in pixels.** Both were seen to be right in the Khronos models. The automated
+  tests cover only the flags (`mirrored`, `two_sided`) and the refusal of broken JPEG bytes.
+- **Refusals no test runs:** fans, points and lines (strips are tested), data URIs, and an accessor without a
+  buffer view.
 - **Particles in a window.** The window check shows 20 frames; nobody moved a pointer or pressed 1, 2, 3. The same
   input reaches the simulation in the checks, through `pulse.Input`.
 - **Frame intervals on a display.** The benchmark draws off screen; presentation and vertical sync were not timed.
@@ -141,6 +149,5 @@ What these numbers are, and are not:
 The four milestones and the physics integration are done. What would make the claims stronger, most useful first:
 
 1. Run `just verify` and `just bench` on a hardware Vulkan GPU, and on a real display.
-2. Load glTF files from other tools (Blender, the Khronos sample assets) and add tests for the refusals no test runs.
-3. Wire timestamp queries so that the benchmark reports time on the GPU.
-4. Physics: collision events and bodies that come and go, when a demo needs them.
+2. Load glTF files exported from Blender, and read vertex colors and sampler settings.
+3. Physics: collision events and bodies that come and go, when a demo needs them.

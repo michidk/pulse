@@ -44,6 +44,8 @@ namespace pulse
     pub depth: bool = true
     /// Faces seen from behind are left out.
     pub cull_back: bool = true
+    /// The mesh is drawn mirrored (its transform turns it inside out), so its triangles wind the other way.
+    pub mirrored: bool = false
     /// A draw that is not opaque is still hidden by what is nearer when `depth` is set, but hides nothing itself.
     pub blend: Blend = .Opaque
 }

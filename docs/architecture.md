@@ -104,9 +104,9 @@ Pulse reads binary glTF 2.0 (`.glb`) with everything inside the file.
 
 | | |
 |---|---|
-| Read | The selected scene, or the first. The node tree, with a matrix or translation, rotation and scale. Triangle lists with or without indices (8, 16 or 32 bit). `POSITION`, `NORMAL`, `TEXCOORD_0` as floats, at any stride. The base color factor. Base color textures that are PNG files in the GLB. |
+| Read | The selected scene, or the first. The node tree, with a matrix or translation, rotation and scale. Triangle lists with or without indices (8, 16 or 32 bit). `POSITION`, `NORMAL`, `TEXCOORD_0` as floats, at any stride. The base color factor and `doubleSided`. Base color textures that are PNG or JPEG files in the GLB. A node that mirrors its mesh (a negative scale) is drawn with its triangles wound the other way. |
 | Made up | Without `NORMAL`, each triangle gets its own flat normal, as glTF asks. Without a texture, a white pixel. |
-| Refused, with the reason | Any `extensionsRequired`. External buffers and images, and data URIs. Sparse accessors. Points, lines, strips and fans. Texture coordinates stored as whole numbers, or a second set. `alphaMode` other than `OPAQUE`. Images that are not PNG. |
+| Refused, with the reason | Any `extensionsRequired`. External buffers and images, and data URIs. Sparse accessors. Points, lines, strips and fans. Texture coordinates stored as whole numbers, or a second set. `alphaMode` other than `OPAQUE`. Images that are neither PNG nor JPEG. |
 | Ignored | Animations, skins, morph targets, cameras and lights of the file, vertex colors, samplers, and every texture but the base color. |
 
 Every reference is checked before it is followed: accessor, buffer view, mesh, material, texture, image, node and
@@ -144,7 +144,7 @@ keeps exactly its own color until the depth test is turned off.
 `pulse bench particles` runs the real path, not a copy of it: the example's `move` system, its `frame`, the renderer's
 `prepare`, and a pass on an 800 × 600 off-screen target, with a wait for the GPU after each frame so that frames
 cannot pile up. Each part is timed with the monotonic clock and reported as p50, p95 and mean; every frame's numbers
-go to a CSV file. Time on the GPU itself is not measured: timestamp queries are not wired, and `gpu_ms` is `null`.
+go to a CSV file. Where the adapter has timestamp queries, `pulse.gpu` asks for them and the pass is also timed by the GPU's own clock (`gpu` in each run, `gpu_ms` over all of them); without them both are `null`. On a software adapter that clock still measures a CPU.
 
 The two layouts are `Vec<Particle>` and `Particle.SoA` from `@derive(std.SoA)`, updated by two functions with the
 same arithmetic in the same order. The run fails unless both end with the same checksum over the bits of every

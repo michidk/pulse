@@ -139,3 +139,21 @@ test "every triangle of the sphere with an area is counter-clockwise seen from o
     }
     assert faces == 6 * 12 * 2 - 24
 }
+
+test "a scene is held by its ball, and a mirrored or two-sided part is drawn that way" {
+    assert Scene {}.ball() == (math.Vec3.ZERO, 1.0)
+    let scene = Scene {
+        meshes: [Mesh.cube(1.0, [math.Vec3.ONE; 6])], surfaces: [Surface { name: "leaf", two_sided: true }],
+        nodes: [
+            Node { name: "a", local: math.Mat4.from_translation(math.Vec3.new(10.0, 0.0, 0.0)), parts: [Part { mesh: 0 }] },
+            Node { name: "b", parent: .Some(0), local: math.Mat4.from_scale(math.Vec3.new(-3.0, 1.0, 1.0)), parts: [Part { mesh: 0, surface: .Some(0) }] },
+        ],
+    }
+    // The cube has sides of 2. The second, three times as wide, reaches from x = 7 to 13.
+    let (middle, radius) = scene.ball()
+    assert middle.distance(math.Vec3.new(10.0, 0.0, 0.0)) < 0.0001 && (radius - math.Vec3.new(3.0, 1.0, 1.0).length()).abs() < 0.0001
+    let w = World {}
+    let _ = w.add_scene(scene, "s.wgsl", 0, TextureId { index: 0 })
+    let draws = w.frame(1.0).draws
+    assert !draws[0].material.mirrored && draws[0].material.cull_back && draws[1].material.mirrored && !draws[1].material.cull_back
+}

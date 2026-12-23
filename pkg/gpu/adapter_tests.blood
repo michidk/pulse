@@ -33,3 +33,19 @@ test "an 800-pixel row is copied at 3,328 bytes and stripped to 3,200" {
     for i in 0..512 { padded.push(if i % 256 < 8 { 7 } else { 0 }) }
     assert strip_rows(padded, 2, 2) == [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
 }
+
+/// Needs a Vulkan driver with timestamp queries: run it inside `tools/bl`, where lavapipe has them.
+test "a timed pass is measured by the GPU's clock, with validation on" {
+    provide { std.Unsafe } { provide { Driver, std.Log.Null } {
+        let gpu = Gpu.open(Options { validation: true }) catch { Error { message, .. } => return std.test.fail_msg(message) }
+        defer gpu.close()
+        let target = gpu.create_target(64, 64)
+        let pass = gpu.begin(target, [0.0, 0.0, 0.0, 1.0], true)
+        pass.submit(gpu)
+        let ns = gpu.pass_ns() catch { Error { message, .. } => return std.test.fail_msg(message) }
+        // More than nothing and less than ten seconds: the two timestamps are real and in order.
+        assert ns is .Some(n) && n > 0 && n < 10_000_000_000
+        let clean = try { gpu.check()?; true } catch { Error { .. } => false }
+        assert clean
+    } }
+}

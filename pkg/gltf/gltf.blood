@@ -2,7 +2,7 @@
 ///
 /// What is read: the selected scene (or the first), its tree of nodes with a matrix or translation, rotation and
 /// scale, triangle primitives with or without indices, `POSITION`, `NORMAL` and `TEXCOORD_0` as floats, the base
-/// color factor, and base color textures that are PNG files inside the GLB. Without normals, faces are flat.
+/// color factor, `doubleSided`, and base color textures that are PNG or JPEG files inside the GLB. Without normals, faces are flat.
 ///
 /// What is refused, with the reason: any required extension, external files and data URIs, sparse accessors, points,
 /// lines, strips and fans, texture coordinates that are not floats or not set 0, and materials that are not opaque.
@@ -223,11 +223,11 @@ priv fn textures_of(d: Doc, bytes: [u8]) -> Vec<pulse.Texture> fails { Error } {
         let me = "image $i"
         let .Some(view_index) = reference(images[i], "bufferView", me, "bufferViews", views.len())? else { fail unsupported("$me is an external file or a data URI: pack textures into the .glb") }
         let kind = if get(images[i], "mimeType") is .Some(t) { t.as_str() ?? "" } else { "" }
-        if kind != "image/png" { fail unsupported("$me is '$kind': only image/png is read, so convert the texture to PNG") }
+        if kind != "image/png" && kind != "image/jpeg" { fail unsupported("$me is '$kind': only image/png and image/jpeg are read, so convert the texture") }
         let at = uint(views[view_index], "byteOffset", me)? ?? 0
         let len = uint(views[view_index], "byteLength", me)? ?? 0
         if at + len > d.bin_len { fail invalid("$me ends at byte ${at + len}, and the binary chunk has only ${d.bin_len}") }
-        let picture = image.decode(bytes[d.bin_at + at..d.bin_at + at + len], image.Caps.default()) catch { _ => fail invalid("$me cannot be decoded as a PNG") }
+        let picture = image.decode(bytes[d.bin_at + at..d.bin_at + at + len], image.Caps.default()) catch { _ => fail invalid("$me cannot be decoded as $kind") }
         out.push(pulse.Texture { name: name_of(images[i], me), width: picture.w, height: picture.h, pixels: picture.pixels })
     }
     out
@@ -239,7 +239,7 @@ priv fn surfaces_of(d: Doc, images: u64) -> Vec<pulse.Surface> fails { Error } {
     let materials = items(d.root, "materials")?
     for i in 0..materials.len() {
         let me = "material $i"
-        let surface = pulse.Surface { name: name_of(materials[i], me) }
+        let surface = pulse.Surface { name: name_of(materials[i], me), two_sided: get(materials[i], "doubleSided") is .Some(b) && b.as_bool() == .Some(true) }
         let mode = if get(materials[i], "alphaMode") is .Some(m) { m.as_str() ?? "" } else { "OPAQUE" }
         if mode != "OPAQUE" { fail unsupported("$me has alphaMode '$mode': only opaque materials are read") }
         if get(materials[i], "pbrMetallicRoughness") is .Some(pbr) {
@@ -247,7 +247,7 @@ priv fn surfaces_of(d: Doc, images: u64) -> Vec<pulse.Surface> fails { Error } {
             if get(pbr, "baseColorTexture") is .Some(info) {
                 if (uint(info, "texCoord", me)? ?? 0) != 0 { fail unsupported("the base color texture of $me uses a second set of texture coordinates: only TEXCOORD_0 is read") }
                 let .Some(t) = reference(info, "index", "the base color texture of $me", "textures", textures.len())? else { fail invalid("the base color texture of $me has no index") }
-                let .Some(source) = reference(textures[t], "source", "texture $t", "images", images)? else { fail unsupported("texture $t has no PNG source: only image/png is read") }
+                let .Some(source) = reference(textures[t], "source", "texture $t", "images", images)? else { fail unsupported("texture $t has no PNG or JPEG source: only image/png and image/jpeg are read") }
                 surface.texture = .Some(source.to_u32())
             }
         }

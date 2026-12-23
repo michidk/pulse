@@ -82,7 +82,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
     let clip_from_world = frame.camera.clip_from_world()
     for d in frame.draws {
         let m = d.material
-        let key = "${m.shader}|${m.depth}|${m.cull_back}|${d.mesh.is_some()}|${d.instances.is_some()}|${m.blend is .Opaque}|${m.blend is .Alpha}"
+        let key = "${m.shader}|${m.depth}|${m.cull_back}|${m.mirrored}|${d.mesh.is_some()}|${d.instances.is_some()}|${m.blend is .Opaque}|${m.blend is .Alpha}"
         let texture: Option<pulse.gpu.Texture> = if m.texture is .Some(t) {
             let .Some(found) = r.textures.get_cloned(t.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names texture ${t.index}, and only ${r.textures.len()} were uploaded" } }
             .Some(found)
@@ -94,7 +94,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
             }
             let options = pulse.gpu.PipelineOptions {
                 vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, instance: if d.instances.is_some() { [.F32x4, .F32x4] } else { [] },
-                depth: m.depth, depth_write: m.blend is .Opaque, cull_back: m.cull_back, blend: blend_of(m.blend),
+                depth: m.depth, depth_write: m.blend is .Opaque, cull_back: m.cull_back, front_cw: m.mirrored, blend: blend_of(m.blend),
             }
             r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, wgsl, r.format, options)?)
         }

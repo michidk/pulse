@@ -21,6 +21,8 @@ pub struct Surface {
     pub base_color: math.Vec4 = math.Vec4.ONE
     /// A place in [[Scene.textures]].
     pub texture: Option<u32> = .None
+    /// Both sides of its triangles are drawn.
+    pub two_sided: bool = false
 }
 
 /// A mesh of a node, with the surface it is drawn with.
@@ -62,4 +64,25 @@ pub fn Scene.triangles(s: Scene) -> u64 {
     let n: u64 = 0
     for m in s.meshes { n += m.indices.len() / 3 }
     n
+}
+
+/// A ball that holds every vertex the nodes draw: its middle and its radius. A scene that draws nothing gets a ball of
+/// radius 1 around the origin.
+pub fn Scene.ball(s: Scene) -> (math.Vec3, f32) {
+    let worlds: Vec<math.Mat4> = []
+    let lo = math.Vec3.splat(std.f32.INFINITY)
+    let hi = math.Vec3.splat(-std.f32.INFINITY)
+    for node in s.nodes {
+        let world = if node.parent is .Some(p) { worlds[p.to_u64()].mul(node.local) } else { node.local }
+        worlds.push(world)
+        for part in node.parts {
+            for v in s.meshes[part.mesh.to_u64()].vertices {
+                let p = world.transform_point3(v.position)
+                lo = lo.min(p)
+                hi = hi.max(p)
+            }
+        }
+    }
+    if lo.x > hi.x { return (math.Vec3.ZERO, 1.0) }
+    (lo.add(hi).scale(0.5), std.num.max(hi.sub(lo).length() * 0.5, 0.000001))
 }

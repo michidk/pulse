@@ -20,10 +20,17 @@ priv fn corners() -> Vec<u8> {
     out
 }
 
-/// A file with one triangle, with `extra` put into the JSON and `node` as the fields of its second node.
-priv fn triangle(extra: str = "", node: str = "\"mesh\":0", count: u64 = 3) -> Vec<u8> {
-    glb("{\"asset\":{\"version\":\"2.0\"},$extra\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"root\",\"translation\":[1,2,3],\"children\":[1]},{\"name\":\"leaf\",$node}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":$count,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36}]}", corners())
+/// A file with one triangle. `extra` is put into the JSON, `primitive` into its primitive, `accessor` into its
+/// position accessor and `buffer` into its buffer. Accessor 1 reads the same bytes as pairs of whole numbers.
+priv fn model(extra: str, primitive: str, accessor: str, buffer: str, node: str = "\"mesh\":0", count: u64 = 3, attributes: str = "\"POSITION\":0") -> Vec<u8> {
+    glb("{\"asset\":{\"version\":\"2.0\"},$extra\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"root\",\"translation\":[1,2,3],\"children\":[1]},{\"name\":\"leaf\",$node}],\"meshes\":[{\"primitives\":[{$primitive\"attributes\":{$attributes}}]}],\"accessors\":[{$accessor\"bufferView\":0,\"componentType\":5126,\"count\":$count,\"type\":\"VEC3\"},{\"bufferView\":0,\"componentType\":5123,\"count\":3,\"type\":\"VEC2\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{$buffer\"byteLength\":36}]}", corners())
 }
+
+/// A file with one triangle, with `extra` put into the JSON and `node` as the fields of its second node.
+priv fn triangle(extra: str = "", node: str = "\"mesh\":0", count: u64 = 3) -> Vec<u8> { model(extra, "", "", "", node, count) }
+
+/// Says that a file is refused as something Pulse does not read, with a message that holds `hint`.
+priv fn refused(bytes: [u8], hint: str) -> bool { kind_of(bytes) == .Some(.Unsupported) && message_of(bytes).contains(hint) }
 
 priv fn kind_of(bytes: [u8]) -> Option<ErrorKind> {
     let _ = load(bytes) catch { Error { kind, .. } => return .Some(kind) }
@@ -68,4 +75,26 @@ test "references to nothing, loops and other versions are refused" {
     assert kind_of(triangle("", "\"children\":[5]")) == .Some(.Invalid)
     assert kind_of(glb("{\"asset\":{\"version\":\"1.0\"}}", [])) == .Some(.Unsupported)
     assert kind_of(glb("{\"asset\":{\"version\":\"2.0\"}}", [])) == .Some(.Invalid)
+}
+
+test "geometry that is not read is refused, with what to do" {
+    assert refused(model("", "", "\"sparse\":{},", ""), "dense accessors")
+    assert refused(model("", "", "", "\"uri\":\"model.bin\","), "pack everything into one .glb")
+    assert refused(model("", "\"mode\":5,", "", ""), "triangulate on export")
+    assert refused(model("", "", "", "", "\"mesh\":0", 3, "\"POSITION\":0,\"TEXCOORD_0\":1"), "as floats")
+    assert kind_of(model("", "", "", "", "\"mesh\":0", 3, "\"POSITION\":0,\"TEXCOORD_0\":0")) == .Some(.Invalid)
+}
+
+test "materials and images that are not read are refused, with what to do" {
+    assert refused(triangle("\"materials\":[{\"alphaMode\":\"BLEND\"}],"), "only opaque materials")
+    assert refused(triangle("\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0,\"texCoord\":1}}}],\"textures\":[{}],"), "only TEXCOORD_0")
+    assert refused(triangle("\"images\":[{\"uri\":\"wood.png\"}],"), "pack textures into the .glb")
+    assert refused(triangle("\"images\":[{\"bufferView\":0,\"mimeType\":\"image/webp\"}],"), "image/webp")
+    // A JPEG is read, so bytes that are not one are a broken file, not an unread kind of file.
+    assert kind_of(triangle("\"images\":[{\"bufferView\":0,\"mimeType\":\"image/jpeg\"}],")) == .Some(.Invalid)
+}
+
+test "a material says whether both of its sides are drawn" {
+    let s = load(triangle("\"materials\":[{\"doubleSided\":true},{\"doubleSided\":false},{}],"))?
+    assert s.surfaces[0].two_sided && !s.surfaces[1].two_sided && !s.surfaces[2].two_sided
 }

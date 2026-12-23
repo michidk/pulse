@@ -78,8 +78,9 @@ pub fn World.add_scene(mut w: World, scene: Scene, shader: str, textures: u32, p
         let e = w.spawn(node.name, node.local, parent)
         made.push(e)
         for part in node.parts {
-            let material = Material { shader: shader.clone(), texture: .Some(plain) }
+            let material = Material { shader: shader.clone(), texture: .Some(plain), mirrored: w.world_from_local(e).determinant() < 0.0 }
             if part.surface is .Some(s) {
+                if scene.surfaces[s.to_u64()].two_sided { material.cull_back = false }
                 material.base_color = scene.surfaces[s.to_u64()].base_color
                 if scene.surfaces[s.to_u64()].texture is .Some(t) { material.texture = .Some(TextureId { index: textures + t }) }
             }
