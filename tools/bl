@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs a command inside the Pulse dev container (Clang 18, Vulkan loader, lavapipe, validation layers, Xvfb).
+#   tools/bl blood test            # any blood verb
+#   tools/bl ./build/pulse doctor  # a built binary, with software Vulkan available
+# BLOOD_HOME: directory holding the `blood` binary and its `std-store` (default: ../.blood beside this repo).
+# PULSE_MOUNT: directory mounted into the container; must contain the repo and BLOOD_HOME (default: the repo's parent).
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd)
+mount=${PULSE_MOUNT:-$(dirname "$repo")}
+blood_home=${BLOOD_HOME:-$mount/.blood}
+state=${PULSE_STATE:-$mount/.blood-home}
+image=${PULSE_IMAGE:-pulse-dev:24.04}
+docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$repo/tools/docker" >&2
+mkdir -p "$state"
+exec docker run --rm -i --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
+  -e HOME="$state" -e BLOOD_PKG_CACHE="$state/pkgs" -e PATH="$blood_home:/usr/local/bin:/usr/bin:/bin" \
+  -e XDG_RUNTIME_DIR=/tmp -e BLOOD_CPU="${BLOOD_CPU:-}" \
+  -e WGPU_BACKEND -e WGPU_ADAPTER_NAME -e WGPU_VALIDATION -e VK_LOADER_DEBUG -e VK_INSTANCE_LAYERS -e DISPLAY \
+  -v "$mount:$mount" -w "$PWD" "$image" "$@"

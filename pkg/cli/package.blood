@@ -1,0 +1,11 @@
+/// `pulse.cli`: the `pulse` command and the native host. The one place that wires the GPU and holds FFI rights.
+Package {
+    name: "pulse.cli"
+    src: "."
+    entry: "pulse.cli.main"
+    deps: [
+        Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock]
+    ffi: Ffi {}
+}

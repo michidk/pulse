@@ -1,0 +1,13 @@
+/// Pulse: a Vulkan-first 3D game engine in Blood.
+///
+/// bgpu comes from `third_party/bgpu`, a git submodule pinned to one revision. Blood 0.0.19 cannot fetch it as a `.Git`
+/// dependency (a fetched package may not have a hyphen in its name, and bgpu's do), so the packages Pulse links are
+/// listed here as members. Its tests, examples and benchmarks stay out.
+Workspace {
+    members: [
+        "pkg/*",
+        "third_party/bgpu/pkg/bgpu", "third_party/bgpu/pkg/bgpu-core", "third_party/bgpu/pkg/bgpu-hal", "third_party/bgpu/pkg/bgpu-types",
+        "third_party/bgpu/pkg/bgpu-vk", "third_party/bgpu/pkg/bgpu-d3d12", "third_party/bgpu/pkg/bgpu-window", "third_party/bgpu/pkg/bnaga",
+    ]
+    toolchain: "0.0.19"
+}

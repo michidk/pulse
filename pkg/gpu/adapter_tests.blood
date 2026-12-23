@@ -1,0 +1,28 @@
+namespace pulse.gpu
+
+test "an adapter that is not Vulkan is refused" {
+    let dx12 = bgpu_types.AdapterInfo { name: "Some GPU", device_type: .DiscreteGpu, backend: .Dx12 }
+    let refused = try { report_of(dx12)?.backend.is_empty() } catch { Error { kind, .. } => kind == .UnexpectedBackend }
+    assert refused
+}
+
+test "a Vulkan adapter is reported with its driver" {
+    let info = bgpu_types.AdapterInfo { name: "llvmpipe", device_type: .Cpu, backend: .Vulkan, driver: "llvmpipe", driver_info: "Mesa" }
+    let r = report_of(info) catch { Error { .. } => return assert false }
+    assert r.backend == "vulkan" && r.is_software() && r.driver == "llvmpipe"
+}
+
+test "only Vulkan is asked for, with checks on when validating" {
+    let d = instance_descriptor(Options { validation: true })
+    assert d.backends == bgpu_types.Backends.VULKAN
+    assert d.flags & bgpu_types.InstanceFlags.VALIDATION != 0
+    assert instance_descriptor(Options {}).flags & bgpu_types.InstanceFlags.VALIDATION == 0
+}
+
+/// Needs a Vulkan driver: run it inside `tools/bl`, where lavapipe is installed.
+test "this machine has a Vulkan adapter" {
+    provide { std.Unsafe } { provide { Driver, std.Log.Null } {
+        let r = probe() catch { Error { message, .. } => return std.test.fail_msg(message) }
+        assert r.backend == "vulkan" && !r.name.is_empty()
+    } }
+}

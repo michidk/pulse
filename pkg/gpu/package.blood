@@ -1,0 +1,11 @@
+/// `pulse.gpu`: Pulse's GPU adapter. The only package that names bgpu; everything above it sees Pulse types.
+Package {
+    name: "pulse.gpu"
+    src: "."
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-types", caps: [.Env] }
+    ]
+    caps: [.Env]
+    ffi: Ffi {}
+}
