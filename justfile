@@ -11,7 +11,7 @@ default:
 
 # Build the Rapier shim (Rust) as a static library. Runs in the rust:1.100.1-bookworm image; PULSE_PULL=1 pulls it.
 native:
-    tools/cargo build --release
+    sh tools/cargo build --release
 
 # Build the `pulse` binary.
 build: native
