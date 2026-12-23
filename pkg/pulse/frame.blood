@@ -58,6 +58,26 @@ pub struct Instances {
 
 pub const Instances.SIZE: u32 = 32
 
+/// Room for `count` squares, all zero, to be filled with [[Instances.set]]. Much faster than pushing them one by one.
+pub fn Instances.sized(count: u64) -> Instances {
+    let bytes: Vec<u8> = []
+    bytes.resize_u8(count * Instances.SIZE.to_u64(), 0)
+    Instances { count: count.to_u32(), bytes }
+}
+
+/// Writes square `at`, which must be below `count`.
+pub fn Instances.set(mut i: Instances, at: u64, x: f32, y: f32, z: f32, size: f32, r: f32, g: f32, b: f32, a: f32) {
+    let o = at * Instances.SIZE.to_u64()
+    i.bytes.put_u32_le(o, x.to_bits())
+    i.bytes.put_u32_le(o + 4, y.to_bits())
+    i.bytes.put_u32_le(o + 8, z.to_bits())
+    i.bytes.put_u32_le(o + 12, size.to_bits())
+    i.bytes.put_u32_le(o + 16, r.to_bits())
+    i.bytes.put_u32_le(o + 20, g.to_bits())
+    i.bytes.put_u32_le(o + 24, b.to_bits())
+    i.bytes.put_u32_le(o + 28, a.to_bits())
+}
+
 /// Adds one square.
 pub fn Instances.push(mut i: Instances, middle: math.Vec3, size: f32, color: math.Vec4) {
     for f in [middle.x, middle.y, middle.z, size, color.x, color.y, color.z, color.w] { i.bytes.push_u32_le(f.to_bits()) }

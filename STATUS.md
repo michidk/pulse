@@ -73,12 +73,12 @@ Milliseconds as p50 / p95.
 
 | Particles | Layout | Update | Extract | Upload | Submit | Wait | Frame |
 |---|---|---|---|---|---|---|---|
-| 1,000 | records | 0.006 / 0.015 | 0.039 / 0.077 | 0.026 / 0.047 | 0.070 / 0.115 | 2.264 / 2.669 | 2.429 / 2.878 |
-| 1,000 | columns | 0.004 / 0.026 | 0.059 / 0.188 | 0.034 / 0.182 | 0.092 / 0.406 | 2.380 / 9.448 | 2.544 / 10.200 |
-| 10,000 | records | 0.057 / 0.076 | 0.351 / 0.496 | 0.070 / 0.098 | 0.108 / 0.144 | 9.323 / 11.819 | 9.930 / 12.463 |
-| 10,000 | columns | 0.034 / 0.050 | 0.379 / 0.628 | 0.072 / 0.100 | 0.109 / 0.149 | 9.507 / 11.839 | 10.159 / 12.778 |
-| 100,000 | records | 0.565 / 0.631 | 3.290 / 4.889 | 0.347 / 0.509 | 0.125 / 0.172 | 68.022 / 86.825 | 72.677 / 93.004 |
-| 100,000 | columns | 0.291 / 0.380 | 3.772 / 6.290 | 0.380 / 0.502 | 0.137 / 0.178 | 72.000 / 95.752 | 76.764 / 101.041 |
+| 1,000 | records | 0.007 / 0.020 | 0.020 / 0.052 | 0.036 / 0.056 | 0.094 / 0.142 | 2.678 / 3.915 | 2.844 / 4.117 |
+| 1,000 | columns | 0.004 / 0.011 | 0.020 / 0.039 | 0.026 / 0.043 | 0.074 / 0.120 | 2.358 / 2.816 | 2.501 / 2.940 |
+| 10,000 | records | 0.061 / 0.101 | 0.150 / 0.216 | 0.088 / 0.124 | 0.132 / 0.179 | 12.512 / 19.296 | 12.989 / 19.783 |
+| 10,000 | columns | 0.035 / 0.067 | 0.146 / 0.229 | 0.073 / 0.110 | 0.119 / 0.161 | 10.434 / 14.155 | 10.822 / 14.543 |
+| 100,000 | records | 0.570 / 0.642 | 1.275 / 1.846 | 0.320 / 0.462 | 0.132 / 0.176 | 79.138 / 99.167 | 81.232 / 102.331 |
+| 100,000 | columns | 0.286 / 0.411 | 1.339 / 2.448 | 0.318 / 0.514 | 0.134 / 0.195 | 75.721 / 108.603 | 78.089 / 112.209 |
 
 What these numbers are, and are not:
 
@@ -87,9 +87,10 @@ What these numbers are, and are not:
 - **One run.** Nothing was repeated, the machine is shared, and the 1,000-particle rows are near the noise of the
   clock (see the p95 of the columns row). Read ratios, not digits.
 - **Time on the GPU is not measured.** `gpu_ms` is `null`: no timestamp queries.
-- **What holds on this machine:** the update is 1.7 to 1.9 times as fast in columns at 10,000 and 100,000 particles;
-  extraction (eight floats pushed for each particle) costs six to thirteen times the update and is slightly slower
-  from columns; upload and submission are small. Both layouts ended with the same checksum at every count.
+- **What holds on this machine:** the update is 1.7 to 2.0 times as fast in columns at 10,000 and 100,000 particles;
+  extraction (the instance record of each particle written in place) costs two to five times the update and is about
+  the same from either layout; upload and submission are small. Both layouts ended with the same checksum at every
+  count. Writing the records in place instead of pushing each float made extraction about 2.7 times as fast.
 - The raw numbers of every frame are in `build/bench/particles-seed17.csv` after a run; they are not in the repository.
 
 ## Not verified
@@ -130,5 +131,4 @@ The four milestones are done. What would make the claims stronger, most useful f
 1. Run `just verify` and `just bench` on a hardware Vulkan GPU, and on a real display.
 2. Load glTF files from other tools (Blender, the Khronos sample assets) and add tests for the refusals no test runs.
 3. Wire timestamp queries so that the benchmark reports time on the GPU.
-4. Write the extraction of instances without a push for each float, which is now the largest CPU cost.
-5. Choose a license.
+4. Integrate a physics engine.

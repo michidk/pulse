@@ -145,15 +145,19 @@ priv const WARM: math.Vec3 = math.Vec3 { x: 1.0, y: 0.5, z: 0.14 }
 /// What to draw: one small glowing square for each particle. More particles are each smaller and dimmer.
 pub fn Cloud.instances(c: Cloud) -> pulse.Instances {
     let n = c.len()
-    let out = pulse.Instances { count: 0, bytes: Vec.with_capacity(n * pulse.Instances.SIZE.to_u64()) }
+    let out = pulse.Instances.sized(n)
     let fine = 1.0 / std.f32.sqrt(std.f32.sqrt(std.num.max(n, 1).to_f32()))
     let size = 0.8 * fine
-    let glow = 2.4 * fine
+    let cool = COOL.scale(2.4 * fine)
+    let warm = WARM.scale(2.4 * fine).sub(cool)
     if c.layout is .Records {
-        for p in c.records { out.push(math.Vec3.new(p.x, p.y, p.z), size, COOL.lerp(WARM, p.heat).scale(glow).extend(1.0)) }
+        for i in 0..n {
+            let p = c.records[i]
+            out.set(i, p.x, p.y, p.z, size, cool.x + warm.x * p.heat, cool.y + warm.y * p.heat, cool.z + warm.z * p.heat, 1.0)
+        }
     } else {
         let v = c.columns.view_of()
-        for i in 0..v.x.len { out.push(math.Vec3.new(v.x[i], v.y[i], v.z[i]), size, COOL.lerp(WARM, v.heat[i]).scale(glow).extend(1.0)) }
+        for i in 0..n { out.set(i, v.x[i], v.y[i], v.z[i], size, cool.x + warm.x * v.heat[i], cool.y + warm.y * v.heat[i], cool.z + warm.z * v.heat[i], 1.0) }
     }
     out
 }

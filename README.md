@@ -13,6 +13,7 @@ Built in [Blood](https://github.com/anomalyco/blood).
 [![Blood](https://img.shields.io/badge/Blood-0.0.19-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 [![bgpu](https://img.shields.io/badge/bgpu-2132429-dc1f3a)](https://github.com/Joseluk/bgpu/tree/2132429858ed1240686f644073edb432190070f1)
 [![Vulkan](https://img.shields.io/badge/GPU-Vulkan-dc1f3a)](docs/architecture.md#decisions)
+[![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
 
 </div>
 
@@ -106,14 +107,14 @@ Without `just`, the recipes are one line each in the [justfile](justfile): `tool
 
 | Particles | Layout | Update p50 | Extract p50 | Upload p50 | Submit p50 | Wait p50 | Frame p50 / p95 |
 |---|---|---|---|---|---|---|---|
-| 1,000 | records | 0.006 | 0.039 | 0.026 | 0.070 | 2.26 | 2.43 / 2.88 |
-| 1,000 | columns | 0.004 | 0.059 | 0.034 | 0.092 | 2.38 | 2.54 / 10.20 |
-| 10,000 | records | 0.057 | 0.351 | 0.070 | 0.108 | 9.32 | 9.93 / 12.46 |
-| 10,000 | columns | 0.034 | 0.379 | 0.072 | 0.109 | 9.51 | 10.16 / 12.78 |
-| 100,000 | records | 0.565 | 3.290 | 0.347 | 0.125 | 68.02 | 72.68 / 93.00 |
-| 100,000 | columns | 0.291 | 3.772 | 0.380 | 0.137 | 72.00 | 76.76 / 101.04 |
+| 1,000 | records | 0.007 | 0.020 | 0.036 | 0.094 | 2.68 | 2.84 / 4.12 |
+| 1,000 | columns | 0.004 | 0.020 | 0.026 | 0.074 | 2.36 | 2.50 / 2.94 |
+| 10,000 | records | 0.061 | 0.150 | 0.088 | 0.132 | 12.51 | 12.99 / 19.78 |
+| 10,000 | columns | 0.035 | 0.146 | 0.073 | 0.119 | 10.43 | 10.82 / 14.54 |
+| 100,000 | records | 0.570 | 1.275 | 0.320 | 0.132 | 79.14 | 81.23 / 102.33 |
+| 100,000 | columns | 0.286 | 1.339 | 0.318 | 0.134 | 75.72 | 78.09 / 112.21 |
 
-Milliseconds, 120 frames after 10 of warmup, 800 × 600 off screen, seed 17. **This is a software rasterizer** (llvmpipe, Mesa 25.2.8, on 8 shared virtual CPUs): `wait` is a CPU drawing the particles, and nothing here says how fast a graphics card would be. It is one run, not repeated. What it does show on this machine: the update is about twice as fast in columns at 10,000 and 100,000 particles, writing the instance records costs six to thirteen times the update, and drawing dwarfs both. [STATUS.md](STATUS.md#benchmark) has the command and the caveats.
+Milliseconds, 120 frames after 10 of warmup, 800 × 600 off screen, seed 17. **This is a software rasterizer** (llvmpipe, Mesa 25.2.8, on 8 shared virtual CPUs): `wait` is a CPU drawing the particles, and nothing here says how fast a graphics card would be. It is one run, not repeated. What it does show on this machine: the update is about twice as fast in columns at 10,000 and 100,000 particles, writing the instance records costs two to five times the update, and drawing dwarfs both. [STATUS.md](STATUS.md#benchmark) has the command and the caveats.
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
 

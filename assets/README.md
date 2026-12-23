@@ -2,7 +2,7 @@
 
 Both files are written by [`tools/make_assets.py`](../tools/make_assets.py) from numbers in the script: the meshes
 and the two PNG textures inside them are generated, and nothing from another model, texture pack or tool goes in.
-They are original to this repository and carry no third-party license. `just assets` writes them again, byte for
+They are original to this repository, under its [MIT license](../LICENSE) like the code. `just assets` writes them again, byte for
 byte; `just validate-assets` checks them with the Khronos glTF Validator.
 
 | File | What it is for |
