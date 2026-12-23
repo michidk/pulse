@@ -44,6 +44,7 @@ verify *args: build
 # Redraw the pictures the README shows.
 screenshots: build
     {{bl}} {{pulse}} capture triangle --out docs/screenshots/triangle.png
+    {{bl}} {{pulse}} capture cube --tick 60 --out docs/screenshots/cube.png
 
 # Everything a change must pass.
 all: check test verify

@@ -1,0 +1,85 @@
+namespace pulse
+
+/// Counts how often each of its two systems ran, and in which order.
+@derive(Copy) priv struct Counter { first: u64, second: u64, order_held: bool, turned: f32 }
+
+impl App for Counter {
+    fn new() -> Counter { Counter { first: 0, second: 0, order_held: true, turned: 0.0 } }
+    fn meshes() -> Vec<Mesh> { [] }
+    fn systems() -> Vec<str> { ["first", "second"] }
+    fn update(mut a: Counter, system: str, step: Step) {
+        if system == "first" {
+            a.first += 1
+            a.turned += step.input.orbit.x
+        }
+        if system == "second" {
+            if a.first != a.second + 1 || step.tick != a.first { a.order_held = false }
+            a.second += 1
+        }
+    }
+    fn frame(a: Counter, aspect: f32) -> Frame { Frame {} }
+}
+
+test "a tick runs every system once, in order" {
+    let s: Sim<Counter> = Sim.at(60)
+    assert s.tick == 60 && s.app.first == 60 && s.app.second == 60 && s.app.order_held
+}
+
+test "paused, time stands still, and a single step still computes one tick" {
+    let s: Sim<Counter> = Sim.new()
+    s.advance()
+    s.paused = true
+    s.advance()
+    s.advance()
+    assert s.tick == 1 && s.app.first == 1
+    s.step()
+    assert s.tick == 2 && s.app.first == 2
+    s.paused = false
+    s.advance()
+    assert s.tick == 3
+}
+
+test "a reset goes back to tick 0 and stays paused if it was" {
+    let s: Sim<Counter> = Sim.at(10)
+    s.paused = true
+    s.reset()
+    assert s.tick == 0 && s.app.first == 0 && s.paused
+}
+
+test "input reaches the systems" {
+    let s: Sim<Counter> = Sim.new()
+    s.step(Input { orbit: math.Vec2.new(0.25, 0.0) })
+    s.step(Input { orbit: math.Vec2.new(0.25, 0.0) })
+    assert s.app.turned == 0.5
+}
+
+test "an orbit camera keeps its distance and stops short of the poles" {
+    let o = Orbit { distance: 5.0 }
+    o.turn(1.0, 0.5)
+    assert (o.eye().length() - 5.0).abs() < 0.0001
+    o.turn(0.0, 10.0)
+    assert o.pitch == 1.5
+}
+
+test "the middle of the view lands in the middle of the picture, and up is up" {
+    let c = Camera.perspective(math.Vec3.new(0.0, 0.0, 5.0), math.Vec3.ZERO, 0.7853982, 4.0 / 3.0)
+    let middle = c.project(math.Vec3.ZERO, 800, 600) ?? math.Vec2.ZERO
+    assert (middle.x - 400.0).abs() < 0.01 && (middle.y - 300.0).abs() < 0.01
+    let above = c.project(math.Vec3.Y, 800, 600) ?? math.Vec2.ZERO
+    let right = c.project(math.Vec3.X, 800, 600) ?? math.Vec2.ZERO
+    assert above.y < 300.0 && right.x > 400.0
+    assert c.project(math.Vec3.new(0.0, 0.0, 9.0), 800, 600).is_none()
+}
+
+test "every triangle of the cube is counter-clockwise seen from outside" {
+    let m = Mesh.cube(1.0, [math.Vec3.ONE; 6])
+    assert m.vertices.len() == 24 && m.indices.len() == 36
+    for t in 0..12 {
+        let a = m.vertices[m.indices[t * 3].to_u64()]
+        let b = m.vertices[m.indices[t * 3 + 1].to_u64()]
+        let c = m.vertices[m.indices[t * 3 + 2].to_u64()]
+        let facing = b.position.sub(a.position).cross(c.position.sub(a.position))
+        assert facing.dot(a.normal) > 0.0 && a.normal.dot(a.position) > 0.0
+    }
+    assert m.vertex_bytes().len() == 24 * Vertex.SIZE.to_u64() && m.index_bytes().len() == 144
+}

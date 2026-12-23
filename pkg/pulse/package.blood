@@ -1,6 +1,7 @@
-/// `pulse`: what an application is written against. Plain data that describes frames; no GPU, no files, no rights.
+/// `pulse`: what an application is written against. Plain data and pure functions; no GPU, no files, no rights.
 Package {
     name: "pulse"
     src: "."
+    deps: [Dep { name: "math", source: .Blood }]
     caps: []
 }

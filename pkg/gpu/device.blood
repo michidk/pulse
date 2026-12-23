@@ -60,6 +60,7 @@ pub const Format.RGBA8_SRGB: Format = Format { raw: .Rgba8UnormSrgb }
 /// A picture to draw on, off screen.
 @derive(Copy) pub struct Target {
     priv texture: bgpu.Texture
+    priv depth: bgpu.Texture
     pub width: u32
     pub height: u32
     pub format: Format
@@ -72,14 +73,37 @@ pub fn Gpu.create_target(g: Gpu, width: u32, height: u32) -> Target needs { Host
         label: "pulse target", size: .{ width, height, depth_or_array_layers: 1 }, format: format.raw,
         usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC,
     )
-    Target { texture, width, height, format }
+    Target { texture, depth: g.create_depth(width, height), width, height, format }
+}
+
+/// Every pass has a depth attachment of this format, so every pipeline can be used in every pass.
+priv const DEPTH_FORMAT: bgpu_types.TextureFormat = .Depth32Float
+
+fn Gpu.create_depth(g: Gpu, width: u32, height: u32) -> bgpu.Texture needs { Host } {
+    g.device.create_texture(label: "pulse depth", size: .{ width, height, depth_or_array_layers: 1 }, format: DEPTH_FORMAT, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+}
+
+/// What one field of a vertex is.
+@derive(Copy, Eq) pub enum Attribute { F32x2, F32x3, F32x4 }
+
+priv fn Attribute.size(a: Attribute) -> u64 { match a { .F32x2 => 8, .F32x3 => 12, .F32x4 => 16 } }
+
+/// What a pipeline is made for, besides its shader.
+pub struct PipelineOptions {
+    /// The fields of a vertex, in order and without gaps: the shader takes them at locations 0, 1, 2 and so on. Empty
+    /// for a shader that makes its vertices from the vertex index.
+    pub vertex: Vec<Attribute> = []
+    /// Hidden by what is nearer, and hides what is farther. Without it, everything is drawn over what is there.
+    pub depth: bool = true
+    /// Triangles seen from behind are left out. The front is the side from which the corners go counter-clockwise.
+    pub cull_back: bool = true
 }
 
 /// A shader with a vertex stage `vs_main` and a fragment stage `fs_main`, ready to draw on targets of one format.
 @derive(Copy) pub struct Pipeline { priv raw: bgpu.RenderPipeline }
 
 /// Compiles WGSL. `name` is what diagnostics call the source, usually its path.
-pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format) -> Pipeline needs { Host } fails { Error } {
+pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format, options: PipelineOptions = PipelineOptions {}) -> Pipeline needs { Host } fails { Error } {
     let module = g.device.create_shader_module(label: name.clone(), source: .Wgsl(wgsl))
     for m in g.device.get_compilation_info(module).messages {
         if !(m.message_type is .Error) { continue }
@@ -88,13 +112,58 @@ pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format) -> Pipe
         fail Error { kind: .Shader, message: "$at: ${m.message}" }
     }
     g.check()?
+    let attributes: Vec<bgpu_types.VertexAttribute> = []
+    let stride: u64 = 0
+    for a in options.vertex {
+        let kind: bgpu_types.VertexFormat = match a { .F32x2 => .Float32x2, .F32x3 => .Float32x3, .F32x4 => .Float32x4 }
+        attributes.push(bgpu_types.VertexAttribute { format: kind, offset: stride, shader_location: attributes.len().to_u32() })
+        stride += a.size()
+    }
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = if stride > 0 { [.Some(bgpu_core.VertexBufferLayout { array_stride: stride, attributes })] } else { [] }
+    let depth_stencil = bgpu_types.DepthStencilState {
+        format: DEPTH_FORMAT, depth_write_enabled: .Some(options.depth), depth_compare: .Some(if options.depth { bgpu_types.CompareFunction.Less } else { bgpu_types.CompareFunction.Always }),
+    }
     let raw = g.device.create_render_pipeline(
-        label: name.clone(), vertex: .{ module: module, entry_point: "vs_main" },
+        label: name.clone(), vertex: .{ module: module, entry_point: "vs_main", buffers },
         fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format.raw })] }),
+        primitive: .{ front_face: .Ccw, cull_mode: if options.cull_back { .Some(bgpu_types.Face.Back) } else { .None } },
+        depth_stencil: .Some(depth_stencil),
     )
-    try { g.check()? } catch { Error { message, .. } => fail Error { kind: .Shader, message: "$name: entry points vs_main and fs_main: $message" } }
+    try { g.check()? } catch { Error { message, .. } => fail Error { kind: .Shader, message: "$name: $message" } }
     Pipeline { raw }
 }
+
+/// A mesh on the GPU.
+@derive(Copy) pub struct MeshBuffers {
+    priv vertices: bgpu.Buffer
+    priv indices: bgpu.Buffer
+    pub index_count: u32
+}
+
+/// Uploads vertices, as the pipeline's `vertex` fields say, and `u32` indices.
+pub fn Gpu.create_mesh(g: Gpu, vertices: [u8], indices: [u8]) -> MeshBuffers needs { Host } {
+    MeshBuffers {
+        vertices: g.device.create_buffer_init(label: "pulse vertices", contents: vertices, usage: bgpu_types.BufferUsages.VERTEX),
+        indices: g.device.create_buffer_init(label: "pulse indices", contents: indices, usage: bgpu_types.BufferUsages.INDEX),
+        index_count: (indices.len() / 4).to_u32(),
+    }
+}
+
+/// A block of numbers a shader reads as the uniform at group 0, binding 0.
+@derive(Copy) pub struct Uniform {
+    priv buffer: bgpu.Buffer
+    priv group: bgpu.BindGroup
+}
+
+/// A uniform of `size` bytes for one pipeline.
+pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64) -> Uniform needs { Host } {
+    let buffer = g.device.create_buffer(label: "pulse uniform", size: size, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let group = g.device.create_bind_group(layout: g.device.get_bind_group_layout(pipeline.raw, 0), entries: [.{ binding: 0, resource: buffer.as_entire_binding() }])
+    Uniform { buffer, group }
+}
+
+/// Replaces what a uniform holds, before the pass that reads it is submitted.
+pub fn Gpu.write_uniform(g: Gpu, u: Uniform, bytes: [u8]) needs { Host } { g.device.write_buffer(u.buffer, 0, bytes) }
 
 /// One pass of draws onto a target. End it with [[Pass.submit]].
 pub linear struct Pass {
@@ -106,12 +175,16 @@ pub linear struct Pass {
 
 /// Starts a pass that first fills the target with `clear`: linear red, green, blue and alpha.
 pub fn Gpu.begin(g: Gpu, target: Target, clear: [f64; 4]) -> Pass needs { Host } {
-    g.begin_on(g.device.create_view(target.texture), clear)
+    g.begin_on(g.device.create_view(target.texture), g.device.create_view(target.depth), clear)
 }
 
-fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, clear: [f64; 4]) -> Pass needs { Host } {
+fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, depth: bgpu.TextureView, clear: [f64; 4]) -> Pass needs { Host } {
     let encoder = g.device.create_command_encoder()
-    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: on, ops: .{ load: .Clear(.{ r: clear[0], g: clear[1], b: clear[2], a: clear[3] }) } })])
+    let pass = encoder.begin_render_pass(
+        color_attachments: [.Some(.{ view: on, ops: .{ load: .Clear(.{ r: clear[0], g: clear[1], b: clear[2], a: clear[3] }) } })],
+        // Cleared to the far plane. Nothing reads the depth afterwards.
+        depth_stencil_attachment: .Some(.{ view: depth, depth_ops: .Some(.{ load: .Clear(1.0), store: .Discard }) }),
+    )
     Pass { encoder, pass, draws: 0 }
 }
 
@@ -123,6 +196,17 @@ pub fn Pass.draw(mut p: Pass, vertices: u32) {
     p.draws += 1
 }
 
+/// What the shader reads as its uniform, for the draws that follow.
+pub fn Pass.bind_uniform(mut p: Pass, u: Uniform) { p.pass.set_bind_group(0, u.group) }
+
+/// Draws every triangle of a mesh.
+pub fn Pass.draw_mesh(mut p: Pass, m: MeshBuffers) {
+    p.pass.set_vertex_buffer(0, m.vertices)
+    p.pass.set_index_buffer(m.indices, .Uint32)
+    p.pass.draw_indexed(0..m.index_count.to_u64())
+    p.draws += 1
+}
+
 /// Ends the pass and hands it to the GPU.
 pub fn Pass.submit(move p: Pass, g: Gpu) needs { Host } {
     let Pass { encoder, pass, .. } = move p
@@ -131,13 +215,13 @@ pub fn Pass.submit(move p: Pass, g: Gpu) needs { Host } {
 }
 
 /// Rows are copied out of the GPU at a multiple of this many bytes.
-const ROW_ALIGNMENT: u32 = 256
+priv const ROW_ALIGNMENT: u32 = 256
 
 /// The bytes one copied row takes: 3,328 for the 3,200 of an 800-pixel RGBA row.
-fn padded_row(width: u32) -> u32 { (width * 4 + ROW_ALIGNMENT - 1) / ROW_ALIGNMENT * ROW_ALIGNMENT }
+priv fn padded_row(width: u32) -> u32 { (width * 4 + ROW_ALIGNMENT - 1) / ROW_ALIGNMENT * ROW_ALIGNMENT }
 
 /// Drops the padding at the end of each copied row.
-fn strip_rows(padded: [u8], width: u32, height: u32) -> Vec<u8> {
+priv fn strip_rows(padded: [u8], width: u32, height: u32) -> Vec<u8> {
     let row = (width * 4).to_u64()
     let stride = padded_row(width).to_u64()
     let out: Vec<u8> = Vec.with_capacity(row * height.to_u64())

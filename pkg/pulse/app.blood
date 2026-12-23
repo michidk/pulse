@@ -1,0 +1,72 @@
+/// Applications: state that advances in fixed steps.
+namespace pulse
+
+/// The length of one tick, in seconds. Simulation never looks at the clock: tick 60 is the same on every machine.
+pub const TICK_SECONDS: f32 = 0.016666668
+
+/// What the person did since the last tick.
+@derive(Copy, Eq) pub struct Input {
+    /// How far to turn the camera, in radians: to the right and up.
+    pub orbit: math.Vec2 = math.Vec2.ZERO
+    /// Where the pointer is in the picture, from 0 to 1 from the top left.
+    pub pointer: Option<math.Vec2> = .None
+}
+
+/// One step of the simulation.
+@derive(Copy, Eq) pub struct Step {
+    /// The tick that is being computed: 1 for the first.
+    pub tick: u64
+    /// Seconds a tick takes: [[TICK_SECONDS]].
+    pub dt: f32 = TICK_SECONDS
+    pub input: Input = Input {}
+}
+
+/// An example or a game. Its state is an ordinary struct, changed only by its named systems.
+pub trait App {
+    /// The state at tick 0. A reset is a new one.
+    fn new() -> Self
+    /// The meshes it draws, which never change. A [[MeshId]] is a place in this list.
+    fn meshes() -> Vec<Mesh>
+    /// The names of its update systems, in the order they run each tick.
+    fn systems() -> Vec<str>
+    /// Runs one system for one step.
+    fn update(mut a: Self, system: str, step: Step)
+    /// What to draw now, in a picture whose width over height is `aspect`.
+    fn frame(a: Self, aspect: f32) -> Frame
+}
+
+/// An application and the time it is at.
+pub struct Sim<A> {
+    pub app: A
+    /// How many ticks were computed.
+    pub tick: u64
+    /// While paused, [[Sim.advance]] does nothing and [[Sim.step]] still does.
+    pub paused: bool
+}
+
+pub fn Sim.new<A: App>() -> Sim<A> { Sim { app: A.new(), tick: 0, paused: false } }
+
+/// Computes one tick, even when paused: every system once, in order.
+pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}) {
+    s.tick += 1
+    let step = Step { tick: s.tick, input }
+    for name in A.systems() { App.update(mut s.app, name, step) }
+}
+
+/// Computes one tick unless paused.
+pub fn Sim.advance<A: App>(mut s: Sim<A>, input: Input = Input {}) {
+    if !s.paused { s.step(input) }
+}
+
+/// Goes back to tick 0. Whether it is paused stays as it is.
+pub fn Sim.reset<A: App>(mut s: Sim<A>) {
+    s.app = A.new()
+    s.tick = 0
+}
+
+/// The state after exactly `ticks` ticks without input.
+pub fn Sim.at<A: App>(ticks: u64) -> Sim<A> {
+    let s: Sim<A> = Sim.new()
+    for _ in 0..ticks { s.step() }
+    s
+}

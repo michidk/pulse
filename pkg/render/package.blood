@@ -4,6 +4,7 @@ Package {
     src: "."
     deps: [
         Dep { name: "pulse" }
+        Dep { name: "math", source: .Blood }
         Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env, .Fs]

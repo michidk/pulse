@@ -2,33 +2,90 @@
 /// it is handed differs.
 namespace pulse.render
 
-/// Keeps what frames share between them: so far, one pipeline per shader file.
+/// One draw of a frame, with what the GPU needs for it.
+priv struct Planned {
+    pipeline: pulse.gpu.Pipeline
+    uniform: Option<pulse.gpu.Uniform>
+    mesh: Option<pulse.gpu.MeshBuffers>
+    vertices: u32
+}
+
+/// Keeps what frames share: pipelines, meshes on the GPU and uniforms.
 pub struct Renderer {
     priv format: pulse.gpu.Format
+    /// By shader and options.
     priv pipelines: Map<str, pulse.gpu.Pipeline>
+    /// The uniforms of each pipeline, one for each draw of a frame that uses it. They are kept from frame to frame.
+    priv uniforms: Map<str, Vec<pulse.gpu.Uniform>>
+    /// By `pulse.MeshId`.
+    priv meshes: Vec<pulse.gpu.MeshBuffers>
+    /// The frame that was prepared last.
+    priv plan: Vec<Planned>
 }
 
 /// A renderer for targets of one format.
-pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new() } }
+pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], plan: [] } }
 
-/// Compiles the shaders of a frame that were not seen before. Paths are relative to the working directory.
-pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
-    for d in frame.draws {
-        if r.pipelines.contains(d.shader) { continue }
-        let wgsl = try { std.sys.Fs.read_text(d.shader)? } catch {
-            std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${d.shader}: cannot read the shader; run pulse from the root of the repository" },
-            std.Malformed { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${d.shader}: the shader is not UTF-8" },
-        }
-        r.pipelines.insert(d.shader.clone(), gpu.create_pipeline(d.shader, wgsl, r.format)?)
-    }
+/// Puts the meshes of an application on the GPU. A `pulse.MeshId` is a place in this list.
+pub fn Renderer.upload(mut r: Renderer, gpu: pulse.gpu.Gpu, meshes: [pulse.Mesh]) needs { pulse.gpu.Host } {
+    for m in meshes { r.meshes.push(gpu.create_mesh(m.vertex_bytes(), m.index_bytes())) }
 }
 
-/// Records the draws of a prepared frame. A draw whose shader was not prepared is left out.
-pub fn Renderer.record(r: Renderer, frame: pulse.Frame, mut pass: pulse.gpu.Pass) {
+/// The fields of `pulse.Vertex`: position, normal, uv, color.
+priv fn vertex_layout() -> Vec<pulse.gpu.Attribute> { [.F32x3, .F32x3, .F32x2, .F32x3] }
+
+/// What a shader for a mesh reads as its uniform: `clip_from_local`, then `world_from_local`.
+pub fn object_bytes(clip_from_local: math.Mat4, world_from_local: math.Mat4) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(128)
+    for m in [clip_from_local, world_from_local] {
+        for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) } }
+    }
+    out
+}
+
+/// Makes a frame ready to draw: compiles shaders that were not seen before and writes the uniforms of its draws.
+/// Shader paths are relative to the working directory. A draw whose mesh was never uploaded is refused.
+pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+    r.plan.clear()
+    let used: Map<str, u64> = Map.new()
+    let clip_from_world = frame.camera.clip_from_world()
     for d in frame.draws {
-        let .Some(pipeline) = r.pipelines.lookup(d.shader) else { continue }
-        pass.bind(pipeline)
-        pass.draw(d.vertices)
+        let m = d.material
+        let key = "${m.shader}|${m.depth}|${m.cull_back}|${d.mesh.is_some()}"
+        if !r.pipelines.contains(key) {
+            let wgsl = try { std.sys.Fs.read_text(m.shader)? } catch {
+                std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: cannot read the shader; run pulse from the root of the repository" },
+                std.Malformed { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: the shader is not UTF-8" },
+            }
+            let options = pulse.gpu.PipelineOptions { vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, depth: m.depth, cull_back: m.cull_back }
+            r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, wgsl, r.format, options)?)
+            r.uniforms.insert(key.clone(), [])
+        }
+        let pipeline = r.pipelines.get(key) catch { NotFound { .. } => continue }
+        let .Some(id) = d.mesh else {
+            r.plan.push(Planned { pipeline, uniform: .None, mesh: .None, vertices: d.vertices })
+            continue
+        }
+        let .Some(mesh) = r.meshes.get_cloned(id.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names mesh ${id.index}, and only ${r.meshes.len()} were uploaded" } }
+        let slot = used.lookup(key) ?? 0
+        used.insert(key.clone(), slot + 1)
+        let pool = r.uniforms.get(key) catch { NotFound { .. } => [] }
+        if slot >= pool.len() {
+            pool.push(gpu.create_uniform(pipeline, 128))
+            r.uniforms.insert(key.clone(), pool.clone())
+        }
+        gpu.write_uniform(pool[slot], object_bytes(clip_from_world.mul(d.transform), d.transform))
+        r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0 })
+    }
+    gpu.check()?
+}
+
+/// Records the draws of the frame that was prepared last.
+pub fn Renderer.record(r: Renderer, mut pass: pulse.gpu.Pass) {
+    for p in r.plan {
+        pass.bind(p.pipeline)
+        if p.uniform is .Some(u) { pass.bind_uniform(u) }
+        if p.mesh is .Some(m) { pass.draw_mesh(m) } else { pass.draw(p.vertices) }
     }
 }
 

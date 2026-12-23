@@ -1,15 +1,8 @@
 /// `pulse capture`: draws one frame of an example off screen and writes it as a PNG.
 namespace pulse.cli
 
-/// The examples by name, and their frame at a tick.
-pub const DEMOS: str = "triangle"
-
-pub fn frame_of(demo: str, tick: u64) -> Option<pulse.Frame> {
-    match demo {
-        "triangle" => .Some(triangle.frame(tick)),
-        _ => .None,
-    }
-}
+/// The examples by name.
+pub const DEMOS: str = "triangle, cube"
 
 /// A frame as it came back from the GPU.
 pub struct Shot {
@@ -21,19 +14,47 @@ pub struct Shot {
     pub adapter: pulse.gpu.AdapterReport
 }
 
-/// Draws a frame on an off-screen target and reads it back.
-pub fn shoot(frame: pulse.Frame, width: u32, height: u32, validation: bool) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+/// Draws a frame on an off-screen target and reads it back. `meshes` are those the frame's draws name.
+pub fn shoot(meshes: [pulse.Mesh], frame: pulse.Frame, width: u32, height: u32, validation: bool = false) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open(pulse.gpu.Options { validation })?
     defer gpu.close()
     let target = gpu.create_target(width, height)
     let renderer = pulse.render.Renderer.new(target.format)
+    renderer.upload(gpu, meshes)
     renderer.prepare(gpu, frame)?
     let pass = gpu.begin(target, pulse.render.clear_of(frame))
-    renderer.record(frame, mut pass)
+    renderer.record(mut pass)
     let draws = pass.draws
     pass.submit(gpu)
     let pixels = gpu.read_pixels(target)?
     Shot { width, height, pixels, draws, adapter: gpu.report() }
+}
+
+/// Width over height.
+pub fn aspect_of(width: u32, height: u32) -> f32 { width.to_f32() / height.to_f32() }
+
+/// Draws an application as it is after exactly `tick` ticks without input.
+pub fn shoot_app<A: pulse.App>(tick: u64, width: u32, height: u32, validation: bool = false) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+    let sim: pulse.Sim<A> = pulse.Sim.at(tick)
+    shoot(A.meshes(), sim.app.frame(aspect_of(width, height)), width, height, validation)?
+}
+
+/// The same for an example by name. `.None` if there is none of that name.
+pub fn shoot_demo(demo: str, tick: u64, width: u32, height: u32, validation: bool) -> Option<Shot> needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+    match demo {
+        "triangle" => .Some(shoot_app<triangle.Triangle>(tick, width, height, validation)?),
+        "cube" => .Some(shoot_app<cube.Cube>(tick, width, height, validation)?),
+        _ => .None,
+    }
+}
+
+/// The update systems of an example, in the order they run.
+pub fn systems_of(demo: str) -> Vec<str> {
+    match demo {
+        "triangle" => triangle.Triangle.systems(),
+        "cube" => cube.Cube.systems(),
+        _ => [],
+    }
 }
 
 /// The pixel at a place, as red, green, blue and alpha.
@@ -63,6 +84,8 @@ pub fn Shot.write_png(s: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
     pub out: Option<str>
     /// How many draws the frame recorded.
     pub draws: u32
+    /// The update systems that ran each tick, in order.
+    pub systems: Vec<str>
     /// Whether bgpu's checks and the Vulkan validation layers were asked for.
     pub validation: bool
     pub adapter: Option<pulse.gpu.AdapterReport>
@@ -70,15 +93,15 @@ pub fn Shot.write_png(s: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 pub fn capture(demo: str, tick: u64, width: u32, height: u32, out: str, validation: bool) -> Capture needs { pulse.gpu.Host, std.sys.Fs } {
-    let result = Capture { schema_version: SCHEMA_VERSION, command: "capture", ok: false, demo: demo.clone(), tick, width, height, out: .None, draws: 0, validation, adapter: .None, error: .None }
-    let .Some(frame) = frame_of(demo, tick) else {
-        result.error = .Some("no example is called '$demo'; there is: $DEMOS")
-        return result
-    }
-    let shot = try { shoot(frame, width, height, validation)? } catch { pulse.gpu.Error { message, .. } => {
+    let result = Capture { schema_version: SCHEMA_VERSION, command: "capture", ok: false, demo: demo.clone(), tick, width, height, out: .None, draws: 0, systems: systems_of(demo), validation, adapter: .None, error: .None }
+    let found = try { shoot_demo(demo, tick, width, height, validation)? } catch { pulse.gpu.Error { message, .. } => {
         result.error = .Some(message)
         return result
     } }
+    let .Some(shot) = found else {
+        result.error = .Some("no example is called '$demo'; there is: $DEMOS")
+        return result
+    }
     result.draws = shot.draws
     result.adapter = .Some(shot.adapter.clone())
     if shot.write_png(out) is .Some(why) {

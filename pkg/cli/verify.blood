@@ -54,7 +54,7 @@ pub fn failures(shot: Shot, probes: [Probe]) -> Vec<str> {
 
 /// The triangle: its corners are at (0.5, 0.1), (0.1, 0.9) and (0.9, 0.9) of the picture. Probes stay well inside
 /// the face or well outside it, away from the edges, where drivers may round differently.
-fn triangle_probes() -> Vec<Probe> {
+priv fn triangle_probes() -> Vec<Probe> {
     // The background (0.005, 0.008, 0.02) in linear light is about (16, 23, 38) sRGB encoded.
     let lo: [u8; 3] = [10, 17, 32]
     let hi: [u8; 3] = [22, 29, 44]
@@ -74,7 +74,7 @@ fn triangle_probes() -> Vec<Probe> {
 }
 
 /// Writes a picture a check looked at, and gives its path if that worked.
-fn save(shot: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
+priv fn save(shot: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
     if shot.write_png(path) is .Some(_) { .None } else { .Some(path.clone()) }
 }
 
@@ -83,36 +83,198 @@ pub fn verify(dir: str) -> Verify needs { pulse.gpu.Host, pulse.platform.System,
     let v = Verify { schema_version: SCHEMA_VERSION, command: "verify", ok: false, adapter: .None, checks: [], skipped: [] }
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => v.skipped.push(Skipped { name: "evidence", reason: "cannot make the directory $dir, so no pictures are kept" }) }
     verify_triangle(dir, mut v)
-    verify_validation(dir, mut v)
-    verify_window(mut v)
+    verify_validation("triangle", dir, mut v)
+    verify_window("triangle", mut v)
+    verify_cube(dir, mut v)
+    verify_occlusion(dir, mut v)
+    verify_validation("cube", dir, mut v)
+    verify_window("cube", mut v)
     v.ok = v.checks.len() > 0
     for c in v.checks { if !c.ok { v.ok = false } }
     v
 }
 
-fn verify_triangle(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
-    let frame = triangle.frame(0)
-    let shot = try { shoot(frame, 800, 600, false)? } catch { pulse.gpu.Error { message, .. } => {
-        v.checks.push(Check { name: "triangle.pixels", ok: false, detail: message, evidence: .None })
-        return
-    } }
+priv fn Verify.add(mut v: Verify, name: str, ok: bool, detail: str, evidence: Option<str> = .None) { v.checks.push(Check { name: name.clone(), ok, detail: detail.clone(), evidence: evidence.clone() }) }
+
+priv fn verify_triangle(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+    let shot = try { shoot_app<triangle.Triangle>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.pixels", false, message) }
     v.adapter = .Some(shot.adapter.clone())
     let wrong = failures(shot, triangle_probes())
     let detail = if wrong.is_empty() { "10 regions of an 800 x 600 frame have the expected colors, ${shot.draws} draw" } else { std.text.join(wrong, "; ") }
-    v.checks.push(Check { name: "triangle.pixels", ok: wrong.is_empty(), detail, evidence: save(shot, "$dir/triangle.png") })
+    v.add("triangle.pixels", wrong.is_empty(), detail, save(shot, "$dir/triangle.png"))
 
     // The same frame without its draws must fail the same probes, or the probes prove nothing.
-    let blank = try { shoot(pulse.Frame { clear: frame.clear }, 800, 600, false)? } catch { pulse.gpu.Error { message, .. } => {
-        v.checks.push(Check { name: "triangle.negative_control", ok: false, detail: message, evidence: .None })
-        return
-    } }
+    let frame = triangle.Triangle.new().frame(aspect_of(800, 600))
+    frame.draws.clear()
+    let blank = try { shoot([], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.negative_control", false, message) }
     let caught = failures(blank, triangle_probes())
     let ok = caught.len() == 5 && blank.draws == 0
     let detail = if ok { "with the draw left out, the 5 probes inside the face fail and the 5 outside still hold" } else { "with the draw left out, ${caught.len()} probes fail instead of 5" }
-    v.checks.push(Check { name: "triangle.negative_control", ok, detail, evidence: save(blank, "$dir/triangle-no-draw.png") })
+    v.add("triangle.negative_control", ok, detail, save(blank, "$dir/triangle-no-draw.png"))
 }
 
-const LAYER: str = "VK_LAYER_KHRONOS_validation"
+/// A color in linear light as the 8-bit sRGB value a target stores.
+pub fn srgb8(linear: f64) -> u8 {
+    let c = std.num.clamp(linear, 0.0, 1.0)
+    let encoded = if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f64.pow(c, 1.0 / 2.4) - 0.055 }
+    (encoded * 255.0 + 0.5).to_u64().to_u8()
+}
+
+priv fn srgb_of(c: math.Vec3) -> [u8; 3] { [srgb8(c.x.to_f64()), srgb8(c.y.to_f64()), srgb8(c.z.to_f64())] }
+
+/// Whether the red, green and blue of a pixel are each within `tolerance` of a color.
+pub fn near(pixel: [u8; 4], want: [u8; 3], tolerance: u8) -> bool {
+    for i in 0..3 {
+        let d = if pixel[i] > want[i] { pixel[i] - want[i] } else { want[i] - pixel[i] }
+        if d > tolerance { return false }
+    }
+    true
+}
+
+/// A box of pixels: its edges, with `right` and `bottom` being the last pixel inside.
+@derive(Copy, Eq) pub struct Bounds { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+
+/// The box around every pixel that is not the background, give or take 8 a channel. `.None` if all are background.
+pub fn drawn_bounds(shot: Shot, background: [u8; 3]) -> Option<Bounds> {
+    let (left, top, right, bottom): (u32, u32, u32, u32) = (shot.width, shot.height, 0, 0)
+    let found = false
+    for y in 0..shot.height {
+        for x in 0..shot.width {
+            let c = shot.at(x, y)
+            let same = near(c, background, 8)
+            if same { continue }
+            found = true
+            left = std.num.min(left, x)
+            right = std.num.max(right, x)
+            top = std.num.min(top, y)
+            bottom = std.num.max(bottom, y)
+        }
+    }
+    if found { .Some(Bounds { left: left.to_f32(), top: top.to_f32(), right: right.to_f32(), bottom: bottom.to_f32() }) } else { .None }
+}
+
+/// The eight corners of the cube example, in the world.
+priv fn cube_corners(world: math.Mat4) -> Vec<math.Vec3> {
+    let h = cube.HALF
+    let out: Vec<math.Vec3> = []
+    for x in [-h, h] { for y in [-h, h] { for z in [-h, h] { out.push(world.transform_point3(math.Vec3.new(x, y, z))) } } }
+    out
+}
+
+/// What is wrong with a picture of the cube example at a state, worked out on the CPU from the same camera: where its
+/// outline must be, and which face colors must be seen where. Empty if nothing is.
+priv fn cube_failures(shot: Shot, state: cube.Cube) -> Vec<str> {
+    let out: Vec<str> = []
+    let camera = state.orbit.camera(aspect_of(shot.width, shot.height))
+    let world = state.transform()
+    let (left, top, right, bottom): (f32, f32, f32, f32) = (std.f32.MAX, std.f32.MAX, std.f32.MIN, std.f32.MIN)
+    for corner in cube_corners(world) {
+        let .Some(p) = camera.project(corner, shot.width, shot.height) else { continue }
+        left = std.num.min(left, p.x)
+        right = std.num.max(right, p.x)
+        top = std.num.min(top, p.y)
+        bottom = std.num.max(bottom, p.y)
+    }
+    let background: [u8; 3] = [srgb8(cube.BACKGROUND.r), srgb8(cube.BACKGROUND.g), srgb8(cube.BACKGROUND.b)]
+    let .Some(seen) = drawn_bounds(shot, background) else {
+        out.push("nothing but the background was drawn")
+        return out
+    }
+    // A pixel is drawn if its middle is covered, so an edge at 100.3 fills pixels from 100 on: within 2 pixels.
+    for (name, got, want) in [("left", seen.left, left), ("top", seen.top, top), ("right", seen.right, right - 1.0), ("bottom", seen.bottom, bottom - 1.0)] {
+        if (got - want).abs() > 2.0 { out.push("the $name edge of the cube is at pixel $got, not at $want") }
+    }
+    // Each face that looks at the camera must show its own color at its middle. A wrong winding, a flipped Y axis
+    // or a missing depth test would show another face there.
+    let normals: [math.Vec3; 6] = [math.Vec3.X, math.Vec3.X.neg(), math.Vec3.Y, math.Vec3.Y.neg(), math.Vec3.Z, math.Vec3.Z.neg()]
+    let visible: u32 = 0
+    for i in 0..6 {
+        let middle = world.transform_point3(normals[i].scale(cube.HALF))
+        let toward = world.transform_vector3(normals[i]).dot(state.orbit.eye().sub(middle))
+        if toward <= 0.0 { continue }
+        visible += 1
+        let .Some(p) = camera.project(middle, shot.width, shot.height) else { continue }
+        let want = srgb_of(cube.FACES[i])
+        let c = shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
+        if !near(c, want, 6) {
+            out.push("face $i at (${p.x.to_u64()}, ${p.y.to_u64()}) is (${c[0]}, ${c[1]}, ${c[2]}), not (${want[0]}, ${want[1]}, ${want[2]})")
+        }
+    }
+    if visible == 0 { out.push("no face looks at the camera") }
+    out
+}
+
+priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<Shot> needs { pulse.gpu.Host, std.sys.Fs } {
+    let shot = try { shoot_app<cube.Cube>(tick, width, height)? } catch { pulse.gpu.Error { message, .. } => {
+        v.add(name, false, message)
+        return .None
+    } }
+    let sim: pulse.Sim<cube.Cube> = pulse.Sim.at(tick)
+    let wrong = cube_failures(shot, sim.app)
+    let detail = if wrong.is_empty() { "tick $tick at $width x $height: the outline is where the camera puts it, and each face toward the camera shows its color" } else { std.text.join(wrong, "; ") }
+    v.add(name, wrong.is_empty(), detail, save(shot, "$dir/$name.png"))
+    .Some(shot)
+}
+
+priv fn verify_cube(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+    let .Some(first) = cube_check("cube.tick0", 0, 800, 600, dir, mut v) else { return }
+    let .Some(later) = cube_check("cube.tick60", 60, 800, 600, dir, mut v) else { return }
+    v.add("cube.turns", first.pixels != later.pixels, if first.pixels != later.pixels { "the pictures at tick 0 and tick 60 differ" } else { "the pictures at tick 0 and tick 60 are the same" })
+    let again = try { shoot_app<cube.Cube>(60, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.repeatable", false, message) }
+    v.add("cube.repeatable", again.pixels == later.pixels, if again.pixels == later.pixels { "tick 60 drawn twice gives the same pixels" } else { "tick 60 drawn twice gives different pixels" })
+
+    // Twice as wide: the cube must keep its height in pixels and its shape, not stretch with the picture.
+    let .Some(wide) = cube_check("cube.wide", 60, 1200, 600, dir, mut v) else { return }
+    let background: [u8; 3] = [srgb8(cube.BACKGROUND.r), srgb8(cube.BACKGROUND.g), srgb8(cube.BACKGROUND.b)]
+    if drawn_bounds(later, background) is .Some(a) && drawn_bounds(wide, background) is .Some(b) {
+        let same = ((a.bottom - a.top) - (b.bottom - b.top)).abs() <= 2.0 && ((a.right - a.left) - (b.right - b.left)).abs() <= 2.0
+        v.add("cube.proportions", same, "the cube is ${a.right - a.left + 1.0} x ${a.bottom - a.top + 1.0} pixels at 800 x 600 and ${b.right - b.left + 1.0} x ${b.bottom - b.top + 1.0} at 1200 x 600")
+    }
+
+    let sim: pulse.Sim<cube.Cube> = pulse.Sim.at(60)
+    let frame = sim.app.frame(aspect_of(800, 600))
+    frame.draws.clear()
+    let blank = try { shoot(cube.Cube.meshes(), frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.negative_control", false, message) }
+    let caught = cube_failures(blank, sim.app)
+    v.add("cube.negative_control", caught.len() > 0, if caught.is_empty() { "with the draw left out, the cube checks still pass" } else { "with the draw left out: ${caught[0]}" })
+}
+
+priv const NEAR: math.Vec3 = math.Vec3 { x: 1.0, y: 0.35, z: 0.02 }
+priv const FAR: math.Vec3 = math.Vec3 { x: 0.02, y: 0.5, z: 0.6 }
+
+/// A small cube in front of a large one, seen from the front. `near_first` is the order they are drawn in.
+priv fn overlap_frame(near_first: bool, depth: bool) -> pulse.Frame {
+    let material = pulse.Material { shader: cube.SHADER, depth }
+    let near = pulse.Draw { material: material.clone(), mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, 1.5)) }
+    let far = pulse.Draw { material, mesh: .Some(pulse.MeshId { index: 1 }), transform: math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, -1.5)) }
+    let camera = pulse.Camera.perspective(math.Vec3.new(0.0, 0.0, 8.0), math.Vec3.ZERO, 0.7853982, aspect_of(400, 400))
+    pulse.Frame { clear: cube.BACKGROUND, camera, draws: if near_first { [near, far] } else { [far, near] } }
+}
+
+/// Depth, not the order of the draws, must decide what is seen where two things overlap.
+priv fn verify_occlusion(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+    let name = "cube.occlusion"
+    let meshes: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [NEAR; 6]), pulse.Mesh.cube(1.5, [FAR; 6])]
+    let a = try { shoot(meshes, overlap_frame(true, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let b = try { shoot(meshes, overlap_frame(false, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    // The middle is covered by both cubes; a little way out, only by the far one.
+    let probes: Vec<Probe> = [
+        Probe { name: "the near cube in the middle", x: 0.5, y: 0.5, lo: [245, 150, 30], hi: [255, 170, 50] },
+        Probe { name: "the far cube beside it", x: 0.72, y: 0.5, lo: [30, 180, 195], hi: [50, 195, 215] },
+    ]
+    let wrong = failures(a, probes)
+    for w in failures(b, probes) { wrong.push("drawn far first: $w") }
+    if a.pixels != b.pixels { wrong.push("the two orders of drawing give different pictures") }
+    let detail = if wrong.is_empty() { "near first and far first give the same picture, with the near cube in front" } else { std.text.join(wrong, "; ") }
+    v.add(name, wrong.is_empty(), detail, save(b, "$dir/cube-occlusion.png"))
+
+    // Without the depth test the same far-last order must put the far cube on top, or the check above proves nothing.
+    let flat = try { shoot(meshes, overlap_frame(true, false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.occlusion_negative_control", false, message) }
+    let caught = failures(flat, probes)
+    v.add("cube.occlusion_negative_control", caught.len() == 1, if caught.len() == 1 { "with depth off and the far cube drawn last, it covers the near one" } else { "with depth off, ${caught.len()} probes fail instead of 1" }, save(flat, "$dir/cube-occlusion-no-depth.png"))
+}
+
+priv const LAYER: str = "VK_LAYER_KHRONOS_validation"
 
 /// The lines of a run's standard error that the Vulkan validation layers or the driver wrote as warnings or errors.
 pub fn validation_messages(stderr: str) -> Vec<str> {
@@ -127,41 +289,30 @@ pub fn layer_was_loaded(stderr: str) -> bool {
 
 /// Vulkan's validation messages go straight to the standard error, so this runs a capture as a child with validation
 /// on and the loader's log turned up, and reads what it wrote.
-fn verify_validation(dir: str, mut v: Verify) needs { std.sys.Process } {
+priv fn verify_validation(demo: str, dir: str, mut v: Verify) needs { std.sys.Process } {
+    let name = "$demo.validation"
+    let picture = "$dir/$demo-validated.png"
     // The shell's parent is this program, which Linux names under /proc.
     let cmd = std.sys.command("sh")
-    for a in ["-c", "VK_LOADER_DEBUG=layer exec /proc/$$PPID/exe \"$$@\"", "pulse", "capture", "triangle", "--validation", "--out", "$dir/triangle-validated.png"] { std.sys.arg(mut cmd, a) }
+    for a in ["-c", "VK_LOADER_DEBUG=layer exec /proc/$$PPID/exe \"$$@\"", "pulse", "capture", demo.clone(), "--tick", "30", "--validation", "--out", picture.clone()] { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 120_000_000_000)
-    let out = std.sys.run_bytes(cmd, 0) catch { std.sys.IoError { .. } => {
-        v.skipped.push(Skipped { name: "triangle.validation", reason: "could not run a capture as a child process" })
-        return
-    } }
-    let stderr = std.text.from_utf8_slice(out.stderr) catch { std.Malformed { .. } => {
-        v.skipped.push(Skipped { name: "triangle.validation", reason: "what the capture wrote to the standard error is not text" })
-        return
-    } }
-    if !layer_was_loaded(stderr) {
-        v.skipped.push(Skipped { name: "triangle.validation", reason: "$LAYER is not installed, or the loader did not load it" })
-        return
-    }
+    let out = std.sys.run_bytes(cmd, 0) catch { std.sys.IoError { .. } => return v.skipped.push(Skipped { name, reason: "could not run a capture as a child process" }) }
+    let stderr = std.text.from_utf8_slice(out.stderr) catch { std.Malformed { .. } => return v.skipped.push(Skipped { name, reason: "what the capture wrote to the standard error is not text" }) }
+    if !layer_was_loaded(stderr) { return v.skipped.push(Skipped { name, reason: "$LAYER is not installed, or the loader did not load it" }) }
     let messages = validation_messages(stderr)
     let ran = out.status == std.sys.Exit.Code { code: 0 }
     let detail = if !ran { "the capture with validation on failed" } else if messages.is_empty() { "$LAYER was loaded and reported nothing" } else { std.text.join(messages, "; ") }
-    v.checks.push(Check { name: "triangle.validation", ok: ran && messages.is_empty(), detail, evidence: .Some("$dir/triangle-validated.png") })
+    v.add(name, ran && messages.is_empty(), detail, .Some(picture))
 }
 
-/// Shows the triangle in a window, resizes it on the way and closes it.
-fn verify_window(mut v: Verify) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+/// Shows an example in a window, resizes it on the way and closes it.
+priv fn verify_window(demo: str, mut v: Verify) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let name = "$demo.window"
     if std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
-        v.skipped.push(Skipped { name: "triangle.window", reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (try tools/bl xvfb-run -a build/pulse verify)" })
-        return
+        return v.skipped.push(Skipped { name, reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (just verify runs on a virtual one)" })
     }
-    let r = run_demo("triangle", RunOptions { frames: 20, resize_to: .Some((640, 480)) })
-    if r.error is .Some(e) {
-        v.checks.push(Check { name: "triangle.window", ok: false, detail: e, evidence: .None })
-        return
-    }
-    let ok = r.presented >= 10 && r.width == 640 && r.height == 480 && r.configured >= 2 && r.ended_by == "frames"
-    let detail = "${r.presented} frames shown and ${r.skipped} skipped; resized from 800 x 600 to ${r.width} x ${r.height}; surface configured ${r.configured} times; ended by ${r.ended_by}"
-    v.checks.push(Check { name: "triangle.window", ok, detail, evidence: .None })
+    let r = run_demo(demo, RunOptions { frames: 20, resize_to: .Some((640, 480)) })
+    if r.error is .Some(e) { return v.add(name, false, e) }
+    let ok = r.presented >= 10 && r.width == 640 && r.height == 480 && r.configured >= 2 && r.ended_by == "frames" && r.tick == r.presented + r.skipped
+    v.add(name, ok, "${r.presented} frames shown and ${r.skipped} skipped, at tick ${r.tick}; resized from 800 x 600 to ${r.width} x ${r.height}; surface configured ${r.configured} times; ended by ${r.ended_by}")
 }

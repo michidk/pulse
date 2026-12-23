@@ -1,0 +1,62 @@
+/// Meshes: what the GPU is given to draw.
+namespace pulse
+
+/// One corner of a triangle. A shader takes these at locations 0 to 3, in this order.
+@derive(Copy, Eq) pub struct Vertex {
+    pub position: math.Vec3
+    /// Points away from the surface, and has length one.
+    pub normal: math.Vec3 = math.Vec3.Y
+    /// Where in a texture this corner is: (0, 0) is the top left.
+    pub uv: math.Vec2 = math.Vec2.ZERO
+    /// In linear light.
+    pub color: math.Vec3 = math.Vec3.ONE
+}
+
+/// How many bytes a vertex takes on the GPU: eleven `f32`.
+pub const Vertex.SIZE: u32 = 44
+
+/// Triangles. Every three indices are one, counter-clockwise when seen from its front.
+pub struct Mesh {
+    pub name: str
+    pub vertices: Vec<Vertex>
+    pub indices: Vec<u32>
+}
+
+/// The vertices as the GPU reads them.
+pub fn Mesh.vertex_bytes(m: Mesh) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(m.vertices.len() * Vertex.SIZE.to_u64())
+    for v in m.vertices {
+        for f in [v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.uv.x, v.uv.y, v.color.x, v.color.y, v.color.z] { out.push_u32_le(f.to_bits()) }
+    }
+    out
+}
+
+/// The indices as the GPU reads them.
+pub fn Mesh.index_bytes(m: Mesh) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(m.indices.len() * 4)
+    for i in m.indices { out.push_u32_le(i) }
+    out
+}
+
+/// A flat four-sided face. The corners go counter-clockwise when seen from the side `normal` points to.
+pub fn Mesh.add_quad(mut m: Mesh, corners: [math.Vec3; 4], normal: math.Vec3, color: math.Vec3) {
+    let base = m.vertices.len().to_u32()
+    let uvs: [math.Vec2; 4] = [math.Vec2.new(0.0, 1.0), math.Vec2.new(1.0, 1.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.0, 0.0)]
+    for i in 0..4 { m.vertices.push(Vertex { position: corners[i], normal, uv: uvs[i], color }) }
+    for i in [0u32, 1, 2, 0, 2, 3] { m.indices.push(base + i) }
+}
+
+/// A cube around the origin with sides of length `2 * half`, and one color for each face: +X, -X, +Y, -Y, +Z, -Z.
+priv fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+pub fn Mesh.cube(half: f32, colors: [math.Vec3; 6]) -> Mesh {
+    let m = Mesh { name: "cube", vertices: [], indices: [] }
+    let h = half
+    m.add_quad([v(h, -h, h), v(h, -h, -h), v(h, h, -h), v(h, h, h)], math.Vec3.X, colors[0])
+    m.add_quad([v(-h, -h, -h), v(-h, -h, h), v(-h, h, h), v(-h, h, -h)], math.Vec3.X.neg(), colors[1])
+    m.add_quad([v(-h, h, h), v(h, h, h), v(h, h, -h), v(-h, h, -h)], math.Vec3.Y, colors[2])
+    m.add_quad([v(-h, -h, -h), v(h, -h, -h), v(h, -h, h), v(-h, -h, h)], math.Vec3.Y.neg(), colors[3])
+    m.add_quad([v(-h, -h, h), v(h, -h, h), v(h, h, h), v(-h, h, h)], math.Vec3.Z, colors[4])
+    m.add_quad([v(h, -h, -h), v(-h, -h, -h), v(-h, h, -h), v(h, h, -h)], math.Vec3.Z.neg(), colors[5])
+    m
+}

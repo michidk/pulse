@@ -1,6 +1,6 @@
 namespace pulse.cli
 
-fn solid(r: u8, g: u8, b: u8) -> Shot {
+priv fn solid(r: u8, g: u8, b: u8) -> Shot {
     let pixels: Vec<u8> = []
     for _ in 0..16 { for c in [r, g, b, 255] { pixels.push(c) } }
     Shot { width: 4, height: 4, pixels, draws: 0, adapter: pulse.gpu.AdapterReport { name: "", backend: "vulkan", device_type: "cpu", driver: "", driver_info: "", vendor_id: 0, device_id: 0 } }
@@ -32,4 +32,16 @@ test "the command line is taken apart, and mistakes are refused" {
         let refused = try { Args.parse(line)?.command.is_empty() } catch { Usage { .. } => true }
         assert refused
     }
+}
+
+test "linear light is encoded as sRGB" {
+    assert srgb8(0.0) == 0 && srgb8(1.0) == 255 && srgb8(0.05) == 63 && srgb8(0.3333) == 156
+}
+
+test "the box around what was drawn" {
+    let s = solid(16, 23, 38)
+    assert drawn_bounds(s, [16, 23, 38]).is_none()
+    // One pixel at (2, 1).
+    s.pixels[(1 * 4 + 2) * 4] = 200
+    assert drawn_bounds(s, [16, 23, 38]) == .Some(Bounds { left: 2.0, top: 1.0, right: 2.0, bottom: 1.0 })
 }

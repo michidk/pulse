@@ -7,7 +7,7 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 | Milestone | State | Demo |
 |---|---|---|
 | M1 triangle | done, with the gaps listed below | `just capture triangle`, `just run triangle` |
-| M2 rotating cube | not started | |
+| M2 rotating cube | done, with the gaps listed below | `just capture cube --tick 60`, `just run cube` |
 | M3 glTF scene | not started | |
 | M4 particles | not started | |
 
@@ -36,7 +36,14 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M1: the check fails without the draw | `just verify`, check `triangle.negative_control` | pass: with the draw left out the 5 inside probes fail |
 | M1: Vulkan validation | `just verify`, check `triangle.validation` | pass: the loader's log shows the Khronos layer inserted, and it wrote no warning or error |
 | M1: window presentation and resize | `just verify`, check `triangle.window` (Xvfb, X11) | pass: 20 frames presented, window resized from 800 × 600 to 640 × 480, surface reconfigured, orderly close |
-| Unit tests | `just test` | 9 of 9 pass |
+| M2: outline and faces at two orientations | `just verify`, checks `cube.tick0`, `cube.tick60` | pass: the outline is within 2 pixels of where the camera projects the corners, and every face toward the camera shows its own color at its middle (this is what proves winding, culling and the Y axis) |
+| M2: it turns, and a tick is exact | `cube.turns`, `cube.repeatable` | pass: tick 0 and tick 60 differ; tick 60 drawn twice is identical |
+| M2: two aspect ratios | `cube.wide`, `cube.proportions` | pass: 423 × 439 pixels at both 800 × 600 and 1200 × 600 |
+| M2: the checks fail without the draw | `cube.negative_control` | pass |
+| M2: depth decides, not draw order | `cube.occlusion`, `cube.occlusion_negative_control` | pass: near-first and far-first give identical pictures with the near cube in front; with depth off the far cube covers it |
+| M2: validation and window | `cube.validation`, `cube.window` | pass |
+| M2: pause, single step, reset, input, system order | `just test` (`pkg/pulse/app_tests.blood`) | pass |
+| Unit tests | `just test` | 18 of 18 pass |
 | Type check and lint | `just check` | clean |
 
 The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it looked at in `build/verify`.
@@ -49,6 +56,9 @@ The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it loo
   pixels back from the display.
 - **Wayland, a real display, a hardware GPU, Windows.** Only X11 on Xvfb with a software driver has run.
 - **Upstream `bgpu_examples`** (`hello-window`) has not been built; only the HAL example was.
+- **Keys in the window.** Pause, step, reset and orbit are tested on the simulation, not by pressing keys: nothing
+  sends key events under Xvfb.
+- **Frame pacing.** `just run` follows the clock with whole ticks; no test measures it.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
 
 ## Known issues
@@ -62,6 +72,6 @@ The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it loo
 
 ## Next
 
-1. M2: vertex and index buffers, uniforms, a depth attachment and back-face culling in `pulse.gpu`.
-2. Transform, camera and mesh in `pulse`, a fixed-step tick and named update systems.
-3. `examples/cube`, `pulse capture cube --tick 60`, and checks for two orientations, two aspect ratios and occlusion.
+1. M3: textures, samplers and material bindings in `pulse.gpu`; a lit shader with one directional light and ambient.
+2. A glTF 2.0 GLB reader for the documented static subset, into `pulse` meshes, materials and a scene.
+3. A small typed ECS for transforms, mesh instances, cameras and lights; `pulse inspect scene`.

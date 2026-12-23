@@ -1,0 +1,49 @@
+/// Cameras.
+namespace pulse
+
+/// Where the frame is seen from, and how.
+@derive(Copy, Eq) pub struct Camera {
+    /// Takes the world to the camera, which looks along its own -Z with +Y up.
+    pub view: math.Mat4 = math.Mat4.IDENTITY
+    /// Takes what the camera sees to clip space, with depth from 0 to 1.
+    pub projection: math.Mat4 = math.Mat4.IDENTITY
+}
+
+/// A camera at `eye` that looks at `target`. `fov_y` is the angle from the bottom of the picture to its top, and
+/// `aspect` its width over its height.
+pub fn Camera.perspective(eye: math.Vec3, target: math.Vec3, fov_y: f32, aspect: f32, near: f32 = 0.1, far: f32 = 100.0) -> Camera {
+    Camera { view: math.Mat4.look_at_rh(eye, target, math.Vec3.Y), projection: math.Mat4.perspective_rh_zo(fov_y, aspect, near, far) }
+}
+
+/// Takes the world to clip space.
+pub fn Camera.clip_from_world(c: Camera) -> math.Mat4 { c.projection.mul(c.view) }
+
+/// Where a point of the world is in a picture of `width` by `height` pixels, from the top left. `.None` behind the camera.
+pub fn Camera.project(c: Camera, point: math.Vec3, width: u32, height: u32) -> Option<math.Vec2> {
+    let clip = c.clip_from_world().mul_vec4(point.extend(1.0))
+    if clip.w <= 0.0 { return .None }
+    .Some(math.Vec2.new((clip.x / clip.w * 0.5 + 0.5) * width.to_f32(), (0.5 - clip.y / clip.w * 0.5) * height.to_f32()))
+}
+
+/// A camera that goes around a point: `yaw` around the Y axis, `pitch` up from the ground, at `distance`.
+@derive(Copy, Eq) pub struct Orbit {
+    pub target: math.Vec3 = math.Vec3.ZERO
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub distance: f32 = 5.0
+    pub fov_y: f32 = 0.7853982
+}
+
+/// Turns by the given angles. The pitch stops short of straight up and straight down.
+pub fn Orbit.turn(mut o: Orbit, yaw: f32, pitch: f32) {
+    o.yaw += yaw
+    o.pitch = std.num.clamp(o.pitch + pitch, -1.5, 1.5)
+}
+
+/// Where the camera is.
+pub fn Orbit.eye(o: Orbit) -> math.Vec3 {
+    let flat = std.f32.cos(o.pitch) * o.distance
+    o.target.add(math.Vec3.new(std.f32.sin(o.yaw) * flat, std.f32.sin(o.pitch) * o.distance, std.f32.cos(o.yaw) * flat))
+}
+
+pub fn Orbit.camera(o: Orbit, aspect: f32) -> Camera { Camera.perspective(o.eye(), o.target, o.fov_y, aspect) }

@@ -1,5 +1,5 @@
 /// A large centered triangle with a red, a green and a blue corner on a dark background. The shader makes the three
-/// corners from the vertex index, so there is no mesh.
+/// corners from the vertex index, so there is no mesh, no camera and nothing that moves.
 namespace triangle
 
 pub const SHADER: str = "examples/triangle/triangle.wgsl"
@@ -7,8 +7,14 @@ pub const SHADER: str = "examples/triangle/triangle.wgsl"
 /// The background, in linear light.
 pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.005, g: 0.008, b: 0.02 }
 
-/// The frame at a tick. Every tick looks the same.
-pub fn frame(tick: u64) -> pulse.Frame {
-    let _ = tick
-    pulse.Frame { clear: BACKGROUND, draws: [pulse.Draw { shader: SHADER, vertices: 3 }] }
+@derive(Copy) pub struct Triangle {}
+
+impl pulse.App for Triangle {
+    fn new() -> Triangle { Triangle {} }
+    fn meshes() -> Vec<pulse.Mesh> { [] }
+    fn systems() -> Vec<str> { [] }
+    fn update(mut a: Triangle, system: str, step: pulse.Step) {}
+    fn frame(a: Triangle, aspect: f32) -> pulse.Frame {
+        pulse.Frame { clear: BACKGROUND, draws: [pulse.Draw { material: pulse.Material { shader: SHADER, depth: false, cull_back: false }, vertices: 3 }] }
+    }
 }

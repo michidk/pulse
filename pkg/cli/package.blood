@@ -9,6 +9,8 @@ Package {
         Dep { name: "pulse.render", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env] }
         Dep { name: "triangle" }
+        Dep { name: "cube" }
+        Dep { name: "math", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock, .Process]

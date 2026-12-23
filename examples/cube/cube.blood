@@ -1,0 +1,56 @@
+/// A cube with a different color on each face, turning around two axes in front of a camera that can orbit it.
+namespace cube
+
+pub const SHADER: str = "examples/cube/cube.wgsl"
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.005, g: 0.008, b: 0.02 }
+
+/// Half the length of a side.
+pub const HALF: f32 = 1.0
+
+/// The colors of the faces +X, -X, +Y, -Y, +Z, -Z, in linear light: red, cyan, green, magenta, blue, yellow.
+pub const FACES: [math.Vec3; 6] = [
+    math.Vec3 { x: 1.0, y: 0.05, z: 0.05 }, math.Vec3 { x: 0.05, y: 1.0, z: 1.0 }, math.Vec3 { x: 0.05, y: 1.0, z: 0.05 },
+    math.Vec3 { x: 1.0, y: 0.05, z: 1.0 }, math.Vec3 { x: 0.05, y: 0.05, z: 1.0 }, math.Vec3 { x: 1.0, y: 1.0, z: 0.05 },
+]
+
+/// Radians a second around the Y axis and around the X axis.
+pub const SPIN_Y: f32 = 0.9
+pub const SPIN_X: f32 = 0.5
+
+@derive(Copy) pub struct Cube {
+    /// How far the cube has turned around Y and around X.
+    pub angle_y: f32
+    pub angle_x: f32
+    pub orbit: pulse.Orbit
+}
+
+/// Where the cube is in the world: turned around X first, then around Y.
+pub fn Cube.transform(c: Cube) -> math.Mat4 { math.Mat4.from_rotation_y(c.angle_y).mul(math.Mat4.from_rotation_x(c.angle_x)) }
+
+/// Turns the cube a little.
+priv fn spin(mut c: Cube, step: pulse.Step) {
+    c.angle_y += SPIN_Y * step.dt
+    c.angle_x += SPIN_X * step.dt
+}
+
+/// Moves the camera around the cube as the person asks.
+priv fn orbit(mut c: Cube, step: pulse.Step) { c.orbit.turn(step.input.orbit.x, step.input.orbit.y) }
+
+impl pulse.App for Cube {
+    fn new() -> Cube { Cube { angle_y: 0.0, angle_x: 0.0, orbit: pulse.Orbit { yaw: 0.6, pitch: 0.45, distance: 5.0 } } }
+    fn meshes() -> Vec<pulse.Mesh> { [pulse.Mesh.cube(HALF, FACES)] }
+    fn systems() -> Vec<str> { ["spin", "orbit"] }
+    fn update(mut a: Cube, system: str, step: pulse.Step) {
+        match system {
+            "spin" => spin(mut a, step),
+            "orbit" => orbit(mut a, step),
+            _ => (),
+        }
+    }
+    fn frame(a: Cube, aspect: f32) -> pulse.Frame {
+        pulse.Frame {
+            clear: BACKGROUND, camera: a.orbit.camera(aspect),
+            draws: [pulse.Draw { material: pulse.Material { shader: SHADER }, mesh: .Some(pulse.MeshId { index: 0 }), transform: a.transform() }],
+        }
+    }
+}

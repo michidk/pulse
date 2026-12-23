@@ -31,10 +31,13 @@ The engine is being built example by example: a triangle, a rotating cube, a glT
 
 Each milestone is a demo you can run, and each picture here is a frame Pulse drew on Vulkan and read back.
 
-| Triangle |
-|---|
-| <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner on a dark background" width="400"> |
-| `just capture triangle` · [source](examples/triangle) |
+| Triangle | Cube |
+|---|---|
+| <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner on a dark background" width="400"> | <img src="docs/screenshots/cube.png" alt="A cube in perspective with a green, a blue and a cyan face on a dark background" width="400"> |
+| `just capture triangle` · [source](examples/triangle) | `just capture cube --tick 60` · [source](examples/cube) |
+| One draw, corners made in the shader. | A mesh, a camera and a depth test; it turns in fixed steps. |
+
+In a window (`just run cube`): Space pauses, `N` steps one tick, `R` resets, the arrows turn the camera, Escape quits.
 
 ## Try it
 
@@ -52,8 +55,9 @@ just verify                             # the acceptance checks
 $ just verify
 pass  triangle.pixels: 10 regions of an 800 x 600 frame have the expected colors, 1 draw
 pass  triangle.negative_control: with the draw left out, the 5 probes inside the face fail and the 5 outside still hold
-pass  triangle.validation: VK_LAYER_KHRONOS_validation was loaded and reported nothing
-pass  triangle.window: 20 frames shown and 0 skipped; resized from 800 x 600 to 640 x 480; surface configured 2 times; ended by frames
+pass  cube.tick60: tick 60 at 800 x 600: the outline is where the camera puts it, and each face toward the camera shows its color
+pass  cube.occlusion: near first and far first give the same picture, with the near cube in front
+...
 ok
 ```
 
@@ -71,7 +75,7 @@ Every command takes `--json` and then prints one object with `schema_version`, `
 
 ```console
 $ just capture triangle --json
-{"schema_version":1,"command":"capture","ok":true,"demo":"triangle","tick":0,"width":800,"height":600,"out":"triangle.png","draws":1,"validation":false,"adapter":{"name":"llvmpipe (LLVM 20.1.2, 256 bits)","backend":"vulkan","device_type":"cpu","driver":"llvmpipe","driver_info":"Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)","vendor_id":65541,"device_id":0},"error":null}
+{"schema_version":1,"command":"capture","ok":true,"demo":"triangle","tick":0,"width":800,"height":600,"out":"triangle.png","draws":1,"systems":[],"validation":false,"adapter":{"name":"llvmpipe (LLVM 20.1.2, 256 bits)","backend":"vulkan","device_type":"cpu","driver":"llvmpipe","driver_info":"Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)","vendor_id":65541,"device_id":0},"error":null}
 ```
 
 Or paste this prompt into your coding agent:
@@ -88,7 +92,7 @@ Without `just`, the recipes are one line each in the [justfile](justfile): `tool
 
 | Package | Directory | What it does |
 |---|---|---|
-| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: plain data that describes a frame. No GPU, no files, no rights. |
+| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: meshes, cameras, frames as plain data, and state that advances in fixed steps through named systems. No GPU, no files, no rights. |
 | `pulse.render` | [`pkg/render`](pkg/render) | Draws a frame with `pulse.gpu`. The same code draws off screen and in a window. |
 | `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |
 | `pulse.platform` | [`pkg/platform`](pkg/platform) | The optional window and its input, on X11 or Wayland. |

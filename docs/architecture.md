@@ -69,8 +69,17 @@ control in `pulse verify`) without touching the example.
 
 ## Coordinates
 
-Fixed now so that M2 does not have to choose: right-handed world, Y up, clip-space depth from 0 to 1,
-counter-clockwise front faces. M2 verifies winding and Y orientation with a rendered test before relying on them.
+Right-handed world, Y up; a camera looks along its own -Z. Clip-space depth goes from 0 (near) to 1 (far), and the depth
+test is "less". Front faces are counter-clockwise. Matrices are column-major and act on column vectors, as in Blood's
+`math` package, which Pulse uses as it is. `pulse verify` checks all of this on rendered pixels: each face of the cube
+that looks at the camera must show its own color where the CPU projects its middle.
+
+## Simulation
+
+An application implements `pulse.App`: its state at tick 0, its meshes, the names of its update systems in order, one
+function that runs a system for a step, and one that describes the frame. `pulse.Sim` owns the tick count, pause, single
+step and reset. A tick is 1/60 s and never reads the clock, so `pulse capture cube --tick 60` is the same picture on
+every run. In a window the host computes as many whole ticks as the clock is owed, at most five a frame.
 
 ## Command output
 

@@ -13,12 +13,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, std.Log.Null } { run(std.os.args()) } }
 }
 
-const USAGE: str = "usage: pulse doctor [--json]
+priv const USAGE: str = "usage: pulse doctor [--json]
        pulse capture EXAMPLE [--out FILE.png] [--width N] [--height N] [--tick N] [--validation] [--json]
        pulse run EXAMPLE [--width N] [--height N] [--frames N] [--validation] [--json]
        pulse verify [--out DIR] [--json]"
 
-fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let a = try { Args.parse(args)? } catch { Usage { message } => {
         std.sys.Stdio.eprintln("pulse: $message\n$USAGE")
         return 2
@@ -61,7 +61,7 @@ pub fn Verify.text(v: Verify) -> str {
     out
 }
 
-fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
 
 /// A command line that cannot be understood.
 pub struct Usage { pub message: str }

@@ -1,0 +1,7 @@
+/// The M2 example: a cube with six colored faces that turns around two axes.
+Package {
+    name: "cube"
+    src: "."
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
+    caps: []
+}

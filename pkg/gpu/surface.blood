@@ -11,6 +11,8 @@ pub fn SurfaceSource.of(handle: bgpu_core.WindowHandle) -> SurfaceSource { Surfa
 pub linear struct Surface {
     priv raw: bgpu.Surface
     priv config: bgpu_types.SurfaceConfiguration
+    /// As large as the surface.
+    priv depth: bgpu.Texture
     /// What pipelines for this surface are made for.
     pub format: Format
     /// How often it was configured: once at first, and again for each change of size and each outdated frame.
@@ -44,7 +46,8 @@ pub fn Gpu.open_window(source: SurfaceSource, width: u32, height: u32, options: 
         fail e
     } }
     raw.configure(gpu.device, config)
-    (gpu, Surface { raw, config, format: Format { raw: format }, configured: 1 })
+    let depth = gpu.create_depth(width, height)
+    (gpu, Surface { raw, config, depth, format: Format { raw: format }, configured: 1 })
 }
 
 pub fn Surface.close(move s: Surface) needs { Host } {
@@ -65,6 +68,7 @@ pub fn Surface.resize(mut s: Surface, g: Gpu, width: u32, height: u32) needs { H
     s.config.height = height
     if s.is_empty() { return }
     s.raw.configure(g.device, s.config)
+    s.depth = g.create_depth(width, height)
     s.configured += 1
 }
 
@@ -95,7 +99,7 @@ pub fn Surface.acquire(mut s: Surface, g: Gpu) -> WindowFrame needs { Host } fai
 
 /// Starts a pass on a picture of a window, as [[Gpu.begin]] does on a target.
 pub fn Gpu.begin_frame(g: Gpu, frame: WindowFrame, surface: Surface, clear: [f64; 4]) -> Pass needs { Host } {
-    g.begin_on(g.device.create_view(frame.texture.texture(), .{ format: .Some(surface.format.raw) }), clear)
+    g.begin_on(g.device.create_view(frame.texture.texture(), .{ format: .Some(surface.format.raw) }), g.device.create_view(surface.depth), clear)
 }
 
 /// Shows the picture, after its pass was submitted.

@@ -1,4 +1,8 @@
-/// `pulse`: what an application is written against. An example describes each frame as data, and the renderer draws it.
+/// `pulse`: what an application is written against. An example keeps its state, advances it in fixed steps with named
+/// systems, and describes each frame as data. The renderer draws that data; the example never touches the GPU.
+///
+/// Coordinates: right-handed world, Y up, the camera looks along its own -Z. Clip depth goes from 0 (near) to 1 (far).
+/// Front faces are counter-clockwise. Angles are radians. Colors are in linear light.
 namespace pulse
 
 /// A color in linear light, each part from 0 to 1.
@@ -9,18 +13,36 @@ namespace pulse
     pub a: f64 = 1.0
 }
 
+/// A mesh of an application, by its place in the list that [[App.meshes]] gives.
+@derive(Copy, Eq) pub struct MeshId { pub index: u32 }
+
+/// How something is drawn.
+@derive(Eq) pub struct Material {
+    /// The WGSL file, from the root of the repository, with a vertex stage `vs_main` and a fragment stage `fs_main`.
+    /// A shader for a mesh declares `struct Object { clip_from_local: mat4x4<f32>, world_from_local: mat4x4<f32> }` as
+    /// the uniform at group 0, binding 0, and takes the fields of [[Vertex]] at locations 0 to 3.
+    pub shader: str
+    /// Hidden by what is nearer, and hides what is farther.
+    pub depth: bool = true
+    /// Faces seen from behind are left out.
+    pub cull_back: bool = true
+}
+
 /// One thing to draw.
 pub struct Draw {
-    /// The WGSL file, from the root of the repository. It has a vertex stage `vs_main` and a fragment stage `fs_main`.
-    pub shader: str
-    /// How many vertices the shader makes from the vertex index.
-    pub vertices: u32
+    pub material: Material
+    /// The mesh to draw. Without one, the shader makes `vertices` vertices from the vertex index.
+    pub mesh: Option<MeshId> = .None
+    pub vertices: u32 = 0
+    /// Where the mesh is in the world.
+    pub transform: math.Mat4 = math.Mat4.IDENTITY
 }
 
 /// Everything one frame shows.
 pub struct Frame {
     /// What the target is filled with before anything is drawn.
     pub clear: Color = Color {}
-    /// Drawn in this order.
+    pub camera: Camera = Camera {}
+    /// Drawn in this order. With depth on, the order does not change the picture.
     pub draws: Vec<Draw> = []
 }

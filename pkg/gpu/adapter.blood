@@ -60,13 +60,13 @@ pub fn probe(options: Options = Options {}) -> AdapterReport needs { Host } fail
 }
 
 /// Only Vulkan is asked for, whatever `WGPU_BACKEND` says.
-fn instance_descriptor(options: Options) -> bgpu_types.InstanceDescriptor {
+priv fn instance_descriptor(options: Options) -> bgpu_types.InstanceDescriptor {
     let flags = if options.validation { bgpu_types.InstanceFlags.debugging() } else { bgpu_types.InstanceFlags.default() }
     bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.VULKAN, flags }
 }
 
 /// The second check: what bgpu handed back must itself say it is Vulkan.
-fn report_of(info: bgpu_types.AdapterInfo) -> AdapterReport fails { Error } {
+priv fn report_of(info: bgpu_types.AdapterInfo) -> AdapterReport fails { Error } {
     if !(info.backend is .Vulkan) {
         fail Error { kind: .UnexpectedBackend, message: "Pulse draws with Vulkan only, and adapter '${info.name}' is ${info.backend.to_str()}" }
     }
@@ -77,6 +77,6 @@ fn report_of(info: bgpu_types.AdapterInfo) -> AdapterReport fails { Error } {
     }
 }
 
-fn kind_of(k: bgpu.ErrorKind) -> ErrorKind {
+priv fn kind_of(k: bgpu.ErrorKind) -> ErrorKind {
     match k { .Validation => .Validation, .OutOfMemory => .OutOfMemory, .Internal => .Internal, .DeviceLost => .DeviceLost, .Unavailable => .Unavailable }
 }

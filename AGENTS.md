@@ -26,8 +26,10 @@ slow and not ours to fix.
 ## Rules
 
 - Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe` and the GPU services.
-- An example returns `pulse.Frame` data and depends on `pulse` alone. To add one, add its package under `examples/`, its
-  name to `frame_of` in `pkg/cli/capture.blood`, and its checks to `pkg/cli/verify.blood` with a negative control.
+- An example implements `pulse.App` and depends on `pulse` and `math` alone. To add one, add its package under
+  `examples/`, its name to `DEMOS`, `shoot_demo` and `systems_of` in `pkg/cli/capture.blood` and to `run_demo` in
+  `pkg/cli/run.blood`, and its checks to `pkg/cli/verify.blood` with a negative control.
+- Write `pub` or `priv` on every item. A method that another file of the same package calls stays bare.
 - Examples and gameplay code get no `ffi` and no capabilities.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.
 - A render check must read real pixels back from Vulkan. Do not weaken an acceptance test to get a change through.

@@ -2,6 +2,6 @@
 Package {
     name: "triangle"
     src: "."
-    deps: [Dep { name: "pulse" }]
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []
 }

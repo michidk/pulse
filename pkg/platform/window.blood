@@ -61,7 +61,7 @@ pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
     })
 }
 
-fn key_of(k: bgpu_window.Key) -> Key {
+priv fn key_of(k: bgpu_window.Key) -> Key {
     match k {
         .Escape => .Escape, .Enter => .Enter, .Space => .Space, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down,
         .Char(c) => .Char(c),
