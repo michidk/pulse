@@ -140,9 +140,3 @@ just verify     # the acceptance checks
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for changes and a few small tasks to start with. [AGENTS.md](AGENTS.md) is the short version for coding agents.
-
-<p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
-
-## Third-party
-
-bgpu is MIT licensed and builds on wgpu and naga by the gfx-rs developers. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
