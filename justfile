@@ -46,6 +46,10 @@ verify *args: build
 inspect asset *args: build
     {{bl}} {{pulse}} inspect scene --asset {{asset}} {{args}}
 
+# Time the particle example in both memory layouts: `just bench --counts 1000,10000,100000 --seed 17 --json`.
+bench *args: build
+    {{bl}} {{pulse}} bench particles {{args}}
+
 # Write the GLB fixtures again from tools/make_assets.py (on the host: needs python3).
 assets:
     python3 -I tools/make_assets.py assets
@@ -59,6 +63,7 @@ screenshots: build
     {{bl}} {{pulse}} capture triangle --out docs/screenshots/triangle.png
     {{bl}} {{pulse}} capture cube --tick 60 --out docs/screenshots/cube.png
     {{bl}} {{pulse}} capture scene --out docs/screenshots/scene.png
+    {{bl}} {{pulse}} capture particles --tick 240 --out docs/screenshots/particles.png
 
 # Everything a change must pass.
 all: check test verify

@@ -92,6 +92,9 @@ pub fn verify(dir: str) -> Verify needs { pulse.gpu.Host, pulse.platform.System,
     verify_scene(dir, mut v)
     verify_validation("scene", dir, mut v)
     verify_window("scene", mut v)
+    verify_particles(dir, mut v)
+    verify_validation("particles", dir, mut v)
+    verify_window("particles", mut v)
     v.ok = v.checks.len() > 0
     for c in v.checks { if !c.ok { v.ok = false } }
     v

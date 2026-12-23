@@ -1,0 +1,212 @@
+/// A cloud of glowing particles at night, pulled toward the pointer. The simulation runs on the CPU in one of two
+/// layouts with the same arithmetic, so their results can be compared bit for bit.
+namespace particles
+
+pub const SPRITE_SHADER: str = "examples/particles/particles.wgsl"
+/// The unlit shader of the cube example draws the ground and the pillars.
+pub const SOLID_SHADER: str = "examples/cube/cube.wgsl"
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.003, g: 0.004, b: 0.012 }
+
+/// The seed and the count a reset goes back to.
+pub const SEED: u64 = 17
+pub const COUNT: u64 = 10_000
+/// What the number keys 1, 2 and 3 choose.
+pub const PRESETS: [u64; 3] = [1_000, 10_000, 100_000]
+
+/// How hard the attractor pulls from near (falling off with the square of the distance) and from far (growing
+/// with the distance, so that the whole cloud follows it), how close counts as touching it, and how much speed is
+/// kept each tick.
+priv const PULL: f32 = 2.4
+priv const FOLLOW: f32 = 0.6
+priv const SOFT: f32 = 0.35
+priv const KEEP: f32 = 0.9995
+
+/// One particle. `heat` goes from 0 (cool, blue) to 1 (warm, orange) and never changes.
+@derive(Copy, Eq, std.SoA) pub struct Particle {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub vx: f32
+    pub vy: f32
+    pub vz: f32
+    pub heat: f32
+}
+
+/// How the particles lie in memory.
+@derive(Copy, Eq) pub enum Layout {
+    /// An array of records: all fields of one particle side by side.
+    Records,
+    /// A struct of arrays, as `@derive(std.SoA)` makes it: each field in its own array.
+    Columns,
+}
+
+pub fn Layout.name(l: Layout) -> str { match l { .Records => "records", .Columns => "columns" } }
+
+/// The particles, in one of the two layouts. The other one stays empty.
+pub struct Cloud {
+    pub layout: Layout
+    pub records: Vec<Particle>
+    pub columns: Particle.SoA
+}
+
+/// The next number of a fixed sequence, from 0 up to 1.
+@overflow(wrap) priv fn next(mut state: u64) -> f32 {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    (state >> 40).to_f32() / 16777216.0
+}
+
+/// `count` particles in a flat ring around (0, 1, 0), each moving along the ring. The same seed gives the same cloud
+/// in either layout.
+pub fn Cloud.seeded(count: u64, seed: u64, layout: Layout) -> Cloud {
+    let c = Cloud { layout, records: [], columns: Particle.SoA.new() }
+    let state = seed * 2 + 0x9E3779B97F4A7C15
+    for _ in 0..count {
+        let radius = 0.5 + 2.9 * next(mut state)
+        let angle = 6.2831855 * next(mut state)
+        // The speed that keeps a particle on its circle while the attractor stays in the middle.
+        let near = radius * radius + SOFT
+        let speed = radius * std.f32.sqrt(PULL / (near * std.f32.sqrt(near)) + FOLLOW)
+        let p = Particle {
+            x: std.f32.cos(angle) * radius, y: 1.0 + (next(mut state) - 0.5) * 0.5, z: std.f32.sin(angle) * radius,
+            vx: -std.f32.sin(angle) * speed, vy: (next(mut state) - 0.5) * 0.3, vz: std.f32.cos(angle) * speed,
+            // Warm near the middle, cool at the rim, with some of each everywhere.
+            heat: std.num.clamp(1.15 - (radius - 0.5) / 2.9 + (next(mut state) - 0.5) * 0.7, 0.0, 1.0),
+        }
+        if layout is .Records { c.records.push(p) } else { c.columns.push(p) }
+    }
+    c
+}
+
+pub fn Cloud.len(c: Cloud) -> u64 { if c.layout is .Records { c.records.len() } else { c.columns.len() } }
+
+/// One tick for an array of records.
+priv fn move_records(mut ps: Vec<Particle>, to: math.Vec3, dt: f32) {
+    for p in mut ps {
+        let dx = to.x - p.x
+        let dy = to.y - p.y
+        let dz = to.z - p.z
+        let d2 = dx * dx + dy * dy + dz * dz + SOFT
+        let pull = (PULL / (d2 * std.f32.sqrt(d2)) + FOLLOW) * dt
+        let vx = (p.vx + dx * pull) * KEEP
+        let vy = (p.vy + dy * pull) * KEEP
+        let vz = (p.vz + dz * pull) * KEEP
+        p.x = p.x + vx * dt
+        p.y = p.y + vy * dt
+        p.z = p.z + vz * dt
+        p.vx = vx
+        p.vy = vy
+        p.vz = vz
+    }
+}
+
+/// One tick for a struct of arrays: the same arithmetic in the same order.
+priv fn move_columns(mut ps: Particle.SoA, to: math.Vec3, dt: f32) {
+    let v = ps.view_of_mut()
+    for i in 0..v.x.len {
+        let dx = to.x - v.x[i]
+        let dy = to.y - v.y[i]
+        let dz = to.z - v.z[i]
+        let d2 = dx * dx + dy * dy + dz * dz + SOFT
+        let pull = (PULL / (d2 * std.f32.sqrt(d2)) + FOLLOW) * dt
+        let vx = (v.vx[i] + dx * pull) * KEEP
+        let vy = (v.vy[i] + dy * pull) * KEEP
+        let vz = (v.vz[i] + dz * pull) * KEEP
+        v.x[i] = v.x[i] + vx * dt
+        v.y[i] = v.y[i] + vy * dt
+        v.z[i] = v.z[i] + vz * dt
+        v.vx[i] = vx
+        v.vy[i] = vy
+        v.vz[i] = vz
+    }
+}
+
+/// Moves every particle by one tick: pulled toward `to`, a little slower than before.
+pub fn Cloud.update(mut c: Cloud, to: math.Vec3, dt: f32) {
+    if c.layout is .Records { move_records(mut c.records, to, dt) } else { move_columns(mut c.columns, to, dt) }
+}
+
+/// A number that differs when any position does: FNV-1a over the bits of x, y and z in order.
+@overflow(wrap) pub fn Cloud.checksum(c: Cloud) -> u64 {
+    let h: u64 = 0xCBF29CE484222325
+    if c.layout is .Records {
+        for p in c.records { for f in [p.x, p.y, p.z] { h = (h ^ f.to_bits().to_u64()) * 0x100000001B3 } }
+    } else {
+        let v = c.columns.view_of()
+        for i in 0..v.x.len { for f in [v.x[i], v.y[i], v.z[i]] { h = (h ^ f.to_bits().to_u64()) * 0x100000001B3 } }
+    }
+    h
+}
+
+priv const COOL: math.Vec3 = math.Vec3 { x: 0.18, y: 0.42, z: 1.0 }
+priv const WARM: math.Vec3 = math.Vec3 { x: 1.0, y: 0.5, z: 0.14 }
+
+/// What to draw: one small glowing square for each particle. More particles are each smaller and dimmer.
+pub fn Cloud.instances(c: Cloud) -> pulse.Instances {
+    let n = c.len()
+    let out = pulse.Instances { count: 0, bytes: Vec.with_capacity(n * pulse.Instances.SIZE.to_u64()) }
+    let fine = 1.0 / std.f32.sqrt(std.f32.sqrt(std.num.max(n, 1).to_f32()))
+    let size = 0.8 * fine
+    let glow = 2.4 * fine
+    if c.layout is .Records {
+        for p in c.records { out.push(math.Vec3.new(p.x, p.y, p.z), size, COOL.lerp(WARM, p.heat).scale(glow).extend(1.0)) }
+    } else {
+        let v = c.columns.view_of()
+        for i in 0..v.x.len { out.push(math.Vec3.new(v.x[i], v.y[i], v.z[i]), size, COOL.lerp(WARM, v.heat[i]).scale(glow).extend(1.0)) }
+    }
+    out
+}
+
+/// Where the pointer pulls: on the level plane through the middle of the cloud. The top of the picture is far away.
+pub fn attractor_at(pointer: math.Vec2) -> math.Vec3 { math.Vec3.new((pointer.x - 0.5) * 8.0, 1.0, (pointer.y - 0.5) * 6.0) }
+
+pub struct Show {
+    pub cloud: Cloud
+    pub attractor: math.Vec3
+}
+
+/// A show of `count` particles from a seed, in a layout.
+pub fn Show.with(count: u64, seed: u64, layout: Layout) -> Show { Show { cloud: Cloud.seeded(count, seed, layout), attractor: math.Vec3.new(0.0, 1.0, 0.0) } }
+
+/// The camera does not move: it looks down on the middle of the cloud from the front.
+pub fn camera(aspect: f32) -> pulse.Camera { pulse.Camera.perspective(math.Vec3.new(0.0, 4.6, 8.4), math.Vec3.new(0.0, 0.7, 0.0), 0.7853982, aspect) }
+
+/// The ground and two pillars that stand in front of the cloud, as (size, place).
+pub const SOLIDS: [(math.Vec3, math.Vec3); 3] = [
+    (math.Vec3 { x: 14.0, y: 0.1, z: 14.0 }, math.Vec3 { x: 0.0, y: -0.6, z: 0.0 }),
+    (math.Vec3 { x: 0.12, y: 1.5, z: 0.12 }, math.Vec3 { x: -1.5, y: 1.0, z: 3.4 }),
+    (math.Vec3 { x: 0.12, y: 1.1, z: 0.12 }, math.Vec3 { x: 2.1, y: 0.6, z: 3.0 }),
+]
+
+/// The faces of the solids, in linear light: dark, the top a little lighter.
+priv const NIGHT: [math.Vec3; 6] = [
+    math.Vec3 { x: 0.012, y: 0.015, z: 0.03 }, math.Vec3 { x: 0.008, y: 0.01, z: 0.02 }, math.Vec3 { x: 0.007, y: 0.009, z: 0.02 },
+    math.Vec3 { x: 0.004, y: 0.005, z: 0.01 }, math.Vec3 { x: 0.016, y: 0.02, z: 0.04 }, math.Vec3 { x: 0.006, y: 0.008, z: 0.016 },
+]
+
+impl pulse.App for Show {
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> Show { Show.with(COUNT, SEED, .Columns) }
+    fn meshes(_a: Show) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, NIGHT)] }
+    fn textures(_a: Show) -> Vec<pulse.Texture> { [] }
+    fn systems() -> Vec<str> { ["preset", "attract", "move"] }
+    fn update(mut a: Show, system: str, step: pulse.Step) {
+        match system {
+            // A number key starts a cloud of another size again from the seed.
+            "preset" => if step.input.choice is .Some(n) && n >= 1 && n <= 3 { a.cloud = Cloud.seeded(PRESETS[n.to_u64() - 1], SEED, a.cloud.layout) },
+            "attract" => if step.input.pointer is .Some(p) { a.attractor = attractor_at(p) },
+            "move" => a.cloud.update(a.attractor, step.dt),
+            _ => (),
+        }
+    }
+    fn frame(a: Show, aspect: f32) -> pulse.Frame {
+        let frame = pulse.Frame { clear: BACKGROUND, camera: camera(aspect) }
+        for (size, place) in SOLIDS {
+            frame.draws.push(pulse.Draw { material: pulse.Material { shader: SOLID_SHADER }, mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(place).mul(math.Mat4.from_scale(size)) })
+        }
+        // After the solids, tested against their depth: light is added only where no solid is in front.
+        frame.draws.push(pulse.Draw { material: pulse.Material { shader: SPRITE_SHADER, cull_back: false, blend: .Additive }, vertices: 6, instances: .Some(a.cloud.instances()) })
+        frame
+    }
+}

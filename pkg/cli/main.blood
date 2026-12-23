@@ -14,11 +14,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
 }
 
 priv const USAGE: str = "usage: pulse doctor [--json]
-       pulse capture EXAMPLE [--out FILE.png] [--width N] [--height N] [--tick N] [--asset FILE.glb] [--orbit YAW,PITCH] [--light YAW,PITCH] [--validation] [--json]
+       pulse capture EXAMPLE [--out FILE.png] [--width N] [--height N] [--tick N] [--asset FILE.glb] [--orbit YAW,PITCH] [--light YAW,PITCH] [--pointer X,Y] [--preset N] [--validation] [--json]
        pulse run EXAMPLE [--width N] [--height N] [--frames N] [--asset FILE.glb] [--validation] [--json]
        pulse inspect scene --asset FILE.glb [--json]
+       pulse bench particles [--counts N,N,...] [--seed N] [--frames N] [--out DIR] [--json]
        pulse verify [--out DIR] [--json]
-examples: triangle, cube, scene. --orbit and --light turn the camera and the light by radians on the first tick, so they need --tick 1 or more."
+examples: triangle, cube, scene, particles. --orbit, --light, --pointer (0 to 1 from the top left) and --preset (a number key) are the input of the first tick, so they need --tick 1 or more."
 
 priv fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let a = try { Args.parse(args)? } catch { Usage { message } => {
@@ -32,7 +33,7 @@ priv fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, st
             if d.ok { 0 } else { 1 }
         }
         "capture" => {
-            let c = capture(a.demo, a.tick, a.width, a.height, a.out ?? "${a.demo}.png", a.validation, a.asset, pulse.Input { orbit: a.orbit, light: a.light })
+            let c = capture(a.demo, a.tick, a.width, a.height, a.out ?? "${a.demo}.png", a.validation, a.asset, pulse.Input { orbit: a.orbit, light: a.light, choice: a.preset, pointer: a.pointer })
             if c.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
             if a.json { print(std.json.encode(c)) } else if c.out is .Some(to) { print("wrote $to") }
             if c.ok { 0 } else { 1 }
@@ -48,6 +49,12 @@ priv fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, st
             if i.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
             if a.json { print(std.json.encode(i)) } else if i.ok { print(i.text()) }
             if i.ok { 0 } else { 1 }
+        }
+        "bench" => {
+            let b = bench(a.counts, a.seed, if a.frames == 0 { 120 } else { a.frames }, a.out ?? "build/bench")
+            if b.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
+            if a.json { print(std.json.encode(b)) } else if b.ok { print(b.text()) }
+            if b.ok { 0 } else { 1 }
         }
         "verify" => {
             let v = verify(a.out ?? "build/verify")
@@ -90,6 +97,11 @@ pub struct Args {
     /// Radians to turn the camera and the light on the first tick: around the Y axis, and up.
     pub orbit: math.Vec2 = math.Vec2.ZERO
     pub light: math.Vec2 = math.Vec2.ZERO
+    pub pointer: Option<math.Vec2> = .None
+    pub preset: Option<u8> = .None
+    /// For `bench`: how many particles in each run, and what the clouds are made from.
+    pub counts: Vec<u64> = [1000, 10000, 100000]
+    pub seed: u64 = 17
 }
 
 /// Two numbers with a comma between them.
@@ -111,7 +123,7 @@ pub fn Args.parse(args: [str]) -> Args fails { Usage } {
         match word {
             "--json" => a.json = true,
             "--validation" => a.validation = true,
-            "--width" | "--height" | "--tick" | "--frames" | "--out" | "--asset" | "--orbit" | "--light" => {
+            "--width" | "--height" | "--tick" | "--frames" | "--out" | "--asset" | "--orbit" | "--light" | "--pointer" | "--preset" | "--counts" | "--seed" => {
                 if i >= args.len() { fail Usage { message: "$word needs a value" } }
                 let value = args[i].clone()
                 i += 1
@@ -131,6 +143,20 @@ pub fn Args.parse(args: [str]) -> Args fails { Usage } {
                     a.light = pair(word, value)?
                     continue
                 }
+                if word == "--pointer" {
+                    a.pointer = .Some(pair(word, value)?)
+                    continue
+                }
+                if word == "--counts" {
+                    a.counts = []
+                    for part in std.text.split(value, ",") {
+                        let count = std.num.parse_u64(part) catch { _ => fail Usage { message: "--counts takes numbers with commas between them, not '$value'" } }
+                        if count == 0 || count > 2_000_000 { fail Usage { message: "each of --counts must be from 1 to 2000000" } }
+                        a.counts.push(count)
+                    }
+                    if a.counts.len() > 8 { fail Usage { message: "--counts takes at most 8 numbers" } }
+                    continue
+                }
                 let n = std.num.parse_u64(value) catch { _ => fail Usage { message: "$word takes a number, not '$value'" } }
                 if word == "--tick" {
                     a.tick = n
@@ -138,6 +164,15 @@ pub fn Args.parse(args: [str]) -> Args fails { Usage } {
                 }
                 if word == "--frames" {
                     a.frames = n
+                    continue
+                }
+                if word == "--seed" {
+                    a.seed = n
+                    continue
+                }
+                if word == "--preset" {
+                    if n == 0 || n > 9 { fail Usage { message: "--preset must be from 1 to 9" } }
+                    a.preset = .Some(n.to_u8())
                     continue
                 }
                 if n == 0 || n > 8192 { fail Usage { message: "$word must be from 1 to 8192" } }
@@ -150,8 +185,12 @@ pub fn Args.parse(args: [str]) -> Args fails { Usage } {
         }
     }
     if (a.command == "capture" || a.command == "run") && a.demo.is_empty() { fail Usage { message: "${a.command} needs the name of an example" } }
+    if a.command == "bench" && a.demo != "particles" { fail Usage { message: "bench takes 'particles'" } }
+    if a.command == "bench" && a.frames > 10_000 { fail Usage { message: "--frames must be at most 10000 for bench" } }
     if a.command == "inspect" && (a.demo != "scene" || a.asset.is_none()) { fail Usage { message: "inspect takes 'scene' and --asset FILE.glb" } }
-    if (a.orbit != math.Vec2.ZERO || a.light != math.Vec2.ZERO) && (a.command != "capture" || a.tick == 0) { fail Usage { message: "--orbit and --light are for capture, and need --tick 1 or more" } }
+    if (a.orbit != math.Vec2.ZERO || a.light != math.Vec2.ZERO || a.pointer.is_some() || a.preset.is_some()) && (a.command != "capture" || a.tick == 0) {
+        fail Usage { message: "--orbit, --light, --pointer and --preset are for capture, and need --tick 1 or more" }
+    }
     a
 }
 

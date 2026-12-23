@@ -8,7 +8,7 @@
 
 Built in [Blood](https://github.com/anomalyco/blood).
 
-[Demos](#demos) · [Try it](#try-it) · [Packages](#packages) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Development](#development)
+[Demos](#demos) · [Try it](#try-it) · [Benchmark](#benchmark) · [Packages](#packages) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Development](#development)
 
 [![Blood](https://img.shields.io/badge/Blood-0.0.19-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 [![bgpu](https://img.shields.io/badge/bgpu-2132429-dc1f3a)](https://github.com/Joseluk/bgpu/tree/2132429858ed1240686f644073edb432190070f1)
@@ -25,7 +25,7 @@ Pulse is a Vulkan-first 3D game engine written in Blood, drawing through [bgpu](
 - **Vulkan only.** Pulse asks for a Vulkan adapter and refuses any other backend.
 - **Small layers.** One package knows bgpu, one binary holds the native rights, and gameplay code can reach neither.
 
-The engine is being built example by example: a triangle, a rotating cube and a glTF scene so far, then particles. [STATUS.md](STATUS.md) lists each check and the command that shows it.
+The engine was built example by example: a triangle, a rotating cube, a glTF scene and particles. Each one is a demo, a set of checks and a lesson in one part of the engine. [STATUS.md](STATUS.md) lists each check and the command that shows it.
 
 ## Demos
 
@@ -39,11 +39,11 @@ Each milestone is a demo you can run, and each picture here is a frame Pulse dre
 
 | Scene | Particles |
 |---|---|
-| <img src="docs/screenshots/scene.png" alt="Two textured crates stacked with a small pyramid on top, beside a sign in four colors, on a checkered ground" width="400"> | |
-| `just capture scene` · [source](examples/scene) | Next. |
-| A [GLB file](assets) read from disk: a tree of nodes, shared meshes, textures and one far light. | |
+| <img src="docs/screenshots/scene.png" alt="Two textured crates stacked with a small pyramid on top, beside a sign in four colors, on a checkered ground" width="400"> | <img src="docs/screenshots/particles.png" alt="A glowing disc of ten thousand particles at night, orange in the middle and blue at the rim, behind two dark pillars" width="400"> |
+| `just capture scene` · [source](examples/scene) | `just capture particles --tick 240` · [source](examples/particles) |
+| A [GLB file](assets) read from disk: a tree of nodes, shared meshes, textures and one far light. | 10,000 particles simulated on the CPU, drawn in one instanced call and added as light. The pointer pulls them. |
 
-In a window (`just run scene`): Space pauses, `N` steps one tick, `R` resets, the arrows turn the camera, `J` `L` `I` `K` turn the light, Escape quits. `just run scene --asset your.glb` shows another file, if it stays within [what Pulse reads](docs/architecture.md#gltf).
+In a window (`just run particles`): Space pauses, `N` steps one tick, `R` resets, the arrows turn the camera, `J` `L` `I` `K` turn the light, `1` `2` `3` choose 1,000, 10,000 or 100,000 particles, the pointer pulls them, Escape quits. Each example uses the keys it has a use for. `just run scene --asset your.glb` shows another file, if it stays within [what Pulse reads](docs/architecture.md#gltf).
 
 ## Try it
 
@@ -65,6 +65,7 @@ pass  cube.tick60: tick 60 at 800 x 600: the outline is where the camera puts it
 pass  cube.occlusion: near first and far first give the same picture, with the near cube in front
 pass  scene.pixels: the four quarters of the sign show red, green, blue and yellow where the camera puts them, lit as computed
 pass  scene.light: with the light turned to shine from behind, the sign shows only the ambient light
+pass  particles.layouts: after 120 ticks of 10000 particles, records and columns have the checksum 4324343030687936735 and 4324343030687936735, the same instance bytes and the same pixels
 ...
 ok
 ```
@@ -72,10 +73,11 @@ ok
 | Recipe | What it does |
 |---|---|
 | `just doctor` | Says whether this machine can draw: the Vulkan adapter, its driver and the displays. |
-| `just capture EXAMPLE` | Draws one frame off screen and writes a PNG. Takes `--out`, `--width`, `--height`, `--tick`, `--asset`, `--orbit`, `--light`, `--validation`. |
+| `just capture EXAMPLE` | Draws one frame off screen and writes a PNG. Takes `--out`, `--width`, `--height`, `--tick`, `--asset`, `--orbit`, `--light`, `--pointer`, `--preset`, `--validation`. |
 | `just run EXAMPLE` | Shows the example in a window until it is closed or Escape is pressed. |
 | `just run-headless EXAMPLE` | The same for 30 frames on a virtual display, to test the window path without a screen. |
 | `just inspect FILE.glb` | Says what a GLB file holds once Pulse has read it, or why it cannot be read. No GPU needed. |
+| `just bench` | Times the particle example frame by frame in two memory layouts and writes every frame's numbers to `build/bench`. Takes `--counts`, `--seed`, `--frames`. |
 | `just verify` | Runs the acceptance checks and keeps the pictures it looked at in `build/verify`. |
 | `just screenshots` | Redraws the pictures in this README. |
 | `just assets`, `just validate-assets` | Writes the GLB fixtures again; checks them with the Khronos glTF Validator. Both run on the host. |
@@ -98,11 +100,28 @@ Without `just`, the recipes are one line each in the [justfile](justfile): `tool
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
 
+## Benchmark
+
+`just bench` times the particle example in two layouts with the same arithmetic: an array of records, and the struct of arrays that Blood's `@derive(std.SoA)` makes. Both must end with the same positions, bit for bit, or the run fails.
+
+| Particles | Layout | Update p50 | Extract p50 | Upload p50 | Submit p50 | Wait p50 | Frame p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| 1,000 | records | 0.006 | 0.039 | 0.026 | 0.070 | 2.26 | 2.43 / 2.88 |
+| 1,000 | columns | 0.004 | 0.059 | 0.034 | 0.092 | 2.38 | 2.54 / 10.20 |
+| 10,000 | records | 0.057 | 0.351 | 0.070 | 0.108 | 9.32 | 9.93 / 12.46 |
+| 10,000 | columns | 0.034 | 0.379 | 0.072 | 0.109 | 9.51 | 10.16 / 12.78 |
+| 100,000 | records | 0.565 | 3.290 | 0.347 | 0.125 | 68.02 | 72.68 / 93.00 |
+| 100,000 | columns | 0.291 | 3.772 | 0.380 | 0.137 | 72.00 | 76.76 / 101.04 |
+
+Milliseconds, 120 frames after 10 of warmup, 800 × 600 off screen, seed 17. **This is a software rasterizer** (llvmpipe, Mesa 25.2.8, on 8 shared virtual CPUs): `wait` is a CPU drawing the particles, and nothing here says how fast a graphics card would be. It is one run, not repeated. What it does show on this machine: the update is about twice as fast in columns at 10,000 and 100,000 particles, writing the instance records costs six to thirteen times the update, and drawing dwarfs both. [STATUS.md](STATUS.md#benchmark) has the command and the caveats.
+
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
+
 ## Packages
 
 | Package | Directory | What it does |
 |---|---|---|
-| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: meshes, textures, scenes, a small entity world, cameras, frames as plain data, and state that advances in fixed steps through named systems. No GPU, no files, no rights. |
+| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: meshes, textures, scenes, a small entity world, cameras, frames as plain data with meshes and instanced squares, and state that advances in fixed steps through named systems. No GPU, no files, no rights. |
 | `pulse.gltf` | [`pkg/gltf`](pkg/gltf) | Reads a `.glb` file into a `pulse.Scene`, and says why when it cannot. Written in Blood; knows nothing of the GPU. |
 | `pulse.render` | [`pkg/render`](pkg/render) | Draws a frame with `pulse.gpu`. The same code draws off screen and in a window. |
 | `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |

@@ -19,6 +19,16 @@ namespace pulse
 /// A texture of an application, by its place in the list that [[App.textures]] gives.
 @derive(Copy, Eq) pub struct TextureId { pub index: u32 }
 
+/// How a draw is combined with what is already in the picture.
+@derive(Copy, Eq) pub enum Blend {
+    /// Replaces it.
+    Opaque,
+    /// Covers it by the alpha the shader gives: `color * alpha + old * (1 - alpha)`.
+    Alpha,
+    /// Adds to it, as light does: `color + old`. The order of such draws does not matter.
+    Additive,
+}
+
 /// How something is drawn.
 @derive(Eq) pub struct Material {
     /// The WGSL file, from the root of the repository, with a vertex stage `vs_main` and a fragment stage `fs_main`.
@@ -34,6 +44,24 @@ namespace pulse
     pub depth: bool = true
     /// Faces seen from behind are left out.
     pub cull_back: bool = true
+    /// A draw that is not opaque is still hidden by what is nearer when `depth` is set, but hides nothing itself.
+    pub blend: Blend = .Opaque
+}
+
+/// Many small squares that face the camera, drawn in one call.
+pub struct Instances {
+    pub count: u32
+    /// [[Instances.SIZE]] bytes for each: eight `f32`, the middle (x, y, z), the length of a side, then a color
+    /// (red, green, blue, alpha) in linear light.
+    pub bytes: Vec<u8>
+}
+
+pub const Instances.SIZE: u32 = 32
+
+/// Adds one square.
+pub fn Instances.push(mut i: Instances, middle: math.Vec3, size: f32, color: math.Vec4) {
+    for f in [middle.x, middle.y, middle.z, size, color.x, color.y, color.z, color.w] { i.bytes.push_u32_le(f.to_bits()) }
+    i.count += 1
 }
 
 /// One thing to draw.
@@ -44,6 +72,11 @@ pub struct Draw {
     pub vertices: u32 = 0
     /// Where the mesh is in the world.
     pub transform: math.Mat4 = math.Mat4.IDENTITY
+    /// With these, the draw has no mesh: the shader makes `vertices` vertices for each instance, takes the middle and
+    /// size as a `vec4<f32>` at location 0 and the color at location 1, and reads the uniform
+    /// `struct Sprites { clip_from_world: mat4x4<f32>, camera_right: vec4<f32>, camera_up: vec4<f32> }` at group 0,
+    /// binding 0.
+    pub instances: Option<Instances> = .None
 }
 
 /// The light of a frame: one far away, like the sun, and the light that comes from everywhere.

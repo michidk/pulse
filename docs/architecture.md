@@ -67,7 +67,7 @@ control in `pulse verify`) without touching the example.
   layer was inserted and fails on any warning or error it wrote.
 - **Nothing ahead of need.** No render graph, no second hardware abstraction, no per-entity dynamic dispatch. Each
   milestone adds the interface its example needs: target, pipeline, clear, draw, submit, readback and present in M1;
-  buffers, indexed draws and depth in M2; textures and material bindings in M3; instance data in M4.
+  buffers, indexed draws and depth in M2; textures and material bindings in M3; instance buffers and blending in M4.
 
 ## Coordinates
 
@@ -120,6 +120,30 @@ and no tone mapping. Base color textures are sRGB encoded and sampled into linea
 linear light; the target encodes the result again. Every texture repeats and is smoothed between pixels, without
 mipmaps. Normals go to the world by the inverse transpose, so uneven scale keeps them square to the surface.
 `pulse verify` computes the same sum on the CPU for four points of a textured sign and compares it to the pixels.
+
+## Instances and blending
+
+A draw may carry `pulse.Instances`: 32 bytes for each square (middle, size, color). The renderer copies them into one
+buffer and draws them in one call; the shader makes six vertices for each instance and turns the square to the camera
+with the two directions the `Sprites` uniform gives. Nothing is sorted and nothing is drawn one by one.
+
+Blending is part of the material and always stated: `Opaque`, `Alpha` or `Additive`. A draw that is not opaque is
+tested against depth when the material says so but never writes it, so it must come after the opaque draws that should
+hide it. The particle example adds light, for which the order among the particles does not matter. `pulse verify`
+checks both on pixels: two lights in one place read back as their sum in linear light, and a cube in front of a light
+keeps exactly its own color until the depth test is turned off.
+
+## Benchmark
+
+`pulse bench particles` runs the real path, not a copy of it: the example's `move` system, its `frame`, the renderer's
+`prepare`, and a pass on an 800 × 600 off-screen target, with a wait for the GPU after each frame so that frames
+cannot pile up. Each part is timed with the monotonic clock and reported as p50, p95 and mean; every frame's numbers
+go to a CSV file. Time on the GPU itself is not measured: timestamp queries are not wired, and `gpu_ms` is `null`.
+
+The two layouts are `Vec<Particle>` and `Particle.SoA` from `@derive(std.SoA)`, updated by two functions with the
+same arithmetic in the same order. The run fails unless both end with the same checksum over the bits of every
+position, so a speed difference is never bought with a different result. The report carries the adapter and a
+`software` flag; on a CPU rasterizer the numbers say nothing about graphics hardware.
 
 ## Simulation
 

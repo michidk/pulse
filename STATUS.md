@@ -9,7 +9,7 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 | M1 triangle | done, with the gaps listed below | `just capture triangle`, `just run triangle` |
 | M2 rotating cube | done, with the gaps listed below | `just capture cube --tick 60`, `just run cube` |
 | M3 glTF scene | done, with the gaps listed below | `just capture scene`, `just run scene`, `just inspect assets/demo.glb` |
-| M4 particles | not started | |
+| M4 particles | done, with the gaps listed below | `just capture particles --tick 240`, `just run particles`, `just bench` |
 
 ## Pins
 
@@ -51,11 +51,46 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M3: malformed and unsupported input | `just test` (`pkg/gltf/gltf_tests.blood`); `build/pulse inspect scene --asset README.md` | pass: cut-short files, non-GLB bytes, broken JSON, a required extension (named in the message), an accessor past its buffer, references to nothing, a loop in the nodes and glTF 1.0 are each refused with the right kind; the CLI exits 1 with the message on stderr |
 | M3: validation and window | `scene.validation`, `scene.window` | pass |
 | M3: entity parents, scene to world, lens and sun | `just test` (`pkg/pulse/app_tests.blood`) | pass |
-| Unit tests | `just test` | 25 of 25 pass |
-| Acceptance checks | `just verify` | 26 pass, 0 skipped |
+| M4: warm and cool light under a dark sky | `just verify`, checks `particles.pixels`, `particles.repeatable`, `particles.negative_control` | pass: at tick 240, 64,546 pixels glow, 21,405 warm and 14,618 cool; the fixed seed gives identical pixels twice; without the instanced draw nothing glows |
+| M4: the two layouts give equal results | `particles.layouts`; `just test` (`examples/particles`) | pass: after 120 ticks of 10,000 particles, records and columns have the same checksum, the same instance bytes and the same pixels |
+| M4: pointer and presets through public controls | `particles.attractor`, `particles.presets` | pass: at tick 120 the middle of the light is at x = 214, 406 and 584 for the pointer on the left, absent and on the right; keys 1, 2, 3 draw 1,000, 10,000 and 100,000 instances in one draw each |
+| M4: explicit blending | `particles.blending` | pass: one light reads (124, 89, 63) and two in one place (149, 149, 160), both exactly the sRGB encoding of the linear sum |
+| M4: depth against the scene | `particles.depth`, `particles.depth_negative_control` | pass: a cube in front of a light keeps exactly its own color (149, 39, 39); with the depth test off the light shines through |
+| M4: pause, step, fixed-seed reset, presets | `just test` (`examples/particles/particles_tests.blood`) | pass |
+| M4: the benchmark runs and agrees with itself | `particles.bench`; `just bench --counts 1000,10000,100000 --seed 17 --json` | pass: exit 0, `layouts_equal: true`, six runs, raw CSV written |
+| M4: validation and window | `particles.validation`, `particles.window` | pass |
+| Unit tests | `just test` | 30 of 30 pass |
+| Acceptance checks | `just verify` | 38 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
 
 The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `build/verify`.
+
+## Benchmark
+
+`just bench --counts 1000,10000,100000 --seed 17 --json`, on 2026-12-23: llvmpipe (LLVM 20.1.2, 256 bits), Mesa
+25.2.8, in the container on a VM with 8 shared virtual CPUs. 120 frames after 10 of warmup, 800 × 600 off screen.
+Milliseconds as p50 / p95.
+
+| Particles | Layout | Update | Extract | Upload | Submit | Wait | Frame |
+|---|---|---|---|---|---|---|---|
+| 1,000 | records | 0.006 / 0.015 | 0.039 / 0.077 | 0.026 / 0.047 | 0.070 / 0.115 | 2.264 / 2.669 | 2.429 / 2.878 |
+| 1,000 | columns | 0.004 / 0.026 | 0.059 / 0.188 | 0.034 / 0.182 | 0.092 / 0.406 | 2.380 / 9.448 | 2.544 / 10.200 |
+| 10,000 | records | 0.057 / 0.076 | 0.351 / 0.496 | 0.070 / 0.098 | 0.108 / 0.144 | 9.323 / 11.819 | 9.930 / 12.463 |
+| 10,000 | columns | 0.034 / 0.050 | 0.379 / 0.628 | 0.072 / 0.100 | 0.109 / 0.149 | 9.507 / 11.839 | 10.159 / 12.778 |
+| 100,000 | records | 0.565 / 0.631 | 3.290 / 4.889 | 0.347 / 0.509 | 0.125 / 0.172 | 68.022 / 86.825 | 72.677 / 93.004 |
+| 100,000 | columns | 0.291 / 0.380 | 3.772 / 6.290 | 0.380 / 0.502 | 0.137 / 0.178 | 72.000 / 95.752 | 76.764 / 101.041 |
+
+What these numbers are, and are not:
+
+- **Not GPU performance.** The adapter is a CPU. `wait` is a software rasterizer adding up to 100,000 blended squares,
+  and it is nearly all of the frame. No hardware GPU has run this.
+- **One run.** Nothing was repeated, the machine is shared, and the 1,000-particle rows are near the noise of the
+  clock (see the p95 of the columns row). Read ratios, not digits.
+- **Time on the GPU is not measured.** `gpu_ms` is `null`: no timestamp queries.
+- **What holds on this machine:** the update is 1.7 to 1.9 times as fast in columns at 10,000 and 100,000 particles;
+  extraction (eight floats pushed for each particle) costs six to thirteen times the update and is slightly slower
+  from columns; upload and submission are small. Both layouts ended with the same checksum at every count.
+- The raw numbers of every frame are in `build/bench/particles-seed17.csv` after a run; they are not in the repository.
 
 ## Not verified
 
@@ -72,6 +107,9 @@ The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `
   exported from Blender or taken from the Khronos sample assets has been tried, and no fuzzing was done.
 - **Each refusal of the glTF reader.** Unit tests cover eight kinds of bad input. Sparse accessors, external buffers,
   non-PNG images, non-opaque materials, strips and integer texture coordinates are refused in code that no test runs.
+- **Particles in a window.** The window check shows 20 frames; nobody moved a pointer or pressed 1, 2, 3. The same
+  input reaches the simulation in the checks, through `pulse.Input`.
+- **Frame intervals on a display.** The benchmark draws off screen; presentation and vertical sync were not timed.
 - **Light keys.** `J`, `L`, `I`, `K` feed the same `Input.light` the checks use, but no key was pressed.
 - **Large scenes.** One uniform buffer and bind group per draw; nothing was measured.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
@@ -87,6 +125,10 @@ The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `
 
 ## Next
 
-1. M4: instanced camera-facing quads with explicit blending in `pulse.gpu` and `pulse.render`.
-2. A particle simulation in Blood in two layouts, array of records and struct of arrays, with equal results.
-3. `pulse bench particles` with CPU update, extraction and upload, submission and frame intervals, p50 and p95.
+The four milestones are done. What would make the claims stronger, most useful first:
+
+1. Run `just verify` and `just bench` on a hardware Vulkan GPU, and on a real display.
+2. Load glTF files from other tools (Blender, the Khronos sample assets) and add tests for the refusals no test runs.
+3. Wire timestamp queries so that the benchmark reports time on the GPU.
+4. Write the extraction of instances without a push for each float, which is now the largest CPU cost.
+5. Choose a license.

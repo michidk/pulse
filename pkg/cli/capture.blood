@@ -2,7 +2,7 @@
 namespace pulse.cli
 
 /// The examples by name.
-pub const DEMOS: str = "triangle, cube, scene"
+pub const DEMOS: str = "triangle, cube, scene, particles"
 
 /// A GLB file that cannot be used; the message starts with its path.
 pub struct AssetError { pub message: str }
@@ -67,6 +67,7 @@ pub fn shoot_demo(demo: str, tick: u64, width: u32, height: u32, validation: boo
         "triangle" => .Some(shoot_app<triangle.Triangle>(tick, width, height, validation, scene, first)?),
         "cube" => .Some(shoot_app<cube.Cube>(tick, width, height, validation, scene, first)?),
         "scene" => .Some(shoot_app<scene.Viewer>(tick, width, height, validation, scene, first)?),
+        "particles" => .Some(shoot_app<particles.Show>(tick, width, height, validation, scene, first)?),
         _ => .None,
     }
 }
@@ -77,6 +78,7 @@ pub fn systems_of(demo: str) -> Vec<str> {
         "triangle" => triangle.Triangle.systems(),
         "cube" => cube.Cube.systems(),
         "scene" => scene.Viewer.systems(),
+        "particles" => particles.Show.systems(),
         _ => [],
     }
 }

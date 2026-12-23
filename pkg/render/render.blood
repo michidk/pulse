@@ -8,6 +8,8 @@ priv struct Planned {
     uniform: Option<pulse.gpu.Uniform>
     mesh: Option<pulse.gpu.MeshBuffers>
     vertices: u32
+    instances: Option<pulse.gpu.InstanceBuffer>
+    count: u32
 }
 
 /// Keeps what frames share: pipelines, meshes on the GPU and uniforms.
@@ -21,12 +23,14 @@ pub struct Renderer {
     priv meshes: Vec<pulse.gpu.MeshBuffers>
     /// By `pulse.TextureId`.
     priv textures: Vec<pulse.gpu.Texture>
+    /// One for each instanced draw of a frame, in order. They grow when a draw has more instances than fit.
+    priv instances: Vec<pulse.gpu.InstanceBuffer>
     /// The frame that was prepared last.
     priv plan: Vec<Planned>
 }
 
 /// A renderer for targets of one format.
-pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], plan: [] } }
+pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], instances: [], plan: [] } }
 
 /// Puts the meshes of an application on the GPU. A `pulse.MeshId` is a place in this list.
 pub fn Renderer.upload(mut r: Renderer, gpu: pulse.gpu.Gpu, meshes: [pulse.Mesh], textures: [pulse.Texture] = []) needs { pulse.gpu.Host } fails { pulse.gpu.Error } {
@@ -55,15 +59,30 @@ pub fn object_bytes(clip_from_world: math.Mat4, d: pulse.Draw, light: pulse.Ligh
     out
 }
 
+/// What a shader for instances reads as its uniform: `clip_from_world`, then the directions that are right and up
+/// in the picture, so that each square can face the camera.
+pub fn sprite_bytes(camera: pulse.Camera) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(96)
+    let m = camera.clip_from_world()
+    let v = camera.view
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis, math.Vec4.new(v.x_axis.x, v.y_axis.x, v.z_axis.x, 0.0), math.Vec4.new(v.x_axis.y, v.y_axis.y, v.z_axis.y, 0.0)] {
+        for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) }
+    }
+    out
+}
+
+priv fn blend_of(b: pulse.Blend) -> pulse.gpu.Blend { match b { .Opaque => .Opaque, .Alpha => .Alpha, .Additive => .Additive } }
+
 /// Makes a frame ready to draw: compiles shaders that were not seen before and writes the uniforms of its draws.
 /// Shader paths are relative to the working directory. A draw whose mesh was never uploaded is refused.
 pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     r.plan.clear()
     let used: Map<str, u64> = Map.new()
+    let batches: u64 = 0
     let clip_from_world = frame.camera.clip_from_world()
     for d in frame.draws {
         let m = d.material
-        let key = "${m.shader}|${m.depth}|${m.cull_back}|${d.mesh.is_some()}"
+        let key = "${m.shader}|${m.depth}|${m.cull_back}|${d.mesh.is_some()}|${d.instances.is_some()}|${m.blend is .Opaque}|${m.blend is .Alpha}"
         let texture: Option<pulse.gpu.Texture> = if m.texture is .Some(t) {
             let .Some(found) = r.textures.get_cloned(t.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names texture ${t.index}, and only ${r.textures.len()} were uploaded" } }
             .Some(found)
@@ -73,12 +92,34 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
                 std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: cannot read the shader; run pulse from the root of the repository" },
                 std.Malformed { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: the shader is not UTF-8" },
             }
-            let options = pulse.gpu.PipelineOptions { vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, depth: m.depth, cull_back: m.cull_back }
+            let options = pulse.gpu.PipelineOptions {
+                vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, instance: if d.instances.is_some() { [.F32x4, .F32x4] } else { [] },
+                depth: m.depth, depth_write: m.blend is .Opaque, cull_back: m.cull_back, blend: blend_of(m.blend),
+            }
             r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, wgsl, r.format, options)?)
         }
         let pipeline = r.pipelines.get(key) catch { NotFound { .. } => continue }
+        if d.instances is .Some(batch) {
+            if batch.count == 0 { continue }
+            if batch.bytes.len() != batch.count.to_u64() * pulse.Instances.SIZE.to_u64() { fail pulse.gpu.Error { kind: .Validation, message: "a draw has ${batch.count} instances and ${batch.bytes.len()} bytes for them, not ${pulse.Instances.SIZE} each" } }
+            if batches >= r.instances.len() { r.instances.push(gpu.create_instances(batch.bytes.len())) }
+            // Half as much again, so a count that creeps up does not make a new buffer every frame.
+            if r.instances[batches].capacity < batch.bytes.len() { r.instances[batches] = gpu.create_instances(batch.bytes.len() + batch.bytes.len() / 2) }
+            gpu.write_instances(r.instances[batches], batch.bytes)
+            let pool = r.uniforms.get(key) catch { NotFound { .. } => [] }
+            let slot = used.lookup(key) ?? 0
+            used.insert(key.clone(), slot + 1)
+            if slot >= pool.len() {
+                pool.push(gpu.create_uniform(pipeline, 96))
+                r.uniforms.insert(key.clone(), pool.clone())
+            }
+            gpu.write_uniform(pool[slot], sprite_bytes(frame.camera))
+            r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .None, vertices: d.vertices, instances: .Some(r.instances[batches]), count: batch.count })
+            batches += 1
+            continue
+        }
         let .Some(id) = d.mesh else {
-            r.plan.push(Planned { pipeline, uniform: .None, mesh: .None, vertices: d.vertices })
+            r.plan.push(Planned { pipeline, uniform: .None, mesh: .None, vertices: d.vertices, instances: .None, count: 0 })
             continue
         }
         let .Some(mesh) = r.meshes.get_cloned(id.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names mesh ${id.index}, and only ${r.meshes.len()} were uploaded" } }
@@ -92,7 +133,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
             r.uniforms.insert(pool_key.clone(), pool.clone())
         }
         gpu.write_uniform(pool[slot], object_bytes(clip_from_world, d, frame.light))
-        r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0 })
+        r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0, instances: .None, count: 0 })
     }
     gpu.check()?
 }
@@ -102,7 +143,7 @@ pub fn Renderer.record(r: Renderer, mut pass: pulse.gpu.Pass) {
     for p in r.plan {
         pass.bind(p.pipeline)
         if p.uniform is .Some(u) { pass.bind_uniform(u) }
-        if p.mesh is .Some(m) { pass.draw_mesh(m) } else { pass.draw(p.vertices) }
+        if p.instances is .Some(b) { pass.draw_instanced(p.vertices, b, p.count) } else if p.mesh is .Some(m) { pass.draw_mesh(m) } else { pass.draw(p.vertices) }
     }
 }
 

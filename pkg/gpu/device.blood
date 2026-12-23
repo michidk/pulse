@@ -87,14 +87,24 @@ fn Gpu.create_depth(g: Gpu, width: u32, height: u32) -> bgpu.Texture needs { Hos
 @derive(Copy, Eq) pub enum Attribute { F32x2, F32x3, F32x4 }
 
 priv fn Attribute.size(a: Attribute) -> u64 { match a { .F32x2 => 8, .F32x3 => 12, .F32x4 => 16 } }
+priv fn Attribute.format(a: Attribute) -> bgpu_types.VertexFormat { match a { .F32x2 => .Float32x2, .F32x3 => .Float32x3, .F32x4 => .Float32x4 } }
+
+/// How a draw is combined with what the target holds.
+@derive(Copy, Eq) pub enum Blend { Opaque, Alpha, Additive }
 
 /// What a pipeline is made for, besides its shader.
 pub struct PipelineOptions {
     /// The fields of a vertex, in order and without gaps: the shader takes them at locations 0, 1, 2 and so on. Empty
     /// for a shader that makes its vertices from the vertex index.
     pub vertex: Vec<Attribute> = []
+    /// The fields of an instance, in order and without gaps, at the locations after those of `vertex`. Empty for
+    /// draws that are not instanced.
+    pub instance: Vec<Attribute> = []
     /// Hidden by what is nearer, and hides what is farther. Without it, everything is drawn over what is there.
     pub depth: bool = true
+    /// Whether the draw hides what is farther and drawn later. Only with `depth`.
+    pub depth_write: bool = true
+    pub blend: Blend = .Opaque
     /// Triangles seen from behind are left out. The front is the side from which the corners go counter-clockwise.
     pub cull_back: bool = true
 }
@@ -115,17 +125,25 @@ pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format, options
     let attributes: Vec<bgpu_types.VertexAttribute> = []
     let stride: u64 = 0
     for a in options.vertex {
-        let kind: bgpu_types.VertexFormat = match a { .F32x2 => .Float32x2, .F32x3 => .Float32x3, .F32x4 => .Float32x4 }
-        attributes.push(bgpu_types.VertexAttribute { format: kind, offset: stride, shader_location: attributes.len().to_u32() })
+        attributes.push(bgpu_types.VertexAttribute { format: a.format(), offset: stride, shader_location: attributes.len().to_u32() })
         stride += a.size()
     }
-    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = if stride > 0 { [.Some(bgpu_core.VertexBufferLayout { array_stride: stride, attributes })] } else { [] }
+    let each: Vec<bgpu_types.VertexAttribute> = []
+    let each_stride: u64 = 0
+    for a in options.instance {
+        each.push(bgpu_types.VertexAttribute { format: a.format(), offset: each_stride, shader_location: (attributes.len() + each.len()).to_u32() })
+        each_stride += a.size()
+    }
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = []
+    if stride > 0 { buffers.push(.Some(bgpu_core.VertexBufferLayout { array_stride: stride, attributes })) }
+    if each_stride > 0 { buffers.push(.Some(bgpu_core.VertexBufferLayout { array_stride: each_stride, step_mode: .Instance, attributes: each })) }
+    let blend: Option<bgpu_types.BlendState> = match options.blend { .Opaque => .None, .Alpha => .Some(bgpu_types.BlendState.ALPHA_BLENDING), .Additive => .Some(bgpu_types.BlendState.ADDITIVE) }
     let depth_stencil = bgpu_types.DepthStencilState {
-        format: DEPTH_FORMAT, depth_write_enabled: .Some(options.depth), depth_compare: .Some(if options.depth { bgpu_types.CompareFunction.Less } else { bgpu_types.CompareFunction.Always }),
+        format: DEPTH_FORMAT, depth_write_enabled: .Some(options.depth && options.depth_write), depth_compare: .Some(if options.depth { bgpu_types.CompareFunction.Less } else { bgpu_types.CompareFunction.Always }),
     }
     let raw = g.device.create_render_pipeline(
         label: name.clone(), vertex: .{ module: module, entry_point: "vs_main", buffers },
-        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format.raw })] }),
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format.raw, blend: blend })] }),
         primitive: .{ front_face: .Ccw, cull_mode: if options.cull_back { .Some(bgpu_types.Face.Back) } else { .None } },
         depth_stencil: .Some(depth_stencil),
     )
@@ -171,6 +189,20 @@ pub fn Gpu.create_texture(g: Gpu, width: u32, height: u32, rgba: [u8], srgb: boo
     g.check()?
     Texture { view: g.device.create_view(texture), sampler }
 }
+
+/// Room on the GPU for the instances of one draw, written again each frame.
+@derive(Copy) pub struct InstanceBuffer {
+    priv buffer: bgpu.Buffer
+    /// How many bytes fit.
+    pub capacity: u64
+}
+
+pub fn Gpu.create_instances(g: Gpu, capacity: u64) -> InstanceBuffer needs { Host } {
+    InstanceBuffer { buffer: g.device.create_buffer(label: "pulse instances", size: capacity, usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST), capacity }
+}
+
+/// Replaces the instances, before the pass that draws them is submitted. `bytes` must fit.
+pub fn Gpu.write_instances(g: Gpu, b: InstanceBuffer, bytes: [u8]) needs { Host } { g.device.write_buffer(b.buffer, 0, bytes) }
 
 /// A block of numbers a shader reads as the uniform at group 0, binding 0. With a texture, the shader also reads it
 /// at binding 1 and its sampler at binding 2.
@@ -236,11 +268,23 @@ pub fn Pass.draw_mesh(mut p: Pass, m: MeshBuffers) {
     p.draws += 1
 }
 
+/// Draws `vertices` vertices for each of `count` instances, whose fields the pipeline's `instance` names.
+pub fn Pass.draw_instanced(mut p: Pass, vertices: u32, b: InstanceBuffer, count: u32) {
+    p.pass.set_vertex_buffer(0, b.buffer)
+    p.pass.draw(0..vertices.to_u64(), 0..count.to_u64())
+    p.draws += 1
+}
+
 /// Ends the pass and hands it to the GPU.
 pub fn Pass.submit(move p: Pass, g: Gpu) needs { Host } {
     let Pass { encoder, pass, .. } = move p
     pass.end(mut encoder)
     let _ = g.device.submit([encoder.finish()])
+}
+
+/// Waits until the GPU has finished everything that was submitted. For timing; drawing does not need it.
+pub fn Gpu.wait(g: Gpu) needs { Host } fails { Error } {
+    let _ = g.device.poll() catch { _ => fail Error { kind: .Internal, message: "the GPU did not finish what was submitted" } }
 }
 
 /// Rows are copied out of the GPU at a multiple of this many bytes.

@@ -1,0 +1,166 @@
+/// `pulse bench particles`: times the particle example frame by frame, in both memory layouts.
+///
+/// One frame is: update (one tick of the simulation), extract (the application writes its frame, with one record for
+/// each particle), upload (the renderer copies the records and uniforms to the GPU), submit (the pass is recorded and
+/// handed over), wait (until the GPU has finished). Everything is drawn off screen at 800 x 600, so nothing waits
+/// for a display. The numbers describe the machine and the driver they were taken on, and nothing else.
+namespace pulse.cli
+
+/// Frames that are drawn before the measured ones, so that pipelines and buffers exist.
+priv const WARMUP: u64 = 10
+
+/// The middle, the slow end and the average of one part of a frame, in milliseconds.
+@derive(Copy, std.Json) pub struct Timing { pub p50_ms: f64, pub p95_ms: f64, pub mean_ms: f64 }
+
+/// One cloud in one layout.
+@derive(std.Json) pub struct BenchRun {
+    pub count: u64
+    /// `records`: an array of records. `columns`: a struct of arrays, as `@derive(std.SoA)` makes it.
+    pub layout: str
+    pub update: Timing
+    pub extract: Timing
+    pub upload: Timing
+    pub submit: Timing
+    pub wait: Timing
+    /// From the start of one frame to the start of the next: the five parts and what lies between them.
+    pub frame: Timing
+    /// The instances the last frame drew.
+    pub instances: u32
+    /// Over the bits of every position after the last frame. Equal in both layouts if their results are equal.
+    pub checksum: str
+}
+
+/// What `pulse bench` measured.
+@derive(std.Json) pub struct Bench {
+    pub schema_version: u64
+    pub command: str
+    pub ok: bool
+    pub subject: str
+    pub seed: u64
+    /// Measured frames in each run, after `warmup` more.
+    pub frames: u64
+    pub warmup: u64
+    pub width: u32
+    pub height: u32
+    pub adapter: Option<pulse.gpu.AdapterReport>
+    /// True when the adapter is a CPU. Then `wait` is the time a CPU took to rasterize, and nothing here says how
+    /// fast a graphics card would be.
+    pub software: bool
+    /// Always `null`: timestamp queries are not used, so time on the GPU itself is not measured.
+    pub gpu_ms: Option<f64>
+    pub note: str
+    /// Whether, for every count, both layouts ended with the same checksum.
+    pub layouts_equal: bool
+    pub runs: Vec<BenchRun>
+    /// A CSV file with the nanoseconds of every part of every frame.
+    pub raw: Option<str>
+    pub error: Option<str>
+}
+
+/// The value below which `q` percent of a sorted list lie, as milliseconds.
+priv fn percentile(sorted: [u64], q: u64) -> f64 { sorted[std.num.min(sorted.len() * q / 100, sorted.len() - 1)].to_f64() / 1_000_000.0 }
+
+priv fn timing(ns: Vec<u64>) -> Timing {
+    if ns.is_empty() { return Timing { p50_ms: 0.0, p95_ms: 0.0, mean_ms: 0.0 } }
+    let sorted = ns.clone()
+    sorted.sort()
+    let sum: u64 = 0
+    for n in sorted { sum += n }
+    Timing { p50_ms: percentile(sorted, 50), p95_ms: percentile(sorted, 95), mean_ms: sum.to_f64() / sorted.len().to_f64() / 1_000_000.0 }
+}
+
+/// Runs one cloud for `WARMUP + frames` frames and appends each measured frame to `raw`.
+priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, frames: u64, mut raw: str) -> BenchRun needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+    let renderer = pulse.render.Renderer.new(target.format)
+    let app = particles.Show.with(count, seed, layout)
+    renderer.upload(gpu, app.meshes(), app.textures())?
+    let parts: Vec<Vec<u64>> = [[], [], [], [], [], []]
+    let instances: u32 = 0
+    let before = std.sys.Clock.now()
+    for i in 0..WARMUP + frames {
+        let t0 = std.sys.Clock.now()
+        pulse.App.update(mut app, "move", pulse.Step { tick: i + 1 })
+        let t1 = std.sys.Clock.now()
+        let frame = app.frame(aspect_of(target.width, target.height))
+        let t2 = std.sys.Clock.now()
+        renderer.prepare(gpu, frame)?
+        let t3 = std.sys.Clock.now()
+        let pass = gpu.begin(target, pulse.render.clear_of(frame))
+        renderer.record(mut pass)
+        pass.submit(gpu)
+        let t4 = std.sys.Clock.now()
+        gpu.wait()?
+        let t5 = std.sys.Clock.now()
+        if frame.draws.len() > 0 && frame.draws[frame.draws.len() - 1].instances is .Some(batch) { instances = batch.count }
+        let interval = t0 - before
+        before = t0
+        // The first measured frame has no frame before it that was measured, so it has no interval.
+        if i < WARMUP { continue }
+        for (k, ns) in [(0u64, t1 - t0), (1, t2 - t1), (2, t3 - t2), (3, t4 - t3), (4, t5 - t4)] { parts[k].push(ns) }
+        if i > WARMUP { parts[5].push(interval) }
+        raw.push("$count,${layout.name()},${i - WARMUP},${t1 - t0},${t2 - t1},${t3 - t2},${t4 - t3},${t5 - t4}\n")
+    }
+    gpu.check()?
+    BenchRun {
+        count, layout: layout.name(), update: timing(parts[0]), extract: timing(parts[1]), upload: timing(parts[2]), submit: timing(parts[3]), wait: timing(parts[4]), frame: timing(parts[5]),
+        instances, checksum: "${app.cloud.checksum()}",
+    }
+}
+
+priv fn bench_all(counts: [u64], seed: u64, frames: u64, mut out: Bench, mut raw: str) needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+    let gpu = pulse.gpu.Gpu.open()?
+    defer gpu.close()
+    let report = gpu.report()
+    out.software = report.is_software()
+    out.adapter = .Some(report)
+    let target = gpu.create_target(out.width, out.height)
+    out.layouts_equal = true
+    for count in counts {
+        let records = bench_run(gpu, target, count, seed, .Records, frames, mut raw)?
+        let columns = bench_run(gpu, target, count, seed, .Columns, frames, mut raw)?
+        if records.checksum != columns.checksum { out.layouts_equal = false }
+        out.runs.push(records)
+        out.runs.push(columns)
+    }
+}
+
+/// Measures a cloud of each of `counts` particles in both layouts, and writes every frame's numbers to `dir`.
+pub fn bench(counts: [u64], seed: u64, frames: u64, dir: str) -> Bench needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } {
+    let out = Bench {
+        schema_version: SCHEMA_VERSION, command: "bench", ok: false, subject: "particles", seed, frames, warmup: WARMUP, width: 800, height: 600, adapter: .None, software: false, gpu_ms: .None,
+        note: "", layouts_equal: false, runs: [], raw: .None, error: .None,
+    }
+    let raw = "count,layout,frame,update_ns,extract_ns,upload_ns,submit_ns,wait_ns\n"
+    try { bench_all(counts, seed, frames, mut out, mut raw)? } catch { pulse.gpu.Error { message, .. } => {
+        out.error = .Some(message)
+        return out
+    } }
+    out.note = if out.software { "software rasterizer: every number is CPU time, and none of them says how fast a graphics card would be; time on the GPU itself is not measured" } else { "time on the GPU itself is not measured (no timestamp queries); `wait` is how long the CPU waited for it" }
+    let path = "$dir/particles-seed$seed.csv"
+    let written = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(path, std.bytes.of_str(raw))? }
+    if written is .Ok(_) { out.raw = .Some(path) } else { out.error = .Some("cannot write $path") }
+    out.ok = out.error.is_none() && out.layouts_equal
+    if !out.layouts_equal { out.error = .Some("the two layouts ended with different positions") }
+    out
+}
+
+/// Milliseconds with three places.
+priv fn ms(x: f64) -> str {
+    let n = (x * 1000.0 + 0.5).to_u64()
+    let rest = n % 1000
+    "${n / 1000}.${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest"
+}
+
+priv fn Timing.text(t: Timing) -> str { "${ms(t.p50_ms)} / ${ms(t.p95_ms)}" }
+
+pub fn Bench.text(b: Bench) -> str {
+    let lines: Vec<str> = ["particles, seed ${b.seed}, ${b.frames} frames after ${b.warmup} of warmup, ${b.width} x ${b.height} off screen; milliseconds as p50 / p95"]
+    if b.adapter is .Some(a) { lines.push("${a.name}, driver ${a.driver} ${a.driver_info}") }
+    lines.push(b.note.clone())
+    for r in b.runs {
+        lines.push("${r.count} ${r.layout}: update ${r.update.text()}, extract ${r.extract.text()}, upload ${r.upload.text()}, submit ${r.submit.text()}, wait ${r.wait.text()}, frame ${r.frame.text()}")
+    }
+    lines.push(if b.layouts_equal { "both layouts end with the same positions" } else { "the layouts end with DIFFERENT positions" })
+    if b.raw is .Some(path) { lines.push("every frame: $path") }
+    std.text.join(lines, "\n")
+}

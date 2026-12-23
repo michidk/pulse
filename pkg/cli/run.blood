@@ -1,7 +1,8 @@
 /// `pulse run`: shows an example in a window until it is closed or Escape is pressed.
 ///
 /// Keys: Space pauses and resumes, `N` computes one tick while paused, `R` goes back to tick 0, the arrows turn the
-/// camera, `J` and `L` turn the light, `I` and `K` tilt it, Escape quits.
+/// camera, `J` and `L` turn the light, `I` and `K` tilt it, the number keys choose what the example offers (the
+/// particles: 1,000, 10,000 or 100,000), the pointer is passed on, Escape quits.
 namespace pulse.cli
 
 /// What `pulse run` did.
@@ -50,6 +51,7 @@ pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run nee
         "triangle" => run_app<triangle.Triangle>(demo, o, scene),
         "cube" => run_app<cube.Cube>(demo, o, scene),
         "scene" => run_app<scene.Viewer>(demo, o, scene),
+        "particles" => run_app<particles.Show>(demo, o, scene),
         _ => {
             let r = Run.new(demo, o)
             r.error = .Some("no example is called '$demo'; there is: $DEMOS")
@@ -110,6 +112,9 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     renderer.upload(gpu, sim.app.meshes(), sim.app.textures())?
     let held = Held {}
     let pointer: Option<math.Vec2> = .None
+    // The number key that was pressed since the last tick, and the last one at all: a reset keeps that choice.
+    let choice: Option<u8> = .None
+    let chosen: Option<u8> = .None
     let resized = false
     let tick_ns = (pulse.TICK_SECONDS.to_f64() * 1_000_000_000.0).to_u64()
     let last = std.sys.Clock.now()
@@ -129,7 +134,14 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                     .Space => if pressed { sim.paused = !sim.paused },
                     .Char(c) => {
                         if pressed && c == 'N' { sim.step() }
-                        if pressed && c == 'R' { sim.reset() }
+                        if pressed && c == 'R' {
+                            sim.reset()
+                            choice = chosen
+                        }
+                        if pressed && c >= '1' && c <= '9' {
+                            choice = .Some(c - '0')
+                            chosen = choice
+                        }
                         if c == 'J' { held.light_left = pressed }
                         if c == 'L' { held.light_right = pressed }
                         if c == 'I' { held.light_up = pressed }
@@ -154,7 +166,8 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
             resized = true
         }
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
-        let input = pulse.Input { orbit: held.orbit(), light: held.light(), pointer }
+        let input = pulse.Input { orbit: held.orbit(), light: held.light(), choice, pointer }
+        if !sim.paused { choice = .None }
         if o.frames > 0 {
             sim.advance(input)
         } else {
