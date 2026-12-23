@@ -10,8 +10,10 @@ pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.005, g: 0.008, b: 0.02 }
 @derive(Copy) pub struct Triangle {}
 
 impl pulse.App for Triangle {
-    fn new() -> Triangle { Triangle {} }
-    fn meshes() -> Vec<pulse.Mesh> { [] }
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> Triangle { Triangle {} }
+    fn meshes(_a: Triangle) -> Vec<pulse.Mesh> { [] }
+    fn textures(_a: Triangle) -> Vec<pulse.Texture> { [] }
     fn systems() -> Vec<str> { [] }
     fn update(mut a: Triangle, system: str, step: pulse.Step) {}
     fn frame(a: Triangle, aspect: f32) -> pulse.Frame {

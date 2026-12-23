@@ -12,7 +12,8 @@ toolchain and defaults to `../.blood`.
 ```sh
 just test                 # unit tests (inner loop: tools/bl blood test pkg/gpu)
 just check                # finish gate: type check and lint, both clean
-just capture triangle --json
+just capture scene --json
+just inspect assets/demo.glb --json
 just verify --json        # acceptance checks, on a virtual display
 just all                  # check, test and verify
 ```
@@ -27,8 +28,12 @@ slow and not ours to fix.
 
 - Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe` and the GPU services.
 - An example implements `pulse.App` and depends on `pulse` and `math` alone. To add one, add its package under
-  `examples/`, its name to `DEMOS`, `shoot_demo` and `systems_of` in `pkg/cli/capture.blood` and to `run_demo` in
-  `pkg/cli/run.blood`, and its checks to `pkg/cli/verify.blood` with a negative control.
+  `examples/`, its name to `DEMOS`, `shoot_demo`, `systems_of` (and `asset_of` if it loads a GLB file) in
+  `pkg/cli/capture.blood` and to `run_demo` in `pkg/cli/run.blood`, its checks to `pkg/cli/verify*.blood` with a
+  negative control, and its picture to `just screenshots` and the README.
+- The files in `assets/` are written by `tools/make_assets.py`. Change the script and run `just assets`, then
+  `just validate-assets`; never edit a `.glb` by hand or add a model from elsewhere without its license.
+- `pulse.gltf` refuses what it does not read, with a message that says what to do. Do not make it guess.
 - Write `pub` or `priv` on every item. A method that another file of the same package calls stays bare.
 - Examples and gameplay code get no `ffi` and no capabilities.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.

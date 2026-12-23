@@ -10,6 +10,8 @@ Package {
         Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env] }
         Dep { name: "triangle" }
         Dep { name: "cube" }
+        Dep { name: "scene" }
+        Dep { name: "pulse.gltf" }
         Dep { name: "math", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]

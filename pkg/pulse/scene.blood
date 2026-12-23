@@ -1,0 +1,65 @@
+/// Scenes: what a loader hands to an application. Nothing here knows a file format or the GPU.
+namespace pulse
+
+/// A picture to draw with. 4 bytes a pixel (red, green, blue, alpha), row by row from the top.
+pub struct Texture {
+    pub name: str
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+    /// The colors are sRGB encoded, as those of a base color are. Shaders read them in linear light.
+    pub srgb: bool = true
+}
+
+/// One pixel of one color.
+pub fn Texture.solid(name: str, rgba: [u8; 4]) -> Texture { Texture { name: name.clone(), width: 1, height: 1, pixels: [rgba[0], rgba[1], rgba[2], rgba[3]] } }
+
+/// What a surface of a scene looks like. Opaque.
+pub struct Surface {
+    pub name: str
+    /// Multiplies the color of the texture. In linear light.
+    pub base_color: math.Vec4 = math.Vec4.ONE
+    /// A place in [[Scene.textures]].
+    pub texture: Option<u32> = .None
+}
+
+/// A mesh of a node, with the surface it is drawn with.
+@derive(Copy, Eq) pub struct Part {
+    /// A place in [[Scene.meshes]].
+    pub mesh: u32
+    /// A place in [[Scene.surfaces]]. Without one, it is plain white.
+    pub surface: Option<u32> = .None
+}
+
+/// A place in the scene. Its transform is relative to its parent.
+pub struct Node {
+    pub name: str
+    /// A place in [[Scene.nodes]], always before this node.
+    pub parent: Option<u32> = .None
+    pub local: math.Mat4 = math.Mat4.IDENTITY
+    pub parts: Vec<Part> = []
+}
+
+/// Nodes with the meshes, surfaces and textures they share.
+pub struct Scene {
+    pub name: str = ""
+    pub meshes: Vec<Mesh> = []
+    pub textures: Vec<Texture> = []
+    pub surfaces: Vec<Surface> = []
+    /// Parents come before their children.
+    pub nodes: Vec<Node> = []
+}
+
+/// How many meshes the nodes draw: a mesh that two nodes share counts twice.
+pub fn Scene.instances(s: Scene) -> u64 {
+    let n: u64 = 0
+    for node in s.nodes { n += node.parts.len() }
+    n
+}
+
+/// How many triangles one copy of every mesh has.
+pub fn Scene.triangles(s: Scene) -> u64 {
+    let n: u64 = 0
+    for m in s.meshes { n += m.indices.len() / 3 }
+    n
+}

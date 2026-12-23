@@ -25,7 +25,7 @@ Pulse is a Vulkan-first 3D game engine written in Blood, drawing through [bgpu](
 - **Vulkan only.** Pulse asks for a Vulkan adapter and refuses any other backend.
 - **Small layers.** One package knows bgpu, one binary holds the native rights, and gameplay code can reach neither.
 
-The engine is being built example by example: a triangle, a rotating cube, a glTF scene, then particles. [STATUS.md](STATUS.md) lists each check and the command that shows it.
+The engine is being built example by example: a triangle, a rotating cube and a glTF scene so far, then particles. [STATUS.md](STATUS.md) lists each check and the command that shows it.
 
 ## Demos
 
@@ -37,7 +37,13 @@ Each milestone is a demo you can run, and each picture here is a frame Pulse dre
 | `just capture triangle` · [source](examples/triangle) | `just capture cube --tick 60` · [source](examples/cube) |
 | One draw, corners made in the shader. | A mesh, a camera and a depth test; it turns in fixed steps. |
 
-In a window (`just run cube`): Space pauses, `N` steps one tick, `R` resets, the arrows turn the camera, Escape quits.
+| Scene | Particles |
+|---|---|
+| <img src="docs/screenshots/scene.png" alt="Two textured crates stacked with a small pyramid on top, beside a sign in four colors, on a checkered ground" width="400"> | |
+| `just capture scene` · [source](examples/scene) | Next. |
+| A [GLB file](assets) read from disk: a tree of nodes, shared meshes, textures and one far light. | |
+
+In a window (`just run scene`): Space pauses, `N` steps one tick, `R` resets, the arrows turn the camera, `J` `L` `I` `K` turn the light, Escape quits. `just run scene --asset your.glb` shows another file, if it stays within [what Pulse reads](docs/architecture.md#gltf).
 
 ## Try it
 
@@ -57,6 +63,8 @@ pass  triangle.pixels: 10 regions of an 800 x 600 frame have the expected colors
 pass  triangle.negative_control: with the draw left out, the 5 probes inside the face fail and the 5 outside still hold
 pass  cube.tick60: tick 60 at 800 x 600: the outline is where the camera puts it, and each face toward the camera shows its color
 pass  cube.occlusion: near first and far first give the same picture, with the near cube in front
+pass  scene.pixels: the four quarters of the sign show red, green, blue and yellow where the camera puts them, lit as computed
+pass  scene.light: with the light turned to shine from behind, the sign shows only the ambient light
 ...
 ok
 ```
@@ -64,11 +72,13 @@ ok
 | Recipe | What it does |
 |---|---|
 | `just doctor` | Says whether this machine can draw: the Vulkan adapter, its driver and the displays. |
-| `just capture EXAMPLE` | Draws one frame off screen and writes a PNG. Takes `--out`, `--width`, `--height`, `--tick`, `--validation`. |
+| `just capture EXAMPLE` | Draws one frame off screen and writes a PNG. Takes `--out`, `--width`, `--height`, `--tick`, `--asset`, `--orbit`, `--light`, `--validation`. |
 | `just run EXAMPLE` | Shows the example in a window until it is closed or Escape is pressed. |
 | `just run-headless EXAMPLE` | The same for 30 frames on a virtual display, to test the window path without a screen. |
+| `just inspect FILE.glb` | Says what a GLB file holds once Pulse has read it, or why it cannot be read. No GPU needed. |
 | `just verify` | Runs the acceptance checks and keeps the pictures it looked at in `build/verify`. |
 | `just screenshots` | Redraws the pictures in this README. |
+| `just assets`, `just validate-assets` | Writes the GLB fixtures again; checks them with the Khronos glTF Validator. Both run on the host. |
 | `just test`, `just check`, `just all` | Unit tests; type check and lint; everything a change must pass. |
 
 Every command takes `--json` and then prints one object with `schema_version`, `command` and `ok`. It exits 0 when it worked, 1 when the check or run failed, and 2 for a wrong command line. Results go to stdout and diagnostics to stderr.
@@ -92,7 +102,8 @@ Without `just`, the recipes are one line each in the [justfile](justfile): `tool
 
 | Package | Directory | What it does |
 |---|---|---|
-| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: meshes, cameras, frames as plain data, and state that advances in fixed steps through named systems. No GPU, no files, no rights. |
+| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: meshes, textures, scenes, a small entity world, cameras, frames as plain data, and state that advances in fixed steps through named systems. No GPU, no files, no rights. |
+| `pulse.gltf` | [`pkg/gltf`](pkg/gltf) | Reads a `.glb` file into a `pulse.Scene`, and says why when it cannot. Written in Blood; knows nothing of the GPU. |
 | `pulse.render` | [`pkg/render`](pkg/render) | Draws a frame with `pulse.gpu`. The same code draws off screen and in a window. |
 | `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |
 | `pulse.platform` | [`pkg/platform`](pkg/platform) | The optional window and its input, on X11 or Wayland. |

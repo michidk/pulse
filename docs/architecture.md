@@ -6,7 +6,8 @@ them.
 
 | Package | Directory | Owns | May depend on |
 |---|---|---|---|
-| `pulse` | `pkg/pulse` | What an application is written against: the data that describes a frame. From M2 also transforms, cameras, named systems and fixed-step ticks; the ECS from M3 | nothing |
+| `pulse` | `pkg/pulse` | What an application is written against: the data that describes a frame, meshes, textures, scenes, cameras, the entity world, named systems and fixed-step ticks | nothing |
+| `pulse.gltf` | `pkg/gltf` | Reads a `.glb` file into a `pulse.Scene` | `pulse` |
 | `pulse.gpu` | `pkg/gpu` | Adapter selection, opaque handles, targets, pipelines, command recording, submission, readback, window surfaces and presentation | bgpu |
 | `pulse.platform` | `pkg/platform` | The optional window and its input; hands a surface source to `pulse.gpu` | `pulse.gpu`, bgpu-window |
 | `pulse.render` | `pkg/render` | Turns a `pulse.Frame` into `pulse.gpu` calls and keeps what frames share, such as pipelines | `pulse`, `pulse.gpu` |
@@ -17,7 +18,8 @@ them.
 examples/*  ──►  pulse (frame data)  ◄──  pulse.render  ──►  pulse.gpu  ──►  bgpu  ──►  Vulkan
                                                                  ▲
                                           pulse.platform  ───────┘
-pulse.cli (native host) links all of it and runs the examples
+pulse.gltf  ──►  pulse (scene data)
+pulse.cli (native host) links all of it, reads the files and runs the examples
 ```
 
 An example never calls the renderer. It returns a `pulse.Frame` for a tick, and the host hands that to `pulse.render`.
@@ -74,9 +76,55 @@ test is "less". Front faces are counter-clockwise. Matrices are column-major and
 `math` package, which Pulse uses as it is. `pulse verify` checks all of this on rendered pixels: each face of the cube
 that looks at the camera must show its own color where the CPU projects its middle.
 
+## Scenes and the world
+
+A file becomes a picture in four steps, and each step is plain data that can be inspected on its own:
+
+1. **`pulse.gltf.load`** turns the bytes of a `.glb` into a `pulse.Scene`: meshes, textures, surfaces and a tree of
+   nodes. A scene knows no file format and no GPU. `pulse inspect scene` prints this step.
+2. **`pulse.World.add_scene`** spawns an entity for each node. The world is a small entity component system: an entity
+   is a number, and each kind of component is its own table. Every entity has a name, a parent and a transform; mesh
+   instances, lenses (cameras) and suns (far lights) are tables of the few entities that have one. An application
+   changes the world only in its systems, by writing a transform.
+3. **`pulse.World.frame`** extracts a `pulse.Frame`: one draw for each mesh instance with its world transform, the
+   camera of the first lens and the light of the first sun. This is all the renderer ever sees.
+4. **`pulse.render`** uploads the application's meshes and textures once, and each frame writes one uniform per draw.
+
+A second file needs no change in steps 2 to 4: `pulse capture scene --asset assets/second.glb`.
+
+### glTF
+
+Pulse reads binary glTF 2.0 (`.glb`) with everything inside the file.
+
+| | |
+|---|---|
+| Read | The selected scene, or the first. The node tree, with a matrix or translation, rotation and scale. Triangle lists with or without indices (8, 16 or 32 bit). `POSITION`, `NORMAL`, `TEXCOORD_0` as floats, at any stride. The base color factor. Base color textures that are PNG files in the GLB. |
+| Made up | Without `NORMAL`, each triangle gets its own flat normal, as glTF asks. Without a texture, a white pixel. |
+| Refused, with the reason | Any `extensionsRequired`. External buffers and images, and data URIs. Sparse accessors. Points, lines, strips and fans. Texture coordinates stored as whole numbers, or a second set. `alphaMode` other than `OPAQUE`. Images that are not PNG. |
+| Ignored | Animations, skins, morph targets, cameras and lights of the file, vertex colors, samplers, and every texture but the base color. |
+
+Every reference is checked before it is followed: accessor, buffer view, mesh, material, texture, image, node and
+scene numbers must exist; every byte an accessor or image names must lie inside the binary chunk; every index must
+name a vertex; the nodes of a scene must form a tree. A file that breaks one of these is `invalid`, a file that is
+not GLB or whose JSON cannot be read is `malformed`, and a correct file outside the table is `unsupported`. The
+message names the object and, where there is one, the way out.
+
+The reader is written in Blood on `std.json` and the `image` package. cgltf was considered and left out: it would add
+C, FFI rights and a build step to a package that needs none of them for this subset.
+
+### Shading
+
+`examples/scene/scene.wgsl` is simple on purpose: the base color (texture times factor) times the ambient light plus
+the far light scaled by how squarely it hits the surface. There are no highlights, no metal or roughness, no shadows
+and no tone mapping. Base color textures are sRGB encoded and sampled into linear light; lighting is computed in
+linear light; the target encodes the result again. Every texture repeats and is smoothed between pixels, without
+mipmaps. Normals go to the world by the inverse transpose, so uneven scale keeps them square to the surface.
+`pulse verify` computes the same sum on the CPU for four points of a textured sign and compares it to the pixels.
+
 ## Simulation
 
-An application implements `pulse.App`: its state at tick 0, its meshes, the names of its update systems in order, one
+An application implements `pulse.App`: the GLB file it wants loaded (the host reads it; an example has no right to
+open files), its state at tick 0, its meshes and textures, the names of its update systems in order, one
 function that runs a system for a step, and one that describes the frame. `pulse.Sim` owns the tick count, pause, single
 step and reset. A tick is 1/60 s and never reads the clock, so `pulse capture cube --tick 60` is the same picture on
 every run. In a window the host computes as many whole ticks as the clock is owed, at most five a frame.

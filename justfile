@@ -1,4 +1,5 @@
-# Pulse tooling. Every recipe runs in the dev container (tools/bl), so no local Clang, Vulkan driver or display is needed.
+# Pulse tooling. Every recipe but `assets` and `validate-assets` runs in the dev container (tools/bl), so no local
+# Clang, Vulkan driver or display is needed.
 # BLOOD_HOME names the Blood 0.0.19 toolchain directory (default: ../.blood).
 
 bl := justfile_directory() / "tools/bl"
@@ -41,10 +42,23 @@ run-headless example frames="30": build
 verify *args: build
     {{bl}} xvfb-run -a {{pulse}} verify {{args}}
 
+# Say what a GLB file holds once Pulse has read it: `just inspect assets/demo.glb --json`.
+inspect asset *args: build
+    {{bl}} {{pulse}} inspect scene --asset {{asset}} {{args}}
+
+# Write the GLB fixtures again from tools/make_assets.py (on the host: needs python3).
+assets:
+    python3 -I tools/make_assets.py assets
+
+# Check the GLB fixtures with the Khronos glTF Validator (on the host: needs bun, and the network once).
+validate-assets:
+    bun tools/validate_assets.js assets/demo.glb assets/second.glb
+
 # Redraw the pictures the README shows.
 screenshots: build
     {{bl}} {{pulse}} capture triangle --out docs/screenshots/triangle.png
     {{bl}} {{pulse}} capture cube --tick 60 --out docs/screenshots/cube.png
+    {{bl}} {{pulse}} capture scene --out docs/screenshots/scene.png
 
 # Everything a change must pass.
 all: check test verify

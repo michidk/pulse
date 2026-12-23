@@ -1,7 +1,7 @@
 /// `pulse run`: shows an example in a window until it is closed or Escape is pressed.
 ///
 /// Keys: Space pauses and resumes, `N` computes one tick while paused, `R` goes back to tick 0, the arrows turn the
-/// camera, Escape quits.
+/// camera, `J` and `L` turn the light, `I` and `K` tilt it, Escape quits.
 namespace pulse.cli
 
 /// What `pulse run` did.
@@ -39,11 +39,17 @@ namespace pulse.cli
     pub validation: bool = false
 }
 
-/// Runs an example by name.
-pub fn run_demo(demo: str, o: RunOptions) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+/// Runs an example by name. `asset` replaces the GLB file it loads.
+pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+    let scene = try { read_scene(asset ?? asset_of(demo))? } catch { AssetError { message } => {
+        let r = Run.new(demo, o)
+        r.error = .Some(message)
+        return r
+    } }
     match demo {
-        "triangle" => run_app<triangle.Triangle>(demo, o),
-        "cube" => run_app<cube.Cube>(demo, o),
+        "triangle" => run_app<triangle.Triangle>(demo, o, scene),
+        "cube" => run_app<cube.Cube>(demo, o, scene),
+        "scene" => run_app<scene.Viewer>(demo, o, scene),
         _ => {
             let r = Run.new(demo, o)
             r.error = .Some("no example is called '$demo'; there is: $DEMOS")
@@ -59,23 +65,23 @@ priv fn Run.new(demo: str, o: RunOptions) -> Run {
     }
 }
 
-pub fn run_app<A: pulse.App>(demo: str, o: RunOptions) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
     let result = Run.new(demo, o)
     let window = try { pulse.platform.Window.open("Pulse: $demo", o.width, o.height)? } catch { pulse.platform.Error { message } => {
         result.error = .Some("no window: $message")
         return result
     } }
-    try { windowed<A>(o, mut window, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
+    try { windowed<A>(o, scene, mut window, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
     result.ok = result.error.is_none()
     window.close()
     result
 }
 
 /// Opens the GPU for the window, shows the example and closes the GPU again.
-priv fn windowed<A: pulse.App>(o: RunOptions, mut window: pulse.platform.Window, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let (gpu, surface) = pulse.gpu.Gpu.open_window(window.source(), o.width, o.height, pulse.gpu.Options { validation: o.validation })?
     result.adapter = .Some(gpu.report())
-    try { show<A>(o, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
+    try { show<A>(o, scene, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
     result.width = surface.width()
     result.height = surface.height()
     result.configured = surface.configured
@@ -83,25 +89,25 @@ priv fn windowed<A: pulse.App>(o: RunOptions, mut window: pulse.platform.Window,
     gpu.close()
 }
 
-/// What the keys that are held down ask of the camera, for one tick.
-@derive(Copy) struct Held { left: bool = false, right: bool = false, up: bool = false, down: bool = false }
+/// What the keys that are held down ask of the camera and of the light, for one tick.
+@derive(Copy) struct Held { left: bool = false, right: bool = false, up: bool = false, down: bool = false, light_left: bool = false, light_right: bool = false, light_up: bool = false, light_down: bool = false }
 
 /// Radians the camera turns in one tick while an arrow is held.
 priv const ORBIT_PER_TICK: f32 = 0.03
 
-priv fn Held.orbit(h: Held) -> math.Vec2 {
-    let x: f32 = if h.right { ORBIT_PER_TICK } else { 0.0 } - if h.left { ORBIT_PER_TICK } else { 0.0 }
-    let y: f32 = if h.up { ORBIT_PER_TICK } else { 0.0 } - if h.down { ORBIT_PER_TICK } else { 0.0 }
-    math.Vec2.new(x, y)
-}
+/// One step for the first key, minus one for the second.
+priv fn pull(more: bool, less: bool) -> f32 { if more { ORBIT_PER_TICK } else { 0.0 } - if less { ORBIT_PER_TICK } else { 0.0 } }
+
+priv fn Held.orbit(h: Held) -> math.Vec2 { math.Vec2.new(pull(h.right, h.left), pull(h.up, h.down)) }
+priv fn Held.light(h: Held) -> math.Vec2 { math.Vec2.new(pull(h.light_right, h.light_left), pull(h.light_up, h.light_down)) }
 
 /// At most this many ticks are computed for one frame, so a stall does not turn into a long freeze.
 priv const MAX_TICKS_PER_FRAME: u64 = 5
 
-priv fn show<A: pulse.App>(o: RunOptions, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(surface.format)
-    renderer.upload(gpu, A.meshes())
-    let sim: pulse.Sim<A> = pulse.Sim.new()
+    let sim: pulse.Sim<A> = pulse.Sim.new(scene)
+    renderer.upload(gpu, sim.app.meshes(), sim.app.textures())?
     let held = Held {}
     let pointer: Option<math.Vec2> = .None
     let resized = false
@@ -121,9 +127,13 @@ priv fn show<A: pulse.App>(o: RunOptions, mut window: pulse.platform.Window, gpu
                         return
                     },
                     .Space => if pressed { sim.paused = !sim.paused },
-                    .Char(c) => if pressed {
-                        if c == 'N' { sim.step() }
-                        if c == 'R' { sim.reset() }
+                    .Char(c) => {
+                        if pressed && c == 'N' { sim.step() }
+                        if pressed && c == 'R' { sim.reset() }
+                        if c == 'J' { held.light_left = pressed }
+                        if c == 'L' { held.light_right = pressed }
+                        if c == 'I' { held.light_up = pressed }
+                        if c == 'K' { held.light_down = pressed }
                     },
                     .Left => held.left = pressed,
                     .Right => held.right = pressed,
@@ -144,7 +154,7 @@ priv fn show<A: pulse.App>(o: RunOptions, mut window: pulse.platform.Window, gpu
             resized = true
         }
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
-        let input = pulse.Input { orbit: held.orbit(), pointer }
+        let input = pulse.Input { orbit: held.orbit(), light: held.light(), pointer }
         if o.frames > 0 {
             sim.advance(input)
         } else {

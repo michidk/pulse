@@ -46,4 +46,7 @@ pub fn Orbit.eye(o: Orbit) -> math.Vec3 {
     o.target.add(math.Vec3.new(std.f32.sin(o.yaw) * flat, std.f32.sin(o.pitch) * o.distance, std.f32.cos(o.yaw) * flat))
 }
 
+/// Where a camera entity must be to see what this orbit sees: at the eye, looking at the target.
+pub fn Orbit.pose(o: Orbit) -> math.Mat4 { math.Mat4.look_at_rh(o.eye(), o.target, math.Vec3.Y).try_inverse() ?? math.Mat4.IDENTITY }
+
 pub fn Orbit.camera(o: Orbit, aspect: f32) -> Camera { Camera.perspective(o.eye(), o.target, o.fov_y, aspect) }

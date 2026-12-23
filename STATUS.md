@@ -8,7 +8,7 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 |---|---|---|
 | M1 triangle | done, with the gaps listed below | `just capture triangle`, `just run triangle` |
 | M2 rotating cube | done, with the gaps listed below | `just capture cube --tick 60`, `just run cube` |
-| M3 glTF scene | not started | |
+| M3 glTF scene | done, with the gaps listed below | `just capture scene`, `just run scene`, `just inspect assets/demo.glb` |
 | M4 particles | not started | |
 
 ## Pins
@@ -43,10 +43,19 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M2: depth decides, not draw order | `cube.occlusion`, `cube.occlusion_negative_control` | pass: near-first and far-first give identical pictures with the near cube in front; with depth off the far cube covers it |
 | M2: validation and window | `cube.validation`, `cube.window` | pass |
 | M2: pause, single step, reset, input, system order | `just test` (`pkg/pulse/app_tests.blood`) | pass |
-| Unit tests | `just test` | 18 of 18 pass |
+| M3: the fixtures are valid glTF | `just validate-assets` (Khronos glTF Validator 2.0.0-dev.3.10, on the host) | `demo.glb`: 0 errors, 0 warnings, 0 infos. `second.glb`: 0 errors, 0 warnings, 1 info (an unused `TEXCOORD_0`) |
+| M3: what was loaded | `just verify`, check `scene.asset`; `just inspect assets/demo.glb --json` | pass: 6 nodes, 5 meshes drawn 6 times, 5 surfaces, 2 textures, 22 triangles; the two crates share one mesh; the marker is at the place its three parents (translation, rotation, scale) give; faces without normals are flat |
+| M3: textures the right way up, sRGB in, linear lighting, sRGB out | `scene.pixels`, `scene.orientation_negative_control`, `scene.negative_control` | pass: the four quarters of the sign are within 6 of 255 of `texture × (ambient + light × n·l)` computed on the CPU, at the pixels where the camera projects them; asking for an upside-down texture, or leaving out the draws, fails all four |
+| M3: camera and light through public controls | `scene.camera`, `scene.camera_moves`, `scene.light`, `scene.light_moves` | pass: with `Input.orbit` the sign is where the turned camera puts it; with `Input.light` turned by π it shows ambient light only; both pictures fail the checks of the unturned state |
+| M3: a second GLB without renderer changes | `scene.second_asset` | pass: `assets/second.glb` (interleaved buffer, 8- and 32-bit indices, no hierarchy) loads and draws |
+| M3: malformed and unsupported input | `just test` (`pkg/gltf/gltf_tests.blood`); `build/pulse inspect scene --asset README.md` | pass: cut-short files, non-GLB bytes, broken JSON, a required extension (named in the message), an accessor past its buffer, references to nothing, a loop in the nodes and glTF 1.0 are each refused with the right kind; the CLI exits 1 with the message on stderr |
+| M3: validation and window | `scene.validation`, `scene.window` | pass |
+| M3: entity parents, scene to world, lens and sun | `just test` (`pkg/pulse/app_tests.blood`) | pass |
+| Unit tests | `just test` | 25 of 25 pass |
+| Acceptance checks | `just verify` | 26 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
 
-The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it looked at in `build/verify`.
+The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `build/verify`.
 
 ## Not verified
 
@@ -59,6 +68,12 @@ The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it loo
 - **Keys in the window.** Pause, step, reset and orbit are tested on the simulation, not by pressing keys: nothing
   sends key events under Xvfb.
 - **Frame pacing.** `just run` follows the clock with whole ticks; no test measures it.
+- **glTF files from other tools.** Only the two fixtures written by `tools/make_assets.py` have been loaded. No file
+  exported from Blender or taken from the Khronos sample assets has been tried, and no fuzzing was done.
+- **Each refusal of the glTF reader.** Unit tests cover eight kinds of bad input. Sparse accessors, external buffers,
+  non-PNG images, non-opaque materials, strips and integer texture coordinates are refused in code that no test runs.
+- **Light keys.** `J`, `L`, `I`, `K` feed the same `Input.light` the checks use, but no key was pressed.
+- **Large scenes.** One uniform buffer and bind group per draw; nothing was measured.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
 
 ## Known issues
@@ -72,6 +87,6 @@ The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it loo
 
 ## Next
 
-1. M3: textures, samplers and material bindings in `pulse.gpu`; a lit shader with one directional light and ambient.
-2. A glTF 2.0 GLB reader for the documented static subset, into `pulse` meshes, materials and a scene.
-3. A small typed ECS for transforms, mesh instances, cameras and lights; `pulse inspect scene`.
+1. M4: instanced camera-facing quads with explicit blending in `pulse.gpu` and `pulse.render`.
+2. A particle simulation in Blood in two layouts, array of records and struct of arrays, with equal results.
+3. `pulse bench particles` with CPU update, extraction and upload, submission and frame intervals, p50 and p95.

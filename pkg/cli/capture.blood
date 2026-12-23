@@ -2,7 +2,28 @@
 namespace pulse.cli
 
 /// The examples by name.
-pub const DEMOS: str = "triangle, cube"
+pub const DEMOS: str = "triangle, cube, scene"
+
+/// A GLB file that cannot be used; the message starts with its path.
+pub struct AssetError { pub message: str }
+
+/// Reads a GLB file. No path gives an empty scene.
+pub fn read_scene(path: str) -> pulse.Scene needs { std.sys.Fs } fails { AssetError } {
+    if path.is_empty() { return pulse.Scene {} }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail AssetError { message: "$path: cannot read the file; paths are relative to the working directory" } }
+    pulse.gltf.load(bytes) catch { pulse.gltf.Error { kind, message } => {
+        let what = match kind { .Malformed => "malformed", .Invalid => "invalid", .Unsupported => "unsupported" }
+        fail AssetError { message: "$path: $what: $message" }
+    } }
+}
+
+/// The GLB file an example loads unless another is named.
+pub fn asset_of(demo: str) -> str {
+    match demo {
+        "scene" => scene.Viewer.asset(),
+        _ => "",
+    }
+}
 
 /// A frame as it came back from the GPU.
 pub struct Shot {
@@ -14,13 +35,13 @@ pub struct Shot {
     pub adapter: pulse.gpu.AdapterReport
 }
 
-/// Draws a frame on an off-screen target and reads it back. `meshes` are those the frame's draws name.
-pub fn shoot(meshes: [pulse.Mesh], frame: pulse.Frame, width: u32, height: u32, validation: bool = false) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+/// Draws a frame on an off-screen target and reads it back. `meshes` and `textures` are those the frame's draws name.
+pub fn shoot(meshes: [pulse.Mesh], textures: [pulse.Texture], frame: pulse.Frame, width: u32, height: u32, validation: bool = false) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open(pulse.gpu.Options { validation })?
     defer gpu.close()
     let target = gpu.create_target(width, height)
     let renderer = pulse.render.Renderer.new(target.format)
-    renderer.upload(gpu, meshes)
+    renderer.upload(gpu, meshes, textures)?
     renderer.prepare(gpu, frame)?
     let pass = gpu.begin(target, pulse.render.clear_of(frame))
     renderer.record(mut pass)
@@ -33,17 +54,19 @@ pub fn shoot(meshes: [pulse.Mesh], frame: pulse.Frame, width: u32, height: u32, 
 /// Width over height.
 pub fn aspect_of(width: u32, height: u32) -> f32 { width.to_f32() / height.to_f32() }
 
-/// Draws an application as it is after exactly `tick` ticks without input.
-pub fn shoot_app<A: pulse.App>(tick: u64, width: u32, height: u32, validation: bool = false) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
-    let sim: pulse.Sim<A> = pulse.Sim.at(tick)
-    shoot(A.meshes(), sim.app.frame(aspect_of(width, height)), width, height, validation)?
+/// Draws an application as it is after exactly `tick` ticks. `scene` is its loaded asset, and the first tick gets
+/// `first` as its input.
+pub fn shoot_app<A: pulse.App>(tick: u64, width: u32, height: u32, validation: bool = false, scene: pulse.Scene = pulse.Scene {}, first: pulse.Input = pulse.Input {}) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+    let sim: pulse.Sim<A> = pulse.Sim.at(tick, scene, first)
+    shoot(sim.app.meshes(), sim.app.textures(), sim.app.frame(aspect_of(width, height)), width, height, validation)?
 }
 
 /// The same for an example by name. `.None` if there is none of that name.
-pub fn shoot_demo(demo: str, tick: u64, width: u32, height: u32, validation: bool) -> Option<Shot> needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+pub fn shoot_demo(demo: str, tick: u64, width: u32, height: u32, validation: bool, scene: pulse.Scene, first: pulse.Input) -> Option<Shot> needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     match demo {
-        "triangle" => .Some(shoot_app<triangle.Triangle>(tick, width, height, validation)?),
-        "cube" => .Some(shoot_app<cube.Cube>(tick, width, height, validation)?),
+        "triangle" => .Some(shoot_app<triangle.Triangle>(tick, width, height, validation, scene, first)?),
+        "cube" => .Some(shoot_app<cube.Cube>(tick, width, height, validation, scene, first)?),
+        "scene" => .Some(shoot_app<scene.Viewer>(tick, width, height, validation, scene, first)?),
         _ => .None,
     }
 }
@@ -53,6 +76,7 @@ pub fn systems_of(demo: str) -> Vec<str> {
     match demo {
         "triangle" => triangle.Triangle.systems(),
         "cube" => cube.Cube.systems(),
+        "scene" => scene.Viewer.systems(),
         _ => [],
     }
 }
@@ -78,6 +102,8 @@ pub fn Shot.write_png(s: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
     pub ok: bool
     pub demo: str
     pub tick: u64
+    /// The GLB file that was loaded, if the example loads one.
+    pub asset: Option<str>
     pub width: u32
     pub height: u32
     /// The PNG that was written.
@@ -92,9 +118,15 @@ pub fn Shot.write_png(s: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
     pub error: Option<str>
 }
 
-pub fn capture(demo: str, tick: u64, width: u32, height: u32, out: str, validation: bool) -> Capture needs { pulse.gpu.Host, std.sys.Fs } {
-    let result = Capture { schema_version: SCHEMA_VERSION, command: "capture", ok: false, demo: demo.clone(), tick, width, height, out: .None, draws: 0, systems: systems_of(demo), validation, adapter: .None, error: .None }
-    let found = try { shoot_demo(demo, tick, width, height, validation)? } catch { pulse.gpu.Error { message, .. } => {
+/// `asset` replaces the GLB file the example loads. The first tick gets `first` as its input.
+pub fn capture(demo: str, tick: u64, width: u32, height: u32, out: str, validation: bool, asset: Option<str> = .None, first: pulse.Input = pulse.Input {}) -> Capture needs { pulse.gpu.Host, std.sys.Fs } {
+    let path = asset ?? asset_of(demo)
+    let result = Capture { schema_version: SCHEMA_VERSION, command: "capture", ok: false, demo: demo.clone(), tick, asset: if path.is_empty() { .None } else { .Some(path.clone()) }, width, height, out: .None, draws: 0, systems: systems_of(demo), validation, adapter: .None, error: .None }
+    let scene = try { read_scene(path)? } catch { AssetError { message } => {
+        result.error = .Some(message)
+        return result
+    } }
+    let found = try { shoot_demo(demo, tick, width, height, validation, scene, first)? } catch { pulse.gpu.Error { message, .. } => {
         result.error = .Some(message)
         return result
     } }

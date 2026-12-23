@@ -1,0 +1,329 @@
+/// `pulse.gltf`: reads a binary glTF 2.0 file (`.glb`) into a `pulse.Scene`.
+///
+/// What is read: the selected scene (or the first), its tree of nodes with a matrix or translation, rotation and
+/// scale, triangle primitives with or without indices, `POSITION`, `NORMAL` and `TEXCOORD_0` as floats, the base
+/// color factor, and base color textures that are PNG files inside the GLB. Without normals, faces are flat.
+///
+/// What is refused, with the reason: any required extension, external files and data URIs, sparse accessors, points,
+/// lines, strips and fans, texture coordinates that are not floats or not set 0, and materials that are not opaque.
+///
+/// What is left out without a word: animations, skins, morph targets, cameras, vertex colors, samplers (every texture
+/// repeats and is smoothed), and every texture but the base color.
+namespace pulse.gltf
+
+@derive(Copy, Eq, Show) pub enum ErrorKind {
+    /// Not a GLB file, or its JSON cannot be read.
+    Malformed,
+    /// A GLB file that breaks the rules of glTF: a reference to nothing, or data past the end of its buffer.
+    Invalid,
+    /// A correct file that uses something Pulse does not read.
+    Unsupported,
+}
+
+pub struct Error { pub kind: ErrorKind, pub message: str }
+
+priv fn malformed(message: str) -> Error { Error { kind: .Malformed, message: message.clone() } }
+priv fn invalid(message: str) -> Error { Error { kind: .Invalid, message: message.clone() } }
+priv fn unsupported(message: str) -> Error { Error { kind: .Unsupported, message: message.clone() } }
+
+priv const MAGIC: u32 = 0x46546C67
+priv const CHUNK_JSON: u32 = 0x4E4F534A
+priv const CHUNK_BIN: u32 = 0x004E4942
+
+priv fn u16_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) }
+priv fn u32_at(b: [u8], at: u64) -> u32 { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+priv fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(u32_at(b, at)) }
+
+/// The JSON of a GLB file, and where its binary chunk lies in the file.
+priv struct Doc {
+    root: std.json.Value
+    bin_at: u64
+    bin_len: u64
+}
+
+priv fn split(bytes: [u8]) -> Doc fails { Error } {
+    if bytes.len() < 20 || u32_at(bytes, 0) != MAGIC { fail malformed("not a GLB file: it does not start with 'glTF'") }
+    if u32_at(bytes, 4) != 2 { fail unsupported("GLB container version ${u32_at(bytes, 4)}: only version 2 is read") }
+    let total = u32_at(bytes, 8).to_u64()
+    if total != bytes.len() { fail malformed("the GLB header says $total bytes and the file has ${bytes.len()}: it is cut short or has something appended") }
+    let json_len = u32_at(bytes, 12).to_u64()
+    if u32_at(bytes, 16) != CHUNK_JSON || 20 + json_len > total { fail malformed("the first chunk of the GLB file is not its JSON, or runs past the end of the file") }
+    let root = std.json.Value.parse_bytes(bytes[20..20 + json_len]) catch { std.json.Bad { at, expected, .. } => fail malformed("the JSON of the GLB file cannot be read at byte $at: expected $expected") }
+    if !root.is_object() { fail malformed("the JSON of the GLB file is not an object") }
+    let next = 20 + json_len
+    if next == total { return Doc { root, bin_at: total, bin_len: 0 } }
+    if next + 8 > total { fail malformed("the second chunk of the GLB file is cut short") }
+    let bin_len = u32_at(bytes, next).to_u64()
+    if u32_at(bytes, next + 4) != CHUNK_BIN || next + 8 + bin_len > total { fail malformed("the second chunk of the GLB file is not binary data, or runs past the end of the file") }
+    Doc { root, bin_at: next + 8, bin_len }
+}
+
+priv fn get(v: std.json.Value, key: str) -> Option<std.json.Value> { .Some(v.get(key) catch { NotFound { .. } => return .None }) }
+
+/// The array under a key, or nothing if the key is absent.
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> fails { Error } {
+    let out: Vec<std.json.Value> = []
+    let .Some(a) = get(v, key) else { return out }
+    if !a.is_array() { fail malformed("'$key' must be an array") }
+    for i in 0..a.len() { out.push(a.at(i) catch { NotFound { .. } => break }) }
+    out
+}
+
+priv fn uint(v: std.json.Value, key: str, what: str) -> Option<u64> fails { Error } {
+    let .Some(x) = get(v, key) else { return .None }
+    let .Some(n) = x.as_u64() else { fail malformed("$what: '$key' must be a whole number that is not negative") }
+    .Some(n)
+}
+
+/// A reference by number into a list of `len` things called `target`.
+priv fn reference(v: std.json.Value, key: str, what: str, target: str, len: u64) -> Option<u64> fails { Error } {
+    let .Some(n) = uint(v, key, what)? else { return .None }
+    if n >= len { fail invalid("$what: '$key' is $n, and there are only $len $target") }
+    .Some(n)
+}
+
+priv fn floats(v: std.json.Value, key: str, n: u64, what: str) -> Option<Vec<f32>> fails { Error } {
+    if get(v, key).is_none() { return .None }
+    let out: Vec<f32> = []
+    for x in items(v, key)? {
+        let .Some(f) = x.as_f64() else { fail malformed("$what: '$key' must hold numbers") }
+        out.push(f.to_f32())
+    }
+    if out.len() != n { fail invalid("$what: '$key' must hold $n numbers, not ${out.len()}") }
+    .Some(out)
+}
+
+priv fn name_of(v: std.json.Value, fallback: str) -> str {
+    if get(v, "name") is .Some(n) && n.as_str() is .Some(s) { return s }
+    fallback.clone()
+}
+
+/// Where the elements of an accessor lie in the file.
+priv struct Accessor {
+    /// The first byte of the first element, in the file.
+    at: u64
+    /// Bytes from one element to the next.
+    stride: u64
+    count: u64
+    /// 5120 to 5126: what one number is.
+    component: u64
+    /// Numbers in an element.
+    width: u64
+}
+
+priv fn Accessor.is(a: Accessor, component: u64, width: u64) -> bool { a.component == component && a.width == width }
+
+priv const FLOAT: u64 = 5126
+
+/// Finds an accessor and checks that every byte it names is inside the binary chunk.
+priv fn accessor(d: Doc, index: u64, what: str) -> Accessor fails { Error } {
+    let accessors = items(d.root, "accessors")?
+    if index >= accessors.len() { fail invalid("$what is accessor $index, and there are only ${accessors.len()} accessors") }
+    let a = accessors[index]
+    let me = "accessor $index ($what)"
+    if get(a, "sparse").is_some() { fail unsupported("$me is sparse: export the model with dense accessors") }
+    let views = items(d.root, "bufferViews")?
+    let .Some(view_index) = reference(a, "bufferView", me, "bufferViews", views.len())? else { fail unsupported("$me has no bufferView: accessors that are all zeros are not read") }
+    let view = views[view_index]
+    let buffers = items(d.root, "buffers")?
+    let buffer = reference(view, "buffer", "bufferView $view_index", "buffers", buffers.len())? ?? 0
+    if buffer != 0 || buffers.len() == 0 || get(buffers[0], "uri").is_some() { fail unsupported("bufferView $view_index reads a buffer outside the GLB file: pack everything into one .glb") }
+    let view_at = uint(view, "byteOffset", "bufferView $view_index")? ?? 0
+    let view_len = uint(view, "byteLength", "bufferView $view_index")? ?? 0
+    if view_at + view_len > d.bin_len { fail invalid("bufferView $view_index ends at byte ${view_at + view_len}, and the binary chunk has only ${d.bin_len}") }
+    let component = uint(a, "componentType", me)? ?? 0
+    let size: u64 = match component { 5120 | 5121 => 1, 5122 | 5123 => 2, 5125 | 5126 => 4, _ => fail invalid("$me has the unknown componentType $component") }
+    let kind = if get(a, "type") is .Some(t) { t.as_str() ?? "" } else { "" }
+    let width: u64 = match kind { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT2" => 4, "MAT3" => 9, "MAT4" => 16, _ => fail invalid("$me has the unknown type '$kind'") }
+    let count = uint(a, "count", me)? ?? 0
+    let element = size * width
+    let stride = uint(view, "byteStride", "bufferView $view_index")? ?? element
+    if stride < element { fail invalid("bufferView $view_index has a byteStride of $stride, less than the $element bytes of an element of $me") }
+    let offset = uint(a, "byteOffset", me)? ?? 0
+    if count > 0 && offset + (count - 1) * stride + element > view_len { fail invalid("$me reads $count elements up to byte ${offset + (count - 1) * stride + element} of bufferView $view_index, which has only $view_len") }
+    Accessor { at: d.bin_at + view_at + offset, stride, count, component, width }
+}
+
+/// The elements of a float accessor of three numbers each.
+priv fn vec3s(a: Accessor, bytes: [u8]) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = Vec.with_capacity(a.count)
+    for i in 0..a.count {
+        let at = a.at + i * a.stride
+        out.push(math.Vec3.new(f32_at(bytes, at), f32_at(bytes, at + 4), f32_at(bytes, at + 8)))
+    }
+    out
+}
+
+/// The vertex numbers of a primitive: read from its index accessor, or one after another without one.
+priv fn indices_of(d: Doc, bytes: [u8], primitive: std.json.Value, vertices: u64, what: str) -> Vec<u32> fails { Error } {
+    let out: Vec<u32> = []
+    let .Some(index) = uint(primitive, "indices", what)? else {
+        for i in 0..vertices { out.push(i.to_u32()) }
+        return out
+    }
+    let a = accessor(d, index, "indices of $what")?
+    if a.width != 1 || !(a.component == 5121 || a.component == 5123 || a.component == 5125) { fail invalid("the indices of $what must be unsigned whole numbers, one each") }
+    for i in 0..a.count {
+        let at = a.at + i * a.stride
+        let n = match a.component { 5121 => bytes[at].to_u32(), 5123 => u16_at(bytes, at), _ => u32_at(bytes, at) }
+        if n.to_u64() >= vertices { fail invalid("index $i of $what is $n, and it has only $vertices vertices") }
+        out.push(n)
+    }
+    out
+}
+
+/// One primitive as a mesh.
+priv fn mesh_of(d: Doc, bytes: [u8], primitive: std.json.Value, what: str) -> pulse.Mesh fails { Error } {
+    let mode = uint(primitive, "mode", what)? ?? 4
+    if mode != 4 { fail unsupported("$what has mode $mode: only triangle lists (mode 4) are read, so triangulate on export") }
+    let .Some(attributes) = get(primitive, "attributes") else { fail invalid("$what has no attributes") }
+    let .Some(position_index) = uint(attributes, "POSITION", what)? else { fail unsupported("$what has no POSITION") }
+    let p = accessor(d, position_index, "POSITION of $what")?
+    if !p.is(FLOAT, 3) { fail invalid("POSITION of $what must be three floats") }
+    let positions = vec3s(p, bytes)
+    let normals: Vec<math.Vec3> = []
+    if uint(attributes, "NORMAL", what)? is .Some(i) {
+        let n = accessor(d, i, "NORMAL of $what")?
+        if !n.is(FLOAT, 3) || n.count != p.count { fail invalid("NORMAL of $what must be three floats for each of its ${p.count} vertices") }
+        normals = vec3s(n, bytes)
+    }
+    let uvs: Vec<math.Vec2> = []
+    if uint(attributes, "TEXCOORD_0", what)? is .Some(i) {
+        let t = accessor(d, i, "TEXCOORD_0 of $what")?
+        if t.component != FLOAT { fail unsupported("TEXCOORD_0 of $what is stored as whole numbers: export texture coordinates as floats") }
+        if t.width != 2 || t.count != p.count { fail invalid("TEXCOORD_0 of $what must be two floats for each of its ${p.count} vertices") }
+        for k in 0..t.count { uvs.push(math.Vec2.new(f32_at(bytes, t.at + k * t.stride), f32_at(bytes, t.at + k * t.stride + 4))) }
+    }
+    let indices = indices_of(d, bytes, primitive, p.count, what)?
+    if indices.len() % 3 != 0 { fail invalid("$what has ${indices.len()} indices, which is not a whole number of triangles") }
+    let mesh = pulse.Mesh { name: what.clone(), vertices: [], indices: [] }
+    if normals.len() > 0 {
+        for i in 0..positions.len() { mesh.vertices.push(pulse.Vertex { position: positions[i], normal: normals[i], uv: if uvs.len() > 0 { uvs[i] } else { math.Vec2.ZERO } }) }
+        mesh.indices = indices
+        return mesh
+    }
+    // Without normals glTF asks for flat faces, so no two triangles can share a vertex.
+    for t in 0..indices.len() / 3 {
+        let (a, b, c) = (indices[t * 3].to_u64(), indices[t * 3 + 1].to_u64(), indices[t * 3 + 2].to_u64())
+        let normal = positions[b].sub(positions[a]).cross(positions[c].sub(positions[a])).normalize_or_zero()
+        for i in [a, b, c] {
+            mesh.indices.push(mesh.vertices.len().to_u32())
+            mesh.vertices.push(pulse.Vertex { position: positions[i], normal, uv: if uvs.len() > 0 { uvs[i] } else { math.Vec2.ZERO } })
+        }
+    }
+    mesh
+}
+
+/// The images of the file, decoded.
+priv fn textures_of(d: Doc, bytes: [u8]) -> Vec<pulse.Texture> fails { Error } {
+    let out: Vec<pulse.Texture> = []
+    let views = items(d.root, "bufferViews")?
+    let images = items(d.root, "images")?
+    for i in 0..images.len() {
+        let me = "image $i"
+        let .Some(view_index) = reference(images[i], "bufferView", me, "bufferViews", views.len())? else { fail unsupported("$me is an external file or a data URI: pack textures into the .glb") }
+        let kind = if get(images[i], "mimeType") is .Some(t) { t.as_str() ?? "" } else { "" }
+        if kind != "image/png" { fail unsupported("$me is '$kind': only image/png is read, so convert the texture to PNG") }
+        let at = uint(views[view_index], "byteOffset", me)? ?? 0
+        let len = uint(views[view_index], "byteLength", me)? ?? 0
+        if at + len > d.bin_len { fail invalid("$me ends at byte ${at + len}, and the binary chunk has only ${d.bin_len}") }
+        let picture = image.decode(bytes[d.bin_at + at..d.bin_at + at + len], image.Caps.default()) catch { _ => fail invalid("$me cannot be decoded as a PNG") }
+        out.push(pulse.Texture { name: name_of(images[i], me), width: picture.w, height: picture.h, pixels: picture.pixels })
+    }
+    out
+}
+
+priv fn surfaces_of(d: Doc, images: u64) -> Vec<pulse.Surface> fails { Error } {
+    let out: Vec<pulse.Surface> = []
+    let textures = items(d.root, "textures")?
+    let materials = items(d.root, "materials")?
+    for i in 0..materials.len() {
+        let me = "material $i"
+        let surface = pulse.Surface { name: name_of(materials[i], me) }
+        let mode = if get(materials[i], "alphaMode") is .Some(m) { m.as_str() ?? "" } else { "OPAQUE" }
+        if mode != "OPAQUE" { fail unsupported("$me has alphaMode '$mode': only opaque materials are read") }
+        if get(materials[i], "pbrMetallicRoughness") is .Some(pbr) {
+            if floats(pbr, "baseColorFactor", 4, me)? is .Some(c) { surface.base_color = math.Vec4.new(c[0], c[1], c[2], c[3]) }
+            if get(pbr, "baseColorTexture") is .Some(info) {
+                if (uint(info, "texCoord", me)? ?? 0) != 0 { fail unsupported("the base color texture of $me uses a second set of texture coordinates: only TEXCOORD_0 is read") }
+                let .Some(t) = reference(info, "index", "the base color texture of $me", "textures", textures.len())? else { fail invalid("the base color texture of $me has no index") }
+                let .Some(source) = reference(textures[t], "source", "texture $t", "images", images)? else { fail unsupported("texture $t has no PNG source: only image/png is read") }
+                surface.texture = .Some(source.to_u32())
+            }
+        }
+        out.push(surface)
+    }
+    out
+}
+
+priv fn local_of(node: std.json.Value, me: str) -> math.Mat4 fails { Error } {
+    if floats(node, "matrix", 16, me)? is .Some(m) {
+        return math.Mat4.from_cols(math.Vec4.new(m[0], m[1], m[2], m[3]), math.Vec4.new(m[4], m[5], m[6], m[7]), math.Vec4.new(m[8], m[9], m[10], m[11]), math.Vec4.new(m[12], m[13], m[14], m[15]))
+    }
+    let t = floats(node, "translation", 3, me)? ?? [0.0, 0.0, 0.0]
+    let r = floats(node, "rotation", 4, me)? ?? [0.0, 0.0, 0.0, 1.0]
+    let s = floats(node, "scale", 3, me)? ?? [1.0, 1.0, 1.0]
+    math.Mat4.from_scale_rotation_translation(math.Vec3.new(s[0], s[1], s[2]), math.Quat.from_xyzw(r[0], r[1], r[2], r[3]), math.Vec3.new(t[0], t[1], t[2]))
+}
+
+/// A node that waits to be read, with the place of its parent in the scene that is being built.
+priv struct Pending { node: u64, parent: Option<u32> }
+
+/// Reads a GLB file. The scene holds only what the selected scene of the file reaches.
+pub fn load(bytes: [u8]) -> pulse.Scene fails { Error } {
+    let d = split(bytes)?
+    let version = if get(d.root, "asset") is .Some(a) && get(a, "version") is .Some(v) { v.as_str() ?? "" } else { "" }
+    if !version.starts_with("2.") { fail unsupported("this is glTF version '$version': only glTF 2.0 is read") }
+    let required: Vec<str> = [e.as_str() ?? "?" for e in items(d.root, "extensionsRequired")?]
+    if required.len() > 0 {
+        fail unsupported("the file requires ${std.text.join(required, ", ")}, and Pulse reads no extensions: export it again without them (no Draco or meshopt compression, no texture transforms, PNG textures)")
+    }
+    let scenes = items(d.root, "scenes")?
+    let nodes = items(d.root, "nodes")?
+    let meshes = items(d.root, "meshes")?
+    let selected = reference(d.root, "scene", "the file", "scenes", scenes.len())? ?? 0
+    if selected >= scenes.len() { fail invalid("the file has no scene") }
+    let scene = pulse.Scene { name: name_of(scenes[selected], "scene $selected"), textures: textures_of(d, bytes)? }
+    scene.surfaces = surfaces_of(d, scene.textures.len())?
+
+    // The parts of each mesh of the file, made the first time a node uses it and shared after that.
+    let parts: Map<u64, Vec<pulse.Part>> = Map.new()
+    let seen: Vec<bool> = [false for _ in 0..nodes.len()]
+    let waiting: Vec<Pending> = []
+    let roots = items(scenes[selected], "nodes")?
+    for i in 0..roots.len() {
+        let .Some(n) = roots[roots.len() - 1 - i].as_u64() else { fail malformed("the nodes of scene $selected must be whole numbers") }
+        if n >= nodes.len() { fail invalid("scene $selected names node $n, and there are only ${nodes.len()} nodes") }
+        waiting.push(Pending { node: n, parent: .None })
+    }
+    while waiting.len() > 0 {
+        let next = waiting.pop() catch { NotFound { .. } => break }
+        let me = "node ${next.node}"
+        if seen[next.node] { fail invalid("$me is reached twice: the nodes of a scene must be a tree, without loops or shared children") }
+        seen[next.node] = true
+        let node = nodes[next.node]
+        let made = pulse.Node { name: name_of(node, me), parent: next.parent, local: local_of(node, me)? }
+        if reference(node, "mesh", me, "meshes", meshes.len())? is .Some(m) {
+            if !parts.contains(m) {
+                let own: Vec<pulse.Part> = []
+                let primitives = items(meshes[m], "primitives")?
+                for k in 0..primitives.len() {
+                    let what = "${name_of(meshes[m], "mesh $m")}.$k"
+                    let surface = reference(primitives[k], "material", what, "materials", scene.surfaces.len())?
+                    own.push(pulse.Part { mesh: scene.meshes.len().to_u32(), surface: if surface is .Some(s) { .Some(s.to_u32()) } else { .None } })
+                    scene.meshes.push(mesh_of(d, bytes, primitives[k], what)?)
+                }
+                parts.insert(m, own)
+            }
+            made.parts = parts.get(m) catch { NotFound { .. } => [] }
+        }
+        let children = items(node, "children")?
+        for i in 0..children.len() {
+            let .Some(c) = children[children.len() - 1 - i].as_u64() else { fail malformed("the children of $me must be whole numbers") }
+            if c >= nodes.len() { fail invalid("$me names child $c, and there are only ${nodes.len()} nodes") }
+            waiting.push(Pending { node: c, parent: .Some(scene.nodes.len().to_u32()) })
+        }
+        scene.nodes.push(made)
+    }
+    scene
+}

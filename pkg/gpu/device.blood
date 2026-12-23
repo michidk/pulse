@@ -149,16 +149,45 @@ pub fn Gpu.create_mesh(g: Gpu, vertices: [u8], indices: [u8]) -> MeshBuffers nee
     }
 }
 
-/// A block of numbers a shader reads as the uniform at group 0, binding 0.
+/// A picture on the GPU that a shader can sample. It repeats outside 0 to 1 and is smoothed between pixels.
+@derive(Copy) pub struct Texture {
+    priv view: bgpu.TextureView
+    priv sampler: bgpu.Sampler
+}
+
+/// Uploads `width` by `height` pixels of 4 bytes each (red, green, blue, alpha), row by row from the top. With
+/// `srgb`, the colors are sRGB encoded and the shader reads them in linear light.
+pub fn Gpu.create_texture(g: Gpu, width: u32, height: u32, rgba: [u8], srgb: bool = true) -> Texture needs { Host } fails { Error } {
+    if width == 0 || height == 0 || rgba.len() != width.to_u64() * height.to_u64() * 4 {
+        fail Error { kind: .Validation, message: "a texture of $width x $height pixels needs ${width.to_u64() * height.to_u64() * 4} bytes, not ${rgba.len()}" }
+    }
+    let size = bgpu_types.Extent3d { width, height, depth_or_array_layers: 1 }
+    let texture = g.device.create_texture(
+        label: "pulse texture", size: size, format: if srgb { bgpu_types.TextureFormat.Rgba8UnormSrgb } else { bgpu_types.TextureFormat.Rgba8Unorm },
+        usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST,
+    )
+    g.device.write_texture(.{ texture: texture }, rgba, .{ bytes_per_row: .Some(width * 4), rows_per_image: .Some(height) }, size)
+    let sampler = g.device.create_sampler(.{ label: "pulse sampler", address_mode_u: .Repeat, address_mode_v: .Repeat, mag_filter: .Linear, min_filter: .Linear })
+    g.check()?
+    Texture { view: g.device.create_view(texture), sampler }
+}
+
+/// A block of numbers a shader reads as the uniform at group 0, binding 0. With a texture, the shader also reads it
+/// at binding 1 and its sampler at binding 2.
 @derive(Copy) pub struct Uniform {
     priv buffer: bgpu.Buffer
     priv group: bgpu.BindGroup
 }
 
 /// A uniform of `size` bytes for one pipeline.
-pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64) -> Uniform needs { Host } {
+pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64, texture: Option<Texture> = .None) -> Uniform needs { Host } {
     let buffer = g.device.create_buffer(label: "pulse uniform", size: size, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
-    let group = g.device.create_bind_group(layout: g.device.get_bind_group_layout(pipeline.raw, 0), entries: [.{ binding: 0, resource: buffer.as_entire_binding() }])
+    let entries: Vec<bgpu.BindGroupEntry> = [.{ binding: 0, resource: buffer.as_entire_binding() }]
+    if texture is .Some(t) {
+        entries.push(.{ binding: 1, resource: .TextureView(t.view) })
+        entries.push(.{ binding: 2, resource: .Sampler(t.sampler) })
+    }
+    let group = g.device.create_bind_group(layout: g.device.get_bind_group_layout(pipeline.raw, 0), entries: entries)
     Uniform { buffer, group }
 }
 

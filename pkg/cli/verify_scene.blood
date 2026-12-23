@@ -1,0 +1,125 @@
+/// The acceptance checks of the scene example: what was loaded, and what the pixels show of it.
+namespace pulse.cli
+
+/// The second file, which is built in another way: see `tools/make_assets.py`.
+priv const SECOND: str = "assets/second.glb"
+
+/// Half the width of the sign of `assets/demo.glb`. It faces its own +Z, and seen from there the quarters of its
+/// texture are: top left red, top right green, bottom left blue, bottom right yellow.
+priv const SIGN_HALF: f32 = 0.75
+
+/// A quarter of the sign: where its middle is on the sign, and its color as the PNG stores it.
+priv struct Quarter { name: str, x: f32, y: f32, color: [u8; 3] }
+
+priv fn quarters() -> Vec<Quarter> {
+    let q = SIGN_HALF / 2.0
+    [
+        Quarter { name: "top left", x: -q, y: q, color: [220, 40, 40] }, Quarter { name: "top right", x: q, y: q, color: [40, 200, 60] },
+        Quarter { name: "bottom left", x: -q, y: -q, color: [40, 80, 220] }, Quarter { name: "bottom right", x: q, y: -q, color: [240, 210, 40] },
+    ]
+}
+
+/// An 8-bit sRGB value in linear light.
+pub fn linear_of(encoded: u8) -> f64 {
+    let c = encoded.to_f64() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+/// What is wrong with a picture of the viewer, worked out on the CPU from its world: each quarter of the sign must
+/// show its own color where the camera puts it, lit as the light of the frame says. `upside_down` asks for the
+/// colors a texture with its rows in the wrong order would show.
+priv fn sign_failures(shot: Shot, app: scene.Viewer, upside_down: bool = false) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(sign) = app.world.find("sign") else { return ["the scene has no node called 'sign'"] }
+    let frame = app.world.frame(aspect_of(shot.width, shot.height))
+    let world = app.world.world_from_local(sign)
+    let facing = std.num.max(world.transform_vector3(math.Vec3.Z).normalize_or_zero().dot(frame.light.direction.neg()), 0.0)
+    let light = frame.light.ambient.add(frame.light.color.scale(facing))
+    for q in quarters() {
+        let .Some(p) = frame.camera.project(world.transform_point3(math.Vec3.new(q.x, if upside_down { -q.y } else { q.y }, 0.0)), shot.width, shot.height) else {
+            out.push("the ${q.name} of the sign is behind the camera")
+            continue
+        }
+        if p.x < 0.0 || p.y < 0.0 || p.x >= shot.width.to_f32() || p.y >= shot.height.to_f32() {
+            out.push("the ${q.name} of the sign is outside the picture")
+            continue
+        }
+        let want: [u8; 3] = [srgb8(linear_of(q.color[0]) * light.x.to_f64()), srgb8(linear_of(q.color[1]) * light.y.to_f64()), srgb8(linear_of(q.color[2]) * light.z.to_f64())]
+        let c = shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
+        if !near(c, want, 6) { out.push("the ${q.name} of the sign at (${p.x.to_u64()}, ${p.y.to_u64()}) is (${c[0]}, ${c[1]}, ${c[2]}), not (${want[0]}, ${want[1]}, ${want[2]})") }
+    }
+    out
+}
+
+/// Draws the viewer one tick in, with an input on that tick, and checks the sign.
+priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: Verify) -> Option<Shot> needs { pulse.gpu.Host, std.sys.Fs } {
+    let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, loaded, first)? } catch { pulse.gpu.Error { message, .. } => {
+        v.add(name, false, message)
+        return .None
+    } }
+    let sim: pulse.Sim<scene.Viewer> = pulse.Sim.at(1, loaded, first)
+    let wrong = sign_failures(shot, sim.app)
+    v.add(name, wrong.is_empty(), if wrong.is_empty() { what } else { std.text.join(wrong, "; ") }, save(shot, "$dir/$name.png"))
+    .Some(shot)
+}
+
+/// What the loader must have made of `assets/demo.glb`. Empty if all is as the file says.
+priv fn demo_failures(s: pulse.Scene) -> Vec<str> {
+    let out: Vec<str> = []
+    for (what, got, want) in [("nodes", s.nodes.len(), 6u64), ("meshes", s.meshes.len(), 5), ("mesh instances", s.instances(), 6), ("surfaces", s.surfaces.len(), 5), ("textures", s.textures.len(), 2), ("triangles", s.triangles(), 22)] {
+        if got != want { out.push("$got $what, not $want") }
+    }
+    if out.len() > 0 { return out }
+    let names: Vec<str> = [n.name.clone() for n in s.nodes]
+    if names != ["ground", "stack", "crate.lower", "crate.upper", "marker", "sign"] { out.push("the nodes are ${std.text.join(names, ", ")}") }
+    // Both crates draw one mesh, and the crate and the sign draw with one texture.
+    if s.nodes[2].parts != s.nodes[3].parts { out.push("the two crates do not share their mesh") }
+    if s.surfaces[1].texture != .Some(1) || s.surfaces[2].texture != .Some(1) { out.push("the crate and the sign do not share the texture 'corners'") }
+    if s.surfaces[3].texture.is_some() || (s.surfaces[3].base_color.y - 0.55).abs() > 0.0001 { out.push("the amber surface lost its color") }
+    // The marker stands 0.1 beside the middle of the upper crate, which is scaled by 0.7 and turned by 20 degrees,
+    // inside a stack that is turned by 30 degrees at x = -1.6: so 0.07 from the axis, turned by 50 degrees.
+    let world = pulse.World {}
+    let made = world.add_scene(s, "", 0, pulse.TextureId { index: 0 })
+    let at = world.world_from_local(made[4]).transform_point3(math.Vec3.ZERO)
+    let want = math.Vec3.new(-1.6 + 0.07 * std.f32.cos(0.87266463), 1.7, -0.07 * std.f32.sin(0.87266463))
+    if at.distance(want) > 0.0001 { out.push("the marker is at (${at.x}, ${at.y}, ${at.z}), not at (${want.x}, ${want.y}, ${want.z})") }
+    // Its faces came without normals, so each must have got the one of its own triangle.
+    let side = s.meshes[s.nodes[4].parts[0].mesh.to_u64()]
+    if side.vertices.len() != 12 || side.vertices[0].normal != side.vertices[2].normal || side.vertices[0].normal.y <= 0.0 { out.push("the sides of the marker are not flat faces that look up and out") }
+    out
+}
+
+priv fn verify_scene(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+    let loaded = try { read_scene(scene.ASSET)? } catch { AssetError { message } => return v.add("scene.asset", false, message) }
+    let wrong = demo_failures(loaded)
+    v.add("scene.asset", wrong.is_empty(), if wrong.is_empty() { "${scene.ASSET}: 6 nodes, 5 meshes drawn 6 times, 5 surfaces, 2 textures; the crates share a mesh, and the marker is where its three parents put it" } else { std.text.join(wrong, "; ") })
+
+    let still = pulse.Input {}
+    let .Some(first) = sign_check("scene.pixels", "the four quarters of the sign show red, green, blue and yellow where the camera puts them, lit as computed", loaded, still, dir, mut v) else { return }
+    let sim: pulse.Sim<scene.Viewer> = pulse.Sim.at(1, loaded)
+
+    // A texture with its rows in the wrong order would put blue and yellow on top.
+    let flipped = sign_failures(first, sim.app, true)
+    v.add("scene.orientation_negative_control", flipped.len() == 4, if flipped.len() == 4 { "asked for an upside-down texture instead, all 4 quarters fail" } else { "asked for an upside-down texture instead, ${flipped.len()} quarters fail, not 4" })
+
+    let frame = sim.app.frame(aspect_of(800, 600))
+    frame.draws.clear()
+    let blank = try { shoot(sim.app.meshes(), sim.app.textures(), frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.negative_control", false, message) }
+    let caught = sign_failures(blank, sim.app)
+    v.add("scene.negative_control", caught.len() == 4, if caught.len() == 4 { "with the draws left out, all 4 quarters fail" } else { "with the draws left out, ${caught.len()} quarters fail, not 4" })
+
+    // Public controls: the same input the arrow keys and J, L give.
+    if sign_check("scene.camera", "with the camera turned by 0.5 the quarters of the sign are where the turned camera puts them", loaded, pulse.Input { orbit: math.Vec2.new(0.5, 0.1) }, dir, mut v) is .Some(turned) {
+        v.add("scene.camera_moves", turned.pixels != first.pixels && sign_failures(turned, sim.app).len() > 0, "the picture with the camera turned differs, and fails the checks of the camera that was not turned")
+    }
+    if sign_check("scene.light", "with the light turned to shine from behind, the sign shows only the ambient light", loaded, pulse.Input { light: math.Vec2.new(3.1415927, 0.0) }, dir, mut v) is .Some(dark) {
+        v.add("scene.light_moves", dark.pixels != first.pixels && sign_failures(dark, sim.app).len() == 4, "the picture with the light turned differs, and fails the checks of the light that was not turned")
+    }
+
+    // Another file, built in another way, through the same viewer and renderer.
+    let other = try { read_scene(SECOND)? } catch { AssetError { message } => return v.add("scene.second_asset", false, message) }
+    let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, other)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.second_asset", false, message) }
+    let background: [u8; 3] = [srgb8(scene.BACKGROUND.r), srgb8(scene.BACKGROUND.g), srgb8(scene.BACKGROUND.b)]
+    let ok = other.nodes.len() == 2 && other.instances() == 2 && shot.draws == 2 && drawn_bounds(shot, background).is_some() && shot.pixels != first.pixels
+    v.add("scene.second_asset", ok, "$SECOND: ${other.nodes.len()} nodes and ${other.triangles()} triangles loaded and drawn in ${shot.draws} draws, with no change to the renderer", save(shot, "$dir/scene-second.png"))
+}

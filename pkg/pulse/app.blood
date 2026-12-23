@@ -8,6 +8,8 @@ pub const TICK_SECONDS: f32 = 0.016666668
 @derive(Copy, Eq) pub struct Input {
     /// How far to turn the camera, in radians: to the right and up.
     pub orbit: math.Vec2 = math.Vec2.ZERO
+    /// How far to turn the light, in radians: around the Y axis and up.
+    pub light: math.Vec2 = math.Vec2.ZERO
     /// Where the pointer is in the picture, from 0 to 1 from the top left.
     pub pointer: Option<math.Vec2> = .None
 }
@@ -23,10 +25,15 @@ pub const TICK_SECONDS: f32 = 0.016666668
 
 /// An example or a game. Its state is an ordinary struct, changed only by its named systems.
 pub trait App {
-    /// The state at tick 0. A reset is a new one.
-    fn new() -> Self
+    /// The GLB file it wants loaded, from the root of the repository, or "" for none. The host reads it; the
+    /// application never touches the disk.
+    fn asset() -> str
+    /// The state at tick 0. A reset is a new one. `scene` is the loaded asset, or an empty scene.
+    fn new(scene: Scene) -> Self
     /// The meshes it draws, which never change. A [[MeshId]] is a place in this list.
-    fn meshes() -> Vec<Mesh>
+    fn meshes(a: Self) -> Vec<Mesh>
+    /// The textures it draws with, which never change. A [[TextureId]] is a place in this list.
+    fn textures(a: Self) -> Vec<Texture>
     /// The names of its update systems, in the order they run each tick.
     fn systems() -> Vec<str>
     /// Runs one system for one step.
@@ -38,13 +45,15 @@ pub trait App {
 /// An application and the time it is at.
 pub struct Sim<A> {
     pub app: A
+    /// What the host loaded for it, kept for [[Sim.reset]].
+    pub scene: Scene
     /// How many ticks were computed.
     pub tick: u64
     /// While paused, [[Sim.advance]] does nothing and [[Sim.step]] still does.
     pub paused: bool
 }
 
-pub fn Sim.new<A: App>() -> Sim<A> { Sim { app: A.new(), tick: 0, paused: false } }
+pub fn Sim.new<A: App>(scene: Scene = Scene {}) -> Sim<A> { Sim { app: A.new(scene), scene: scene.clone(), tick: 0, paused: false } }
 
 /// Computes one tick, even when paused: every system once, in order.
 pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}) {
@@ -60,13 +69,13 @@ pub fn Sim.advance<A: App>(mut s: Sim<A>, input: Input = Input {}) {
 
 /// Goes back to tick 0. Whether it is paused stays as it is.
 pub fn Sim.reset<A: App>(mut s: Sim<A>) {
-    s.app = A.new()
+    s.app = A.new(s.scene)
     s.tick = 0
 }
 
-/// The state after exactly `ticks` ticks without input.
-pub fn Sim.at<A: App>(ticks: u64) -> Sim<A> {
-    let s: Sim<A> = Sim.new()
-    for _ in 0..ticks { s.step() }
+/// The state after exactly `ticks` ticks. The first tick gets `first` as its input, the others none.
+pub fn Sim.at<A: App>(ticks: u64, scene: Scene = Scene {}, first: Input = Input {}) -> Sim<A> {
+    let s: Sim<A> = Sim.new(scene)
+    for i in 0..ticks { s.step(if i == 0 { first } else { Input {} }) }
     s
 }

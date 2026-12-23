@@ -1,0 +1,64 @@
+/// A scene from a GLB file, lit by one far light. The arrows turn the camera around it; the light turns too.
+namespace scene
+
+pub const SHADER: str = "examples/scene/scene.wgsl"
+pub const ASSET: str = "assets/demo.glb"
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.02, g: 0.03, b: 0.06 }
+/// The light that comes from everywhere, and the far light, in linear light.
+pub const AMBIENT: math.Vec3 = math.Vec3 { x: 0.22, y: 0.24, z: 0.3 }
+pub const SUN: math.Vec3 = math.Vec3 { x: 1.0, y: 0.96, z: 0.88 }
+
+pub struct Viewer {
+    pub world: pulse.World
+    pub meshes: Vec<pulse.Mesh>
+    /// The textures of the scene, then one white pixel for surfaces without a texture.
+    pub textures: Vec<pulse.Texture>
+    pub camera: pulse.Entity
+    pub sun: pulse.Entity
+    pub orbit: pulse.Orbit
+    /// How far the light is turned around the Y axis, and how steeply it shines down.
+    pub light: math.Vec2
+}
+
+/// Puts the camera entity where the orbit says.
+priv fn orbit(mut v: Viewer, step: pulse.Step) {
+    v.orbit.turn(step.input.orbit.x, step.input.orbit.y)
+    v.world.locals[v.camera.index.to_u64()] = v.orbit.pose()
+}
+
+/// Turns the sun entity. A sun shines along its own -Z.
+priv fn light(mut v: Viewer, step: pulse.Step) {
+    v.light.x += step.input.light.x
+    v.light.y = std.num.clamp(v.light.y + step.input.light.y, 0.0, 1.5)
+    v.world.locals[v.sun.index.to_u64()] = math.Mat4.from_rotation_y(v.light.x).mul(math.Mat4.from_rotation_x(-v.light.y))
+}
+
+impl pulse.App for Viewer {
+    fn asset() -> str { ASSET }
+    fn new(scene: pulse.Scene) -> Viewer {
+        let world = pulse.World { ambient: AMBIENT, clear: BACKGROUND }
+        let _ = world.add_scene(scene, SHADER, 0, pulse.TextureId { index: scene.textures.len().to_u32() })
+        let camera = world.spawn("camera")
+        world.lenses.push(pulse.Lens { entity: camera })
+        let sun = world.spawn("sun")
+        world.suns.push(pulse.Sun { entity: sun, color: SUN })
+        let textures = scene.textures.clone()
+        textures.push(pulse.Texture.solid("white", [255, 255, 255, 255]))
+        let v = Viewer { world, meshes: scene.meshes.clone(), textures, camera, sun, orbit: pulse.Orbit { target: math.Vec3.new(0.0, 0.9, 0.0), yaw: 0.5, pitch: 0.3, distance: 7.0 }, light: math.Vec2.new(-0.4, 0.8) }
+        // Tick 0 already shows the camera and the light where they start.
+        orbit(mut v, pulse.Step { tick: 0 })
+        light(mut v, pulse.Step { tick: 0 })
+        v
+    }
+    fn meshes(a: Viewer) -> Vec<pulse.Mesh> { a.meshes.clone() }
+    fn textures(a: Viewer) -> Vec<pulse.Texture> { a.textures.clone() }
+    fn systems() -> Vec<str> { ["orbit", "light"] }
+    fn update(mut a: Viewer, system: str, step: pulse.Step) {
+        match system {
+            "orbit" => orbit(mut a, step),
+            "light" => light(mut a, step),
+            _ => (),
+        }
+    }
+    fn frame(a: Viewer, aspect: f32) -> pulse.Frame { a.world.frame(aspect) }
+}

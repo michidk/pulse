@@ -4,8 +4,10 @@ namespace pulse
 @derive(Copy) priv struct Counter { first: u64, second: u64, order_held: bool, turned: f32 }
 
 impl App for Counter {
-    fn new() -> Counter { Counter { first: 0, second: 0, order_held: true, turned: 0.0 } }
-    fn meshes() -> Vec<Mesh> { [] }
+    fn asset() -> str { "" }
+    fn new(_scene: Scene) -> Counter { Counter { first: 0, second: 0, order_held: true, turned: 0.0 } }
+    fn meshes(_a: Counter) -> Vec<Mesh> { [] }
+    fn textures(_a: Counter) -> Vec<Texture> { [] }
     fn systems() -> Vec<str> { ["first", "second"] }
     fn update(mut a: Counter, system: str, step: Step) {
         if system == "first" {
@@ -82,4 +84,39 @@ test "every triangle of the cube is counter-clockwise seen from outside" {
         assert facing.dot(a.normal) > 0.0 && a.normal.dot(a.position) > 0.0
     }
     assert m.vertex_bytes().len() == 24 * Vertex.SIZE.to_u64() && m.index_bytes().len() == 144
+}
+
+test "a child entity is placed by all its parents, and a scene keeps its tree" {
+    let w = World {}
+    let root = w.spawn("root", math.Mat4.from_translation(math.Vec3.new(1.0, 0.0, 0.0)).mul(math.Mat4.from_rotation_y(1.5707964)))
+    let arm = w.spawn("arm", math.Mat4.from_scale(math.Vec3.splat(2.0)), .Some(root))
+    let tip = w.spawn("tip", math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, 1.0)), .Some(arm))
+    // One along Z, doubled, turned a quarter around Y onto +X, then moved one along X.
+    let at = w.world_from_local(tip).transform_point3(math.Vec3.ZERO)
+    assert at.distance(math.Vec3.new(3.0, 0.0, 0.0)) < 0.0001 && w.find("tip") == .Some(tip) && w.find("none").is_none()
+
+    let scene = Scene {
+        meshes: [Mesh.cube(1.0, [math.Vec3.ONE; 6])], surfaces: [Surface { name: "red", base_color: math.Vec4.new(1.0, 0.0, 0.0, 1.0), texture: .Some(0) }],
+        nodes: [Node { name: "a", local: math.Mat4.from_translation(math.Vec3.Y), parts: [Part { mesh: 0, surface: .Some(0) }] }, Node { name: "b", parent: .Some(0), local: math.Mat4.from_translation(math.Vec3.Y), parts: [Part { mesh: 0 }] }],
+    }
+    let made = w.add_scene(scene, "s.wgsl", 3, TextureId { index: 9 })
+    assert made.len() == 2 && scene.instances() == 2 && scene.triangles() == 12
+    let frame = w.frame(1.0)
+    assert frame.draws.len() == 2 && frame.draws[1].transform.transform_point3(math.Vec3.ZERO).distance(math.Vec3.new(0.0, 2.0, 0.0)) < 0.0001
+    // The scene's texture 0 is the application's texture 3; a surface without one gets the plain texture.
+    assert frame.draws[0].material.texture == .Some(TextureId { index: 3 }) && frame.draws[1].material.texture == .Some(TextureId { index: 9 })
+    assert frame.draws[0].material.base_color.y == 0.0 && frame.draws[1].material.base_color.y == 1.0
+}
+
+test "a lens sees along its entity's -Z and a sun shines along its entity's -Z" {
+    let w = World {}
+    let o = Orbit { distance: 4.0 }
+    let eye = w.spawn("camera", o.pose())
+    w.lenses.push(Lens { entity: eye })
+    let sun = w.spawn("sun", math.Mat4.from_rotation_x(-1.5707964))
+    w.suns.push(Sun { entity: sun })
+    let frame = w.frame(1.0)
+    let middle = frame.camera.project(math.Vec3.ZERO, 100, 100) ?? math.Vec2.ZERO
+    assert (middle.x - 50.0).abs() < 0.01 && (middle.y - 50.0).abs() < 0.01
+    assert frame.light.direction.distance(math.Vec3.new(0.0, -1.0, 0.0)) < 0.0001
 }

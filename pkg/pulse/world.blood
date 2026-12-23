@@ -1,0 +1,108 @@
+/// The world: a small entity component system. An entity is a number; each kind of component is its own table.
+/// Every entity has a name, a parent and a transform. Mesh instances, lenses and suns are tables of the few entities
+/// that have one, so drawing walks only what there is to draw.
+namespace pulse
+
+/// A thing in a [[World]], by the order it was spawned in.
+@derive(Copy, Eq) pub struct Entity { pub index: u32 }
+
+/// Draws a mesh where its entity is.
+pub struct MeshInstance {
+    pub entity: Entity
+    pub mesh: MeshId
+    pub material: Material
+}
+
+/// Makes its entity a camera, which looks along the entity's own -Z with +Y up. The first lens is the one drawn.
+@derive(Copy, Eq) pub struct Lens {
+    pub entity: Entity
+    /// The angle from the bottom of the picture to its top.
+    pub fov_y: f32 = 0.7853982
+    pub near: f32 = 0.1
+    pub far: f32 = 100.0
+}
+
+/// Makes its entity a far light, which shines along the entity's own -Z. The first sun is the one drawn.
+@derive(Copy, Eq) pub struct Sun {
+    pub entity: Entity
+    /// In linear light.
+    pub color: math.Vec3 = math.Vec3.ONE
+}
+
+pub struct World {
+    pub names: Vec<str> = []
+    /// Always an entity spawned earlier.
+    pub parents: Vec<Option<Entity>> = []
+    /// Relative to the parent.
+    pub locals: Vec<math.Mat4> = []
+    pub instances: Vec<MeshInstance> = []
+    pub lenses: Vec<Lens> = []
+    pub suns: Vec<Sun> = []
+    /// The light that comes from everywhere, in linear light.
+    pub ambient: math.Vec3 = math.Vec3.ZERO
+    pub clear: Color = Color {}
+}
+
+/// A new entity. A parent must be one this world spawned before.
+pub fn World.spawn(mut w: World, name: str, local: math.Mat4 = math.Mat4.IDENTITY, parent: Option<Entity> = .None) -> Entity {
+    w.names.push(name.clone())
+    w.parents.push(parent)
+    w.locals.push(local)
+    Entity { index: (w.names.len() - 1).to_u32() }
+}
+
+/// The first entity of that name.
+pub fn World.find(w: World, name: str) -> Option<Entity> {
+    for i in 0..w.names.len() { if w.names[i] == name { return .Some(Entity { index: i.to_u32() }) } }
+    .None
+}
+
+/// Takes the entity's own space to the world, through all its parents.
+pub fn World.world_from_local(w: World, e: Entity) -> math.Mat4 {
+    let m = w.locals[e.index.to_u64()]
+    let at = w.parents[e.index.to_u64()]
+    while at is .Some(p) {
+        m = w.locals[p.index.to_u64()].mul(m)
+        at = w.parents[p.index.to_u64()]
+    }
+    m
+}
+
+/// Spawns the nodes of a scene and gives the entity of each, in the order of [[Scene.nodes]]. Surfaces become
+/// materials of `shader`. `textures` says where the scene's textures are in the application's list, and `plain` is
+/// the texture for surfaces without one: a white pixel.
+pub fn World.add_scene(mut w: World, scene: Scene, shader: str, textures: u32, plain: TextureId) -> Vec<Entity> {
+    let made: Vec<Entity> = []
+    for node in scene.nodes {
+        let parent: Option<Entity> = if node.parent is .Some(p) { .Some(made[p.to_u64()]) } else { .None }
+        let e = w.spawn(node.name, node.local, parent)
+        made.push(e)
+        for part in node.parts {
+            let material = Material { shader: shader.clone(), texture: .Some(plain) }
+            if part.surface is .Some(s) {
+                material.base_color = scene.surfaces[s.to_u64()].base_color
+                if scene.surfaces[s.to_u64()].texture is .Some(t) { material.texture = .Some(TextureId { index: textures + t }) }
+            }
+            w.instances.push(MeshInstance { entity: e, mesh: MeshId { index: part.mesh }, material })
+        }
+    }
+    made
+}
+
+/// What to draw now: every mesh instance, seen through the first lens and lit by the first sun.
+pub fn World.frame(w: World, aspect: f32) -> Frame {
+    let frame = Frame { clear: w.clear, light: Light { color: math.Vec3.ZERO, ambient: w.ambient } }
+    if w.lenses.len() > 0 {
+        let lens = w.lenses[0]
+        // A camera that was scaled to nothing has no view; the picture then shows the world from its origin.
+        let view = w.world_from_local(lens.entity).try_inverse() ?? math.Mat4.IDENTITY
+        frame.camera = Camera { view, projection: math.Mat4.perspective_rh_zo(lens.fov_y, aspect, lens.near, lens.far) }
+    }
+    if w.suns.len() > 0 {
+        let sun = w.suns[0]
+        let along = w.world_from_local(sun.entity).transform_vector3(math.Vec3.Z.neg()).normalize_or_zero()
+        frame.light = Light { direction: along, color: sun.color, ambient: w.ambient }
+    }
+    for i in w.instances { frame.draws.push(Draw { material: i.material.clone(), mesh: .Some(i.mesh), transform: w.world_from_local(i.entity) }) }
+    frame
+}

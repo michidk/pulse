@@ -1,0 +1,71 @@
+namespace pulse.gltf
+
+/// A GLB file from its JSON and its binary chunk.
+priv fn glb(json: str, bin: [u8]) -> Vec<u8> {
+    let text = std.bytes.of_str(json)
+    while text.len() % 4 != 0 { text.push(' ') }
+    let out: Vec<u8> = []
+    for n in [MAGIC, 2, (12 + 8 + text.len() + 8 + bin.len()).to_u32(), text.len().to_u32(), CHUNK_JSON] { out.push_u32_le(n) }
+    out.push_bytes(text)
+    out.push_u32_le(bin.len().to_u32())
+    out.push_u32_le(CHUNK_BIN)
+    out.push_bytes(bin)
+    out
+}
+
+/// Three corners of a triangle in the XY plane, counter-clockwise seen from +Z: 36 bytes.
+priv fn corners() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for f in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] { out.push_u32_le(f.to_bits()) }
+    out
+}
+
+/// A file with one triangle, with `extra` put into the JSON and `node` as the fields of its second node.
+priv fn triangle(extra: str = "", node: str = "\"mesh\":0", count: u64 = 3) -> Vec<u8> {
+    glb("{\"asset\":{\"version\":\"2.0\"},$extra\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"root\",\"translation\":[1,2,3],\"children\":[1]},{\"name\":\"leaf\",$node}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":$count,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36}]}", corners())
+}
+
+priv fn kind_of(bytes: [u8]) -> Option<ErrorKind> {
+    let _ = load(bytes) catch { Error { kind, .. } => return .Some(kind) }
+    .None
+}
+
+priv fn message_of(bytes: [u8]) -> str {
+    let _ = load(bytes) catch { Error { message, .. } => return message }
+    ""
+}
+
+test "a triangle without indices or normals loads with a flat face, under its parent" {
+    let s = load(triangle())?
+    assert s.nodes.len() == 2 && s.meshes.len() == 1 && s.instances() == 1 && s.triangles() == 1
+    assert s.nodes[0].name == "root" && s.nodes[1].name == "leaf" && s.nodes[1].parent == .Some(0)
+    assert s.nodes[0].local.transform_point3(math.Vec3.ZERO) == math.Vec3.new(1.0, 2.0, 3.0)
+    assert s.meshes[0].vertices.len() == 3 && s.meshes[0].vertices[2].position == math.Vec3.Y && s.meshes[0].vertices[0].normal == math.Vec3.Z
+}
+
+test "a file that is cut short, or is not a GLB file, is malformed" {
+    let whole = triangle()
+    assert kind_of(whole[0..whole.len() - 5]) == .Some(.Malformed)
+    assert kind_of(whole[0..10]) == .Some(.Malformed)
+    assert kind_of(std.bytes.of_str("this is a text file, not a model")) == .Some(.Malformed)
+    assert kind_of(glb("{\"asset\":", [])) == .Some(.Malformed)
+}
+
+test "a required extension is refused by name, with what to do" {
+    let bytes = triangle("\"extensionsRequired\":[\"KHR_draco_mesh_compression\"],")
+    assert kind_of(bytes) == .Some(.Unsupported)
+    assert message_of(bytes).contains("KHR_draco_mesh_compression") && message_of(bytes).contains("export it again")
+}
+
+test "an accessor that reads past its buffer is invalid" {
+    assert kind_of(triangle("", "\"mesh\":0", 4)) == .Some(.Invalid)
+    assert message_of(triangle("", "\"mesh\":0", 4)).contains("accessor 0")
+}
+
+test "references to nothing, loops and other versions are refused" {
+    assert kind_of(triangle("", "\"mesh\":7")) == .Some(.Invalid)
+    assert kind_of(triangle("", "\"children\":[0]")) == .Some(.Invalid)
+    assert kind_of(triangle("", "\"children\":[5]")) == .Some(.Invalid)
+    assert kind_of(glb("{\"asset\":{\"version\":\"1.0\"}}", [])) == .Some(.Unsupported)
+    assert kind_of(glb("{\"asset\":{\"version\":\"2.0\"}}", [])) == .Some(.Invalid)
+}

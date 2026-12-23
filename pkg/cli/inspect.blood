@@ -1,0 +1,90 @@
+/// `pulse inspect scene`: says what a GLB file holds once Pulse has read it, without the GPU.
+namespace pulse.cli
+
+/// At most this many nodes are listed, so the output stays bounded for any file.
+priv const MAX_LISTED: u64 = 64
+
+@derive(std.Json) pub struct NodeInfo {
+    pub name: str
+    /// The place of its parent in this list.
+    pub parent: Option<u32>
+    /// The meshes it draws, as places in the scene's meshes.
+    pub meshes: Vec<u32>
+    /// Where its origin is in the world.
+    pub position: Vec<f32>
+}
+
+@derive(std.Json) pub struct TextureInfo {
+    pub name: str
+    pub width: u32
+    pub height: u32
+}
+
+/// What `pulse inspect scene` found.
+@derive(std.Json) pub struct Inspect {
+    pub schema_version: u64
+    pub command: str
+    pub ok: bool
+    pub asset: str
+    pub scene: str
+    pub nodes: u64
+    /// Meshes: one for each primitive of the file that a node of the scene uses.
+    pub meshes: u64
+    /// Meshes drawn: a mesh that two nodes share counts twice.
+    pub instances: u64
+    /// Meshes that more than one node draws.
+    pub shared_meshes: u64
+    pub surfaces: u64
+    pub vertices: u64
+    /// The triangles of one copy of every mesh.
+    pub triangles: u64
+    pub textures: Vec<TextureInfo>
+    /// The first nodes, parents before children.
+    pub tree: Vec<NodeInfo>
+    /// Whether there are more nodes than `tree` lists.
+    pub truncated: bool
+    pub error: Option<str>
+}
+
+pub fn inspect(asset: str) -> Inspect needs { std.sys.Fs } {
+    let out = Inspect {
+        schema_version: SCHEMA_VERSION, command: "inspect", ok: false, asset: asset.clone(), scene: "", nodes: 0, meshes: 0, instances: 0, shared_meshes: 0, surfaces: 0, vertices: 0,
+        triangles: 0, textures: [], tree: [], truncated: false, error: .None,
+    }
+    let scene = try { read_scene(asset)? } catch { AssetError { message } => {
+        out.error = .Some(message)
+        return out
+    } }
+    out.scene = scene.name.clone()
+    out.nodes = scene.nodes.len()
+    out.meshes = scene.meshes.len()
+    out.instances = scene.instances()
+    out.surfaces = scene.surfaces.len()
+    out.triangles = scene.triangles()
+    for m in scene.meshes { out.vertices += m.vertices.len() }
+    for t in scene.textures { out.textures.push(TextureInfo { name: t.name.clone(), width: t.width, height: t.height }) }
+    let uses: Vec<u32> = [0u32 for _ in 0..scene.meshes.len()]
+    for n in scene.nodes { for part in n.parts { uses[part.mesh.to_u64()] += 1 } }
+    for u in uses { if u > 1 { out.shared_meshes += 1 } }
+    // The world places every node through its parents, as drawing does.
+    let world = pulse.World {}
+    let made = world.add_scene(scene, "", 0, pulse.TextureId { index: 0 })
+    out.truncated = scene.nodes.len() > MAX_LISTED
+    for i in 0..std.num.min(scene.nodes.len(), MAX_LISTED) {
+        let at = world.world_from_local(made[i]).transform_point3(math.Vec3.ZERO)
+        out.tree.push(NodeInfo { name: scene.nodes[i].name.clone(), parent: scene.nodes[i].parent, meshes: [part.mesh for part in scene.nodes[i].parts], position: [at.x, at.y, at.z] })
+    }
+    out.ok = true
+    out
+}
+
+pub fn Inspect.text(i: Inspect) -> str {
+    let lines: Vec<str> = ["${i.asset}: scene '${i.scene}'", "${i.nodes} nodes, ${i.meshes} meshes drawn ${i.instances} times (${i.shared_meshes} shared), ${i.surfaces} surfaces, ${i.vertices} vertices, ${i.triangles} triangles"]
+    for t in i.textures { lines.push("texture ${t.name}: ${t.width} x ${t.height}") }
+    for n in i.tree {
+        let under = if n.parent is .Some(p) { " under ${i.tree[p.to_u64()].name}" } else { "" }
+        lines.push("node ${n.name}$under at (${n.position[0]}, ${n.position[1]}, ${n.position[2]}), ${n.meshes.len()} meshes")
+    }
+    if i.truncated { lines.push("and more nodes") }
+    std.text.join(lines, "\n")
+}

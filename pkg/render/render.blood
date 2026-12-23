@@ -19,26 +19,38 @@ pub struct Renderer {
     priv uniforms: Map<str, Vec<pulse.gpu.Uniform>>
     /// By `pulse.MeshId`.
     priv meshes: Vec<pulse.gpu.MeshBuffers>
+    /// By `pulse.TextureId`.
+    priv textures: Vec<pulse.gpu.Texture>
     /// The frame that was prepared last.
     priv plan: Vec<Planned>
 }
 
 /// A renderer for targets of one format.
-pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], plan: [] } }
+pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], plan: [] } }
 
 /// Puts the meshes of an application on the GPU. A `pulse.MeshId` is a place in this list.
-pub fn Renderer.upload(mut r: Renderer, gpu: pulse.gpu.Gpu, meshes: [pulse.Mesh]) needs { pulse.gpu.Host } {
+pub fn Renderer.upload(mut r: Renderer, gpu: pulse.gpu.Gpu, meshes: [pulse.Mesh], textures: [pulse.Texture] = []) needs { pulse.gpu.Host } fails { pulse.gpu.Error } {
     for m in meshes { r.meshes.push(gpu.create_mesh(m.vertex_bytes(), m.index_bytes())) }
+    for t in textures { r.textures.push(gpu.create_texture(t.width, t.height, t.pixels, t.srgb)?) }
 }
 
 /// The fields of `pulse.Vertex`: position, normal, uv, color.
 priv fn vertex_layout() -> Vec<pulse.gpu.Attribute> { [.F32x3, .F32x3, .F32x2, .F32x3] }
 
-/// What a shader for a mesh reads as its uniform: `clip_from_local`, then `world_from_local`.
-pub fn object_bytes(clip_from_local: math.Mat4, world_from_local: math.Mat4) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(128)
-    for m in [clip_from_local, world_from_local] {
+/// How many bytes the uniform of a mesh takes: three matrices and four vectors.
+priv const OBJECT_SIZE: u64 = 256
+
+/// What a shader for a mesh reads as its uniform: `clip_from_local`, `world_from_local`, `normal_from_local`, then
+/// `base_color`, `to_light`, `light_color` and `ambient`. Normals go to the world by the inverse transpose, so they
+/// stay square to a surface that was scaled unevenly.
+pub fn object_bytes(clip_from_world: math.Mat4, d: pulse.Draw, light: pulse.Light) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(OBJECT_SIZE)
+    let normal_from_local = if d.transform.try_inverse() is .Some(i) { i.transpose() } else { d.transform }
+    for m in [clip_from_world.mul(d.transform), d.transform, normal_from_local] {
         for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) } }
+    }
+    for v in [d.material.base_color, light.direction.neg().extend(0.0), light.color.extend(0.0), light.ambient.extend(0.0)] {
+        for f in [v.x, v.y, v.z, v.w] { out.push_u32_le(f.to_bits()) }
     }
     out
 }
@@ -52,6 +64,10 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
     for d in frame.draws {
         let m = d.material
         let key = "${m.shader}|${m.depth}|${m.cull_back}|${d.mesh.is_some()}"
+        let texture: Option<pulse.gpu.Texture> = if m.texture is .Some(t) {
+            let .Some(found) = r.textures.get_cloned(t.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names texture ${t.index}, and only ${r.textures.len()} were uploaded" } }
+            .Some(found)
+        } else { .None }
         if !r.pipelines.contains(key) {
             let wgsl = try { std.sys.Fs.read_text(m.shader)? } catch {
                 std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: cannot read the shader; run pulse from the root of the repository" },
@@ -59,7 +75,6 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
             }
             let options = pulse.gpu.PipelineOptions { vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, depth: m.depth, cull_back: m.cull_back }
             r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, wgsl, r.format, options)?)
-            r.uniforms.insert(key.clone(), [])
         }
         let pipeline = r.pipelines.get(key) catch { NotFound { .. } => continue }
         let .Some(id) = d.mesh else {
@@ -67,14 +82,16 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
             continue
         }
         let .Some(mesh) = r.meshes.get_cloned(id.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names mesh ${id.index}, and only ${r.meshes.len()} were uploaded" } }
-        let slot = used.lookup(key) ?? 0
-        used.insert(key.clone(), slot + 1)
-        let pool = r.uniforms.get(key) catch { NotFound { .. } => [] }
+        // A uniform is bound together with its texture, so each texture of a pipeline has its own pool.
+        let pool_key = if m.texture is .Some(t) { "$key|${t.index}" } else { key.clone() }
+        let slot = used.lookup(pool_key) ?? 0
+        used.insert(pool_key.clone(), slot + 1)
+        let pool = r.uniforms.get(pool_key) catch { NotFound { .. } => [] }
         if slot >= pool.len() {
-            pool.push(gpu.create_uniform(pipeline, 128))
-            r.uniforms.insert(key.clone(), pool.clone())
+            pool.push(gpu.create_uniform(pipeline, OBJECT_SIZE, texture))
+            r.uniforms.insert(pool_key.clone(), pool.clone())
         }
-        gpu.write_uniform(pool[slot], object_bytes(clip_from_world.mul(d.transform), d.transform))
+        gpu.write_uniform(pool[slot], object_bytes(clip_from_world, d, frame.light))
         r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0 })
     }
     gpu.check()?
