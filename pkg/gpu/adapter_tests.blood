@@ -26,3 +26,10 @@ test "this machine has a Vulkan adapter" {
         assert r.backend == "vulkan" && !r.name.is_empty()
     } }
 }
+
+test "an 800-pixel row is copied at 3,328 bytes and stripped to 3,200" {
+    assert padded_row(800) == 3328 && padded_row(64) == 256
+    let padded: Vec<u8> = Vec.with_capacity(512)
+    for i in 0..512 { padded.push(if i % 256 < 8 { 7 } else { 0 }) }
+    assert strip_rows(padded, 2, 2) == [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+}

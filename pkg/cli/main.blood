@@ -9,25 +9,116 @@ pub const VERSION: str = "0.1.0"
 /// Raised when a field of the JSON output changes meaning or goes away. Adding a field does not raise it.
 pub const SCHEMA_VERSION: u64 = 1
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    provide { std.Unsafe } { provide { pulse.gpu.Driver, std.Log.Null } { run(std.os.args()) } }
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, std.Log.Null } { run(std.os.args()) } }
 }
 
-fn run(args: [str]) -> u8 needs { pulse.gpu.Host, std.sys.Stdio, std.sys.Env } {
-    if args.len() == 0 { return usage() }
-    let json = args.len() == 2 && args[1] == "--json"
-    if args[0] != "doctor" || !(args.len() == 1 || json) { return usage() }
-    let d = doctor()
-    print(if json { std.json.encode(d) } else { d.text() })
-    if d.ok { 0 } else { 1 }
+const USAGE: str = "usage: pulse doctor [--json]
+       pulse capture EXAMPLE [--out FILE.png] [--width N] [--height N] [--tick N] [--validation] [--json]
+       pulse run EXAMPLE [--width N] [--height N] [--frames N] [--validation] [--json]
+       pulse verify [--out DIR] [--json]"
+
+fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let a = try { Args.parse(args)? } catch { Usage { message } => {
+        std.sys.Stdio.eprintln("pulse: $message\n$USAGE")
+        return 2
+    } }
+    match a.command {
+        "doctor" => {
+            let d = doctor()
+            print(if a.json { std.json.encode(d) } else { d.text() })
+            if d.ok { 0 } else { 1 }
+        }
+        "capture" => {
+            let c = capture(a.demo, a.tick, a.width, a.height, a.out ?? "${a.demo}.png", a.validation)
+            if c.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
+            if a.json { print(std.json.encode(c)) } else if c.out is .Some(to) { print("wrote $to") }
+            if c.ok { 0 } else { 1 }
+        }
+        "run" => {
+            let r = run_demo(a.demo, RunOptions { width: a.width, height: a.height, frames: a.frames, validation: a.validation })
+            if r.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
+            if a.json { print(std.json.encode(r)) }
+            if r.ok { 0 } else { 1 }
+        }
+        "verify" => {
+            let v = verify(a.out ?? "build/verify")
+            if a.json { print(std.json.encode(v)) } else { print(v.text()) }
+            if v.ok { 0 } else { 1 }
+        }
+        _ => {
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        }
+    }
 }
 
-fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage: pulse doctor [--json]")
-    2
+pub fn Verify.text(v: Verify) -> str {
+    let out = ""
+    for c in v.checks { out.push("${if c.ok { "pass" } else { "FAIL" }}  ${c.name}: ${c.detail}\n") }
+    for s in v.skipped { out.push("skip  ${s.name}: ${s.reason}\n") }
+    out.push(if v.ok { "ok" } else { "failed" })
+    out
 }
 
 fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+
+/// A command line that cannot be understood.
+pub struct Usage { pub message: str }
+
+/// The command line, taken apart.
+pub struct Args {
+    pub command: str
+    /// The example, for the commands that take one.
+    pub demo: str = ""
+    pub json: bool = false
+    pub validation: bool = false
+    pub width: u32 = 800
+    pub height: u32 = 600
+    pub tick: u64 = 0
+    pub frames: u64 = 0
+    pub out: Option<str> = .None
+}
+
+pub fn Args.parse(args: [str]) -> Args fails { Usage } {
+    if args.len() == 0 { fail Usage { message: "no command" } }
+    let a = Args { command: args[0].clone() }
+    let i: u64 = 1
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        match word {
+            "--json" => a.json = true,
+            "--validation" => a.validation = true,
+            "--width" | "--height" | "--tick" | "--frames" | "--out" => {
+                if i >= args.len() { fail Usage { message: "$word needs a value" } }
+                let value = args[i].clone()
+                i += 1
+                if word == "--out" {
+                    a.out = .Some(value)
+                    continue
+                }
+                let n = std.num.parse_u64(value) catch { _ => fail Usage { message: "$word takes a number, not '$value'" } }
+                if word == "--tick" {
+                    a.tick = n
+                    continue
+                }
+                if word == "--frames" {
+                    a.frames = n
+                    continue
+                }
+                if n == 0 || n > 8192 { fail Usage { message: "$word must be from 1 to 8192" } }
+                if word == "--width" { a.width = n.to_u32() } else { a.height = n.to_u32() }
+            }
+            _ => {
+                if word.starts_with("-") || !a.demo.is_empty() { fail Usage { message: "unexpected '$word'" } }
+                a.demo = word
+            }
+        }
+    }
+    if (a.command == "capture" || a.command == "run") && a.demo.is_empty() { fail Usage { message: "${a.command} needs the name of an example" } }
+    a
+}
 
 /// What `pulse doctor` found.
 @derive(std.Json) pub struct Doctor {

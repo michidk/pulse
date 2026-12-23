@@ -1,0 +1,105 @@
+/// Drawing in a window: the surface, its frames and presentation.
+namespace pulse.gpu
+
+/// A window to draw in, as the platform hands it over. This is the one seam where a bgpu type crosses packages:
+/// `pulse.platform` makes it, and nothing else looks inside.
+@derive(Copy) pub struct SurfaceSource { priv handle: bgpu_core.WindowHandle }
+
+pub fn SurfaceSource.of(handle: bgpu_core.WindowHandle) -> SurfaceSource { SurfaceSource { handle } }
+
+/// The part of a window that is drawn in. Close it before its [[Gpu]].
+pub linear struct Surface {
+    priv raw: bgpu.Surface
+    priv config: bgpu_types.SurfaceConfiguration
+    /// What pipelines for this surface are made for.
+    pub format: Format
+    /// How often it was configured: once at first, and again for each change of size and each outdated frame.
+    pub configured: u32
+}
+
+/// Opens the Vulkan adapter that can show pictures in a window, and the surface to draw on.
+pub fn Gpu.open_window(source: SurfaceSource, width: u32, height: u32, options: Options = Options {}) -> (Gpu, Surface) needs { Host } fails { Error } {
+    let instance = bgpu.Instance.new(instance_descriptor(options))
+    let raw = try { instance.create_surface(source.handle)? } catch { bgpu.Error { kind, message } => {
+        instance.close()
+        fail Error { kind: kind_of(kind), message }
+    } }
+    let adapter = try { instance.request_adapter(.{ backends: bgpu_types.Backends.VULKAN, compatible_surface: .Some(raw) })? } catch { bgpu.Error { kind, message } => {
+        raw.close()
+        instance.close()
+        fail Error { kind: kind_of(kind), message }
+    } }
+    let .Some(config) = raw.get_default_config(adapter, width, height) else {
+        raw.close()
+        adapter.close()
+        instance.close()
+        fail Error { kind: .Unavailable, message: "the Vulkan adapter cannot show pictures in this window" }
+    }
+    // The surface may only take a format without sRGB encoding, but its pictures can be drawn on as if it had it, so
+    // colors come out as they do off screen.
+    let format = config.format.add_srgb_suffix()
+    config.view_formats = [format]
+    let gpu = try { Gpu.finish(move instance, move adapter)? } catch { e => {
+        raw.close()
+        fail e
+    } }
+    raw.configure(gpu.device, config)
+    (gpu, Surface { raw, config, format: Format { raw: format }, configured: 1 })
+}
+
+pub fn Surface.close(move s: Surface) needs { Host } {
+    let Surface { raw, .. } = move s
+    raw.close()
+}
+
+pub fn Surface.width(s: Surface) -> u32 { s.config.width }
+pub fn Surface.height(s: Surface) -> u32 { s.config.height }
+
+/// Whether there is nothing to draw on, as when the window is minimized.
+pub fn Surface.is_empty(s: Surface) -> bool { s.config.width == 0 || s.config.height == 0 }
+
+/// Follows a change of the window's size. A size of zero is remembered, and nothing is configured until it grows again.
+pub fn Surface.resize(mut s: Surface, g: Gpu, width: u32, height: u32) needs { Host } {
+    if width == s.config.width && height == s.config.height { return }
+    s.config.width = width
+    s.config.height = height
+    if s.is_empty() { return }
+    s.raw.configure(g.device, s.config)
+    s.configured += 1
+}
+
+/// One picture of a window, to draw on and then show. End it with [[WindowFrame.present]].
+pub linear struct WindowFrame { priv texture: bgpu.SurfaceTexture }
+
+/// Why there is no picture to draw on.
+@derive(Copy, Eq, Show) pub enum NoFrame {
+    /// Nothing to draw on right now: the window is minimized or hidden, or was reconfigured. Skip this frame.
+    Skip,
+    /// The surface is gone. Stop drawing in this window.
+    Lost,
+}
+
+/// The next picture of the window. An outdated surface is configured again and the frame skipped.
+pub fn Surface.acquire(mut s: Surface, g: Gpu) -> WindowFrame needs { Host } fails { NoFrame } {
+    if s.is_empty() { fail NoFrame.Skip }
+    let texture = try { s.raw.get_current_texture(g.device)? } catch { why => {
+        if why is .Outdated {
+            s.raw.configure(g.device, s.config)
+            s.configured += 1
+        }
+        if why is .Lost | .Validation { fail NoFrame.Lost }
+        fail NoFrame.Skip
+    } }
+    WindowFrame { texture }
+}
+
+/// Starts a pass on a picture of a window, as [[Gpu.begin]] does on a target.
+pub fn Gpu.begin_frame(g: Gpu, frame: WindowFrame, surface: Surface, clear: [f64; 4]) -> Pass needs { Host } {
+    g.begin_on(g.device.create_view(frame.texture.texture(), .{ format: .Some(surface.format.raw) }), clear)
+}
+
+/// Shows the picture, after its pass was submitted.
+pub fn WindowFrame.present(move f: WindowFrame, s: Surface, g: Gpu) needs { Host } {
+    let WindowFrame { texture } = move f
+    texture.present(s.raw, g.device)
+}

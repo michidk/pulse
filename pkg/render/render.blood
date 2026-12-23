@@ -1,0 +1,36 @@
+/// `pulse.render`: turns a `pulse.Frame` into GPU calls. The same code draws off screen and in a window: only the pass
+/// it is handed differs.
+namespace pulse.render
+
+/// Keeps what frames share between them: so far, one pipeline per shader file.
+pub struct Renderer {
+    priv format: pulse.gpu.Format
+    priv pipelines: Map<str, pulse.gpu.Pipeline>
+}
+
+/// A renderer for targets of one format.
+pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new() } }
+
+/// Compiles the shaders of a frame that were not seen before. Paths are relative to the working directory.
+pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+    for d in frame.draws {
+        if r.pipelines.contains(d.shader) { continue }
+        let wgsl = try { std.sys.Fs.read_text(d.shader)? } catch {
+            std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${d.shader}: cannot read the shader; run pulse from the root of the repository" },
+            std.Malformed { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${d.shader}: the shader is not UTF-8" },
+        }
+        r.pipelines.insert(d.shader.clone(), gpu.create_pipeline(d.shader, wgsl, r.format)?)
+    }
+}
+
+/// Records the draws of a prepared frame. A draw whose shader was not prepared is left out.
+pub fn Renderer.record(r: Renderer, frame: pulse.Frame, mut pass: pulse.gpu.Pass) {
+    for d in frame.draws {
+        let .Some(pipeline) = r.pipelines.lookup(d.shader) else { continue }
+        pass.bind(pipeline)
+        pass.draw(d.vertices)
+    }
+}
+
+/// The clear color of a frame, as a pass takes it.
+pub fn clear_of(frame: pulse.Frame) -> [f64; 4] { [frame.clear.r, frame.clear.g, frame.clear.b, frame.clear.a] }

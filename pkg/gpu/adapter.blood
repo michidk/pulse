@@ -22,6 +22,8 @@ pub bundle Host = { Driver, std.Log }
     DeviceLost,
     /// The driver failed at something no rule forbids.
     Internal,
+    /// A shader that does not compile; the message starts with where.
+    Shader,
 }
 
 @derive(Eq) pub struct Error { pub kind: ErrorKind, pub message: str }

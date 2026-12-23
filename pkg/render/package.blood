@@ -1,0 +1,10 @@
+/// `pulse.render`: draws a `pulse.Frame` with `pulse.gpu`. It reads the shader files a frame names.
+Package {
+    name: "pulse.render"
+    src: "."
+    deps: [
+        Dep { name: "pulse" }
+        Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Env, .Fs]
+}

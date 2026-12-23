@@ -1,0 +1,91 @@
+/// `pulse capture`: draws one frame of an example off screen and writes it as a PNG.
+namespace pulse.cli
+
+/// The examples by name, and their frame at a tick.
+pub const DEMOS: str = "triangle"
+
+pub fn frame_of(demo: str, tick: u64) -> Option<pulse.Frame> {
+    match demo {
+        "triangle" => .Some(triangle.frame(tick)),
+        _ => .None,
+    }
+}
+
+/// A frame as it came back from the GPU.
+pub struct Shot {
+    pub width: u32
+    pub height: u32
+    /// 4 bytes a pixel (red, green, blue, alpha), sRGB encoded, row by row from the top.
+    pub pixels: Vec<u8>
+    pub draws: u32
+    pub adapter: pulse.gpu.AdapterReport
+}
+
+/// Draws a frame on an off-screen target and reads it back.
+pub fn shoot(frame: pulse.Frame, width: u32, height: u32, validation: bool) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+    let gpu = pulse.gpu.Gpu.open(pulse.gpu.Options { validation })?
+    defer gpu.close()
+    let target = gpu.create_target(width, height)
+    let renderer = pulse.render.Renderer.new(target.format)
+    renderer.prepare(gpu, frame)?
+    let pass = gpu.begin(target, pulse.render.clear_of(frame))
+    renderer.record(frame, mut pass)
+    let draws = pass.draws
+    pass.submit(gpu)
+    let pixels = gpu.read_pixels(target)?
+    Shot { width, height, pixels, draws, adapter: gpu.report() }
+}
+
+/// The pixel at a place, as red, green, blue and alpha.
+pub fn Shot.at(s: Shot, x: u32, y: u32) -> [u8; 4] {
+    let i = (y.to_u64() * s.width.to_u64() + x.to_u64()) * 4
+    [s.pixels[i], s.pixels[i + 1], s.pixels[i + 2], s.pixels[i + 3]]
+}
+
+/// Writes the picture as a PNG. Gives what went wrong, if something did.
+pub fn Shot.write_png(s: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
+    let encoded = try image.png_encode(image.Image { w: s.width, h: s.height, pixels: s.pixels.clone() })
+    let .Ok(png) = encoded else { return .Some("cannot encode a ${s.width} x ${s.height} picture as PNG") }
+    std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => return .Some("cannot write $path") }
+    .None
+}
+
+/// What `pulse capture` did.
+@derive(std.Json) pub struct Capture {
+    pub schema_version: u64
+    pub command: str
+    pub ok: bool
+    pub demo: str
+    pub tick: u64
+    pub width: u32
+    pub height: u32
+    /// The PNG that was written.
+    pub out: Option<str>
+    /// How many draws the frame recorded.
+    pub draws: u32
+    /// Whether bgpu's checks and the Vulkan validation layers were asked for.
+    pub validation: bool
+    pub adapter: Option<pulse.gpu.AdapterReport>
+    pub error: Option<str>
+}
+
+pub fn capture(demo: str, tick: u64, width: u32, height: u32, out: str, validation: bool) -> Capture needs { pulse.gpu.Host, std.sys.Fs } {
+    let result = Capture { schema_version: SCHEMA_VERSION, command: "capture", ok: false, demo: demo.clone(), tick, width, height, out: .None, draws: 0, validation, adapter: .None, error: .None }
+    let .Some(frame) = frame_of(demo, tick) else {
+        result.error = .Some("no example is called '$demo'; there is: $DEMOS")
+        return result
+    }
+    let shot = try { shoot(frame, width, height, validation)? } catch { pulse.gpu.Error { message, .. } => {
+        result.error = .Some(message)
+        return result
+    } }
+    result.draws = shot.draws
+    result.adapter = .Some(shot.adapter.clone())
+    if shot.write_png(out) is .Some(why) {
+        result.error = .Some(why)
+        return result
+    }
+    result.out = .Some(out.clone())
+    result.ok = true
+    result
+}

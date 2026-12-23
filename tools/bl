@@ -10,10 +10,12 @@ mount=${PULSE_MOUNT:-$(dirname "$repo")}
 blood_home=${BLOOD_HOME:-$mount/.blood}
 state=${PULSE_STATE:-$mount/.blood-home}
 image=${PULSE_IMAGE:-pulse-dev:24.04}
-docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$repo/tools/docker" >&2
-mkdir -p "$state"
-exec docker run --rm -i --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
+# Built once. The build cache is dropped at once: it doubles what the image takes of Docker's storage.
+docker image inspect "$image" >/dev/null 2>&1 || { docker build -q -t "$image" "$repo/tools/docker" >&2 && docker builder prune -af >/dev/null 2>&1; }
+# The container writes its temporary files to the mounted disk, not to Docker's own storage, which may be small.
+mkdir -p "$state/tmp"
+exec docker run --rm -i --init --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
   -e HOME="$state" -e BLOOD_PKG_CACHE="$state/pkgs" -e PATH="$blood_home:/usr/local/bin:/usr/bin:/bin" \
   -e XDG_RUNTIME_DIR=/tmp -e BLOOD_CPU="${BLOOD_CPU:-}" \
   -e WGPU_BACKEND -e WGPU_ADAPTER_NAME -e WGPU_VALIDATION -e VK_LOADER_DEBUG -e VK_INSTANCE_LAYERS -e DISPLAY \
-  -v "$mount:$mount" -w "$PWD" "$image" "$@"
+  -v "$state/tmp:/tmp" -v "$mount:$mount" -w "$PWD" "$image" "$@"

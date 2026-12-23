@@ -1,0 +1,49 @@
+# Pulse tooling. Every recipe runs in the dev container (tools/bl), so no local Clang, Vulkan driver or display is needed.
+# BLOOD_HOME names the Blood 0.0.19 toolchain directory (default: ../.blood).
+
+bl := justfile_directory() / "tools/bl"
+pulse := "build/pulse"
+
+# List the recipes.
+default:
+    @just --list
+
+# Build the `pulse` binary.
+build:
+    {{bl}} blood build pulse.cli.main -o {{pulse}} --release
+
+# Unit tests. One needs a Vulkan driver, which the container has.
+test:
+    {{bl}} blood test pkg examples
+
+# Type check and lint: both must be clean before a change is done.
+check:
+    {{bl}} blood check pkg examples
+    {{bl}} blood lint pkg examples
+
+# Say whether this machine can draw.
+doctor *args: build
+    {{bl}} {{pulse}} doctor {{args}}
+
+# Draw one frame of an example off screen: `just capture triangle --out t.png --json`.
+capture example *args: build
+    {{bl}} {{pulse}} capture {{example}} {{args}}
+
+# Show an example in a window on your display (needs DISPLAY or WAYLAND_DISPLAY and a Vulkan driver the container can reach).
+run example *args: build
+    {{bl}} {{pulse}} run {{example}} {{args}}
+
+# Show an example for some frames on a virtual display, to test the window path without a screen.
+run-headless example frames="30": build
+    {{bl}} xvfb-run -a {{pulse}} run {{example}} --frames {{frames}} --json
+
+# The acceptance checks, with a virtual display so that the window checks run too.
+verify *args: build
+    {{bl}} xvfb-run -a {{pulse}} verify {{args}}
+
+# Redraw the pictures the README shows.
+screenshots: build
+    {{bl}} {{pulse}} capture triangle --out docs/screenshots/triangle.png
+
+# Everything a change must pass.
+all: check test verify

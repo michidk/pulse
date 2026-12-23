@@ -1,7 +1,15 @@
 # Status
 
-Last verified 2026-12-23, in the `tools/docker` container on Linux x86-64. No source revision is recorded for the
-first commit; later entries name the commit they were run at.
+Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the commit that contains this file.
+
+## Milestones
+
+| Milestone | State | Demo |
+|---|---|---|
+| M1 triangle | done, with the gaps listed below | `just capture triangle`, `just run triangle` |
+| M2 rotating cube | not started | |
+| M3 glTF scene | not started | |
+| M4 particles | not started | |
 
 ## Pins
 
@@ -9,9 +17,10 @@ first commit; later entries name the commit they were run at.
 |---|---|
 | Blood | 0.0.19 (`#5e13f0cd`, store vintage `#c0ae8ad1`); binary sha256 `64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d` |
 | bgpu | `2132429858ed1240686f644073edb432190070f1`, submodule at `third_party/bgpu` |
+| Blood `image` package | from Blood v0.0.19, pinned in `package.lock` |
 | Container | `ubuntu:24.04` with clang-18, lld-18, libvulkan1, mesa-vulkan-drivers, vulkan-validationlayers, xvfb |
-| Vulkan driver | llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2), API 1.4.318, software |
-| Validation layer | `VK_LAYER_KHRONOS_validation` 1.3.275 installed; not yet exercised by Pulse |
+| Vulkan driver | llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2), software |
+| Validation layer | `VK_LAYER_KHRONOS_validation` 1.3.275 |
 | Build flags | `blood build --release`, no others |
 
 The container image is not pinned by digest, so Mesa can change when it is rebuilt.
@@ -20,33 +29,39 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 
 | Check | Command | Result |
 |---|---|---|
-| Upstream bgpu draws on this driver | in a bgpu checkout: `blood build bgpu_hal_examples.main -o hal-examples --release`, then `./hal-examples triangle triangle.rgba` | pass: 256 × 256 RGBA, clear color (26, 51, 76) at the corners, red, green and blue toward the three vertices, 20,948 distinct colors |
-| Pulse builds against bgpu from its own workspace | `tools/bl blood build pulse.cli.main -o build/pulse --release` | pass, 37 s warm |
-| Vulkan adapter is found and reported | `tools/bl build/pulse doctor --json` | pass, exit 0, `backend: "vulkan"` |
-| No driver is reported, not hidden | `build/pulse doctor --json` on the host, which has no Vulkan | exit 1, `ok: false`, with bgpu's message |
-| Unit tests | `tools/bl blood test pkg` | 4 of 4 pass; the adapter test fails in a container without a Vulkan driver, as it should |
-| Type check and lint | `tools/bl blood check pkg && tools/bl blood lint pkg` | clean |
+| Upstream bgpu draws on this driver | in a bgpu checkout: `blood build bgpu_hal_examples.main -o hal-examples --release`, then `./hal-examples triangle triangle.rgba` | pass: 256 × 256, clear color at the corners, red, green and blue toward the vertices |
+| Pulse builds against bgpu from its own workspace | `just build` | pass |
+| Vulkan adapter is found; a missing driver is reported | `just doctor --json`; `build/pulse doctor --json` on a host without Vulkan | exit 0 with `backend: "vulkan"`; exit 1 with `ok: false` |
+| M1: the triangle's pixels | `just verify`, check `triangle.pixels` | pass: 10 regions of an 800 × 600 frame read back from Vulkan, 5 inside the face and 5 outside |
+| M1: the check fails without the draw | `just verify`, check `triangle.negative_control` | pass: with the draw left out the 5 inside probes fail |
+| M1: Vulkan validation | `just verify`, check `triangle.validation` | pass: the loader's log shows the Khronos layer inserted, and it wrote no warning or error |
+| M1: window presentation and resize | `just verify`, check `triangle.window` (Xvfb, X11) | pass: 20 frames presented, window resized from 800 × 600 to 640 × 480, surface reconfigured, orderly close |
+| Unit tests | `just test` | 9 of 9 pass |
+| Type check and lint | `just check` | clean |
 
-## Not done
+The frame is in `docs/screenshots/triangle.png`; `just verify` keeps what it looked at in `build/verify`.
 
-- Pulse draws nothing yet. M1 (the off-screen triangle, PNG readback, pixel tests, window presentation) has not
-  started.
-- Upstream `bgpu_examples` (`hello-window`, the bgpu-level API) has not been built or run; only the HAL example has.
-- Window presentation is untested. There is no display here; the container has Xvfb for it.
-- Validation is requested by `Options { validation: true }` but nothing yet confirms the layer loaded or turns its
-  messages into a failure.
-- No hardware GPU and no Windows run.
+## Not verified
+
+- **Minimize and restore.** Xvfb has no window manager, so nothing can minimize the window. The code path exists
+  (a surface of size zero skips frames and sleeps), but it has not run.
+- **What the window shows.** The window check counts presented frames and reads the surface's size. It does not read
+  pixels back from the display.
+- **Wayland, a real display, a hardware GPU, Windows.** Only X11 on Xvfb with a software driver has run.
+- **Upstream `bgpu_examples`** (`hello-window`) has not been built; only the HAL example was.
+- **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
 
 ## Known issues
 
-- Blood 0.0.19 cannot fetch bgpu as a `.Git` dependency because of the hyphens in its package names. See
-  `docs/architecture.md`.
+- Blood 0.0.19 cannot fetch bgpu as a `.Git` dependency because of the hyphens in its package names, and cannot embed
+  files, so `pulse` reads `.wgsl` files at run time and must be started from the root of the repository.
+- `xvfb-run` hangs as the first process of a container; `tools/bl` passes `--init` for that reason.
+- Docker's own storage can be small. `tools/bl` keeps the container's `/tmp` on the mounted disk and drops the build
+  cache after building the image.
 - A first release build of bgpu takes about two minutes and needs several GiB of memory.
 
 ## Next
 
-1. `pulse.gpu`: open a device, make an 800 × 600 `Rgba8Unorm` target, a pipeline from WGSL, clear, draw, submit, read
-   back with the 3,328-byte row stride stripped.
-2. `pkg/pulse` and `examples/triangle`, then `pulse capture triangle --out triangle.png --json`.
-3. A pixel-region test, and proof that it fails when the draw is skipped.
-4. `pulse.platform` and `pulse run triangle` under Xvfb.
+1. M2: vertex and index buffers, uniforms, a depth attachment and back-face culling in `pulse.gpu`.
+2. Transform, camera and mesh in `pulse`, a fixed-step tick and named update systems.
+3. `examples/cube`, `pulse capture cube --tick 60`, and checks for two orientations, two aspect ratios and occlusion.

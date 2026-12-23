@@ -1,0 +1,26 @@
+/// `pulse`: what an application is written against. An example describes each frame as data, and the renderer draws it.
+namespace pulse
+
+/// A color in linear light, each part from 0 to 1.
+@derive(Copy, Eq) pub struct Color {
+    pub r: f64 = 0.0
+    pub g: f64 = 0.0
+    pub b: f64 = 0.0
+    pub a: f64 = 1.0
+}
+
+/// One thing to draw.
+pub struct Draw {
+    /// The WGSL file, from the root of the repository. It has a vertex stage `vs_main` and a fragment stage `fs_main`.
+    pub shader: str
+    /// How many vertices the shader makes from the vertex index.
+    pub vertices: u32
+}
+
+/// Everything one frame shows.
+pub struct Frame {
+    /// What the target is filled with before anything is drawn.
+    pub clear: Color = Color {}
+    /// Drawn in this order.
+    pub draws: Vec<Draw> = []
+}

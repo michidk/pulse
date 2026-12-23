@@ -1,0 +1,14 @@
+/// A large centered triangle with a red, a green and a blue corner on a dark background. The shader makes the three
+/// corners from the vertex index, so there is no mesh.
+namespace triangle
+
+pub const SHADER: str = "examples/triangle/triangle.wgsl"
+
+/// The background, in linear light.
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.005, g: 0.008, b: 0.02 }
+
+/// The frame at a tick. Every tick looks the same.
+pub fn frame(tick: u64) -> pulse.Frame {
+    let _ = tick
+    pulse.Frame { clear: BACKGROUND, draws: [pulse.Draw { shader: SHADER, vertices: 3 }] }
+}

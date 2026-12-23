@@ -4,8 +4,13 @@ Package {
     src: "."
     entry: "pulse.cli.main"
     deps: [
+        Dep { name: "pulse" }
         Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "pulse.render", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env] }
+        Dep { name: "triangle" }
+        Dep { name: "image", source: .Blood }
     ]
-    caps: [.Stdio, .Env, .Fs, .Clock]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Process]
     ffi: Ffi {}
 }

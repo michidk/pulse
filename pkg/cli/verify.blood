@@ -1,0 +1,167 @@
+/// `pulse verify`: the acceptance checks. They read pixels that came back from Vulkan, and they are kept apart from the
+/// examples so that changing an example cannot quietly change what it is held to.
+namespace pulse.cli
+
+/// One check that ran.
+@derive(std.Json) pub struct Check {
+    pub name: str
+    pub ok: bool
+    /// What was seen, or what was wrong.
+    pub detail: str
+    /// A file that shows it, if there is one.
+    pub evidence: Option<str>
+}
+
+/// One check that could not run here, which is not a failure of Pulse.
+@derive(std.Json) pub struct Skipped {
+    pub name: str
+    pub reason: str
+}
+
+/// What `pulse verify` found.
+@derive(std.Json) pub struct Verify {
+    pub schema_version: u64
+    pub command: str
+    /// Whether every check that ran passed.
+    pub ok: bool
+    pub adapter: Option<pulse.gpu.AdapterReport>
+    pub checks: Vec<Check>
+    pub skipped: Vec<Skipped>
+}
+
+/// A place in a picture, as fractions of its width and height, and the color it must have there: each of red, green
+/// and blue from `lo` to `hi`, sRGB encoded.
+pub struct Probe {
+    pub name: str
+    pub x: f64
+    pub y: f64
+    pub lo: [u8; 3]
+    pub hi: [u8; 3]
+}
+
+/// What is wrong with a picture, one line per probe that does not hold. Empty if all hold.
+pub fn failures(shot: Shot, probes: [Probe]) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in probes {
+        let x = std.num.min((p.x * shot.width.to_f64()).to_u64().to_u32(), shot.width - 1)
+        let y = std.num.min((p.y * shot.height.to_f64()).to_u64().to_u32(), shot.height - 1)
+        let c = shot.at(x, y)
+        let ok = c[0] >= p.lo[0] && c[0] <= p.hi[0] && c[1] >= p.lo[1] && c[1] <= p.hi[1] && c[2] >= p.lo[2] && c[2] <= p.hi[2]
+        if !ok { out.push("${p.name} at ($x, $y) is (${c[0]}, ${c[1]}, ${c[2]}), not within (${p.lo[0]}, ${p.lo[1]}, ${p.lo[2]}) to (${p.hi[0]}, ${p.hi[1]}, ${p.hi[2]})") }
+    }
+    out
+}
+
+/// The triangle: its corners are at (0.5, 0.1), (0.1, 0.9) and (0.9, 0.9) of the picture. Probes stay well inside
+/// the face or well outside it, away from the edges, where drivers may round differently.
+fn triangle_probes() -> Vec<Probe> {
+    // The background (0.005, 0.008, 0.02) in linear light is about (16, 23, 38) sRGB encoded.
+    let lo: [u8; 3] = [10, 17, 32]
+    let hi: [u8; 3] = [22, 29, 44]
+    [
+        Probe { name: "near the red corner", x: 0.5, y: 0.2, lo: [200, 0, 0], hi: [255, 130, 130] },
+        Probe { name: "near the green corner", x: 0.2, y: 0.85, lo: [0, 200, 0], hi: [130, 255, 130] },
+        Probe { name: "near the blue corner", x: 0.8, y: 0.85, lo: [0, 0, 200], hi: [130, 130, 255] },
+        // A third of each color in linear light is 156 sRGB encoded.
+        Probe { name: "the middle of the face", x: 0.5, y: 0.6333, lo: [140, 140, 140], hi: [172, 172, 172] },
+        Probe { name: "between red and green", x: 0.3, y: 0.5, lo: [150, 150, 0], hi: [215, 215, 60] },
+        Probe { name: "the top left", x: 0.05, y: 0.05, lo, hi },
+        Probe { name: "the top right", x: 0.95, y: 0.05, lo, hi },
+        Probe { name: "left of the face", x: 0.15, y: 0.4, lo, hi },
+        Probe { name: "right of the face", x: 0.85, y: 0.4, lo, hi },
+        Probe { name: "below the face", x: 0.5, y: 0.96, lo, hi },
+    ]
+}
+
+/// Writes a picture a check looked at, and gives its path if that worked.
+fn save(shot: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
+    if shot.write_png(path) is .Some(_) { .None } else { .Some(path.clone()) }
+}
+
+/// Runs every check and writes the pictures it looked at to `dir`.
+pub fn verify(dir: str) -> Verify needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let v = Verify { schema_version: SCHEMA_VERSION, command: "verify", ok: false, adapter: .None, checks: [], skipped: [] }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => v.skipped.push(Skipped { name: "evidence", reason: "cannot make the directory $dir, so no pictures are kept" }) }
+    verify_triangle(dir, mut v)
+    verify_validation(dir, mut v)
+    verify_window(mut v)
+    v.ok = v.checks.len() > 0
+    for c in v.checks { if !c.ok { v.ok = false } }
+    v
+}
+
+fn verify_triangle(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+    let frame = triangle.frame(0)
+    let shot = try { shoot(frame, 800, 600, false)? } catch { pulse.gpu.Error { message, .. } => {
+        v.checks.push(Check { name: "triangle.pixels", ok: false, detail: message, evidence: .None })
+        return
+    } }
+    v.adapter = .Some(shot.adapter.clone())
+    let wrong = failures(shot, triangle_probes())
+    let detail = if wrong.is_empty() { "10 regions of an 800 x 600 frame have the expected colors, ${shot.draws} draw" } else { std.text.join(wrong, "; ") }
+    v.checks.push(Check { name: "triangle.pixels", ok: wrong.is_empty(), detail, evidence: save(shot, "$dir/triangle.png") })
+
+    // The same frame without its draws must fail the same probes, or the probes prove nothing.
+    let blank = try { shoot(pulse.Frame { clear: frame.clear }, 800, 600, false)? } catch { pulse.gpu.Error { message, .. } => {
+        v.checks.push(Check { name: "triangle.negative_control", ok: false, detail: message, evidence: .None })
+        return
+    } }
+    let caught = failures(blank, triangle_probes())
+    let ok = caught.len() == 5 && blank.draws == 0
+    let detail = if ok { "with the draw left out, the 5 probes inside the face fail and the 5 outside still hold" } else { "with the draw left out, ${caught.len()} probes fail instead of 5" }
+    v.checks.push(Check { name: "triangle.negative_control", ok, detail, evidence: save(blank, "$dir/triangle-no-draw.png") })
+}
+
+const LAYER: str = "VK_LAYER_KHRONOS_validation"
+
+/// The lines of a run's standard error that the Vulkan validation layers or the driver wrote as warnings or errors.
+pub fn validation_messages(stderr: str) -> Vec<str> {
+    [line.clone() for line in stderr.lines() if line.starts_with("ERROR VALIDATION") || line.starts_with("WARN VALIDATION") || line.starts_with("ERROR GENERAL") || line.starts_with("wgpu error")]
+}
+
+/// Whether the loader's log says it put the validation layer in.
+pub fn layer_was_loaded(stderr: str) -> bool {
+    for line in stderr.lines() { if line.contains("Insert instance layer") && line.contains(LAYER) { return true } }
+    false
+}
+
+/// Vulkan's validation messages go straight to the standard error, so this runs a capture as a child with validation
+/// on and the loader's log turned up, and reads what it wrote.
+fn verify_validation(dir: str, mut v: Verify) needs { std.sys.Process } {
+    // The shell's parent is this program, which Linux names under /proc.
+    let cmd = std.sys.command("sh")
+    for a in ["-c", "VK_LOADER_DEBUG=layer exec /proc/$$PPID/exe \"$$@\"", "pulse", "capture", "triangle", "--validation", "--out", "$dir/triangle-validated.png"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 120_000_000_000)
+    let out = std.sys.run_bytes(cmd, 0) catch { std.sys.IoError { .. } => {
+        v.skipped.push(Skipped { name: "triangle.validation", reason: "could not run a capture as a child process" })
+        return
+    } }
+    let stderr = std.text.from_utf8_slice(out.stderr) catch { std.Malformed { .. } => {
+        v.skipped.push(Skipped { name: "triangle.validation", reason: "what the capture wrote to the standard error is not text" })
+        return
+    } }
+    if !layer_was_loaded(stderr) {
+        v.skipped.push(Skipped { name: "triangle.validation", reason: "$LAYER is not installed, or the loader did not load it" })
+        return
+    }
+    let messages = validation_messages(stderr)
+    let ran = out.status == std.sys.Exit.Code { code: 0 }
+    let detail = if !ran { "the capture with validation on failed" } else if messages.is_empty() { "$LAYER was loaded and reported nothing" } else { std.text.join(messages, "; ") }
+    v.checks.push(Check { name: "triangle.validation", ok: ran && messages.is_empty(), detail, evidence: .Some("$dir/triangle-validated.png") })
+}
+
+/// Shows the triangle in a window, resizes it on the way and closes it.
+fn verify_window(mut v: Verify) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
+        v.skipped.push(Skipped { name: "triangle.window", reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (try tools/bl xvfb-run -a build/pulse verify)" })
+        return
+    }
+    let r = run_demo("triangle", RunOptions { frames: 20, resize_to: .Some((640, 480)) })
+    if r.error is .Some(e) {
+        v.checks.push(Check { name: "triangle.window", ok: false, detail: e, evidence: .None })
+        return
+    }
+    let ok = r.presented >= 10 && r.width == 640 && r.height == 480 && r.configured >= 2 && r.ended_by == "frames"
+    let detail = "${r.presented} frames shown and ${r.skipped} skipped; resized from 800 x 600 to ${r.width} x ${r.height}; surface configured ${r.configured} times; ended by ${r.ended_by}"
+    v.checks.push(Check { name: "triangle.window", ok, detail, evidence: .None })
+}

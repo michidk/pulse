@@ -5,10 +5,9 @@ Read [docs/architecture.md](docs/architecture.md) first: it says which package m
 ## Loop
 
 ```sh
-tools/bl blood test pkg/gpu                  # while editing: the tests that reach your change
-tools/bl blood check pkg && tools/bl blood lint pkg     # before you finish: both must be clean
-tools/bl blood build pulse.cli.main -o build/pulse --release
-tools/bl build/pulse doctor --json
+just test       # while editing; tools/bl blood test pkg/gpu runs only what reaches your change
+just check      # before you finish: type check and lint, both clean
+just verify     # the acceptance checks: pixels read back from Vulkan, validation, the window
 ```
 
 Blood's own guide ships with the compiler: `tools/bl blood guide`, and `blood guide packages|ffi|effects|testing`.
@@ -25,5 +24,6 @@ Blood's own guide ships with the compiler: `tools/bl blood guide`, and `blood gu
 ## Small tasks to start with
 
 - `pulse doctor`: report the Vulkan instance version and whether `VK_LAYER_KHRONOS_validation` is installed.
-- Parse the command line with `std.cli` once a second command exists.
-- Add a `--validation` flag to `doctor` that passes `Options { validation: true }` to `pulse.gpu.probe`.
+- A test that feeds `Gpu.create_pipeline` a broken shader and checks the `file:line:column` in the error.
+- `pulse capture --list` to print the examples.
+- Read the pixels of the window back in `triangle.window` (an X11 screenshot under Xvfb) and run the triangle probes on them.

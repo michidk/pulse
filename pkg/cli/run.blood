@@ -1,0 +1,111 @@
+/// `pulse run`: shows an example in a window until it is closed or Escape is pressed.
+namespace pulse.cli
+
+/// What `pulse run` did.
+@derive(std.Json) pub struct Run {
+    pub schema_version: u64
+    pub command: str
+    pub ok: bool
+    pub demo: str
+    /// Frames that were shown, and frames that had nothing to draw on.
+    pub presented: u64
+    pub skipped: u64
+    /// The size of the surface at the end.
+    pub width: u32
+    pub height: u32
+    /// How often the surface was configured: once, and again for each change of size.
+    pub configured: u32
+    /// Why the loop ended: `frames`, `closed`, `escape` or `lost`.
+    pub ended_by: str
+    pub validation: bool
+    pub adapter: Option<pulse.gpu.AdapterReport>
+    pub error: Option<str>
+}
+
+/// How long to run, and what to do on the way.
+@derive(Copy) pub struct RunOptions {
+    pub width: u32 = 800
+    pub height: u32 = 600
+    /// Stop after this many frames. Zero runs until the window is closed.
+    pub frames: u64 = 0
+    /// Ask the system for this size once half of `frames` are shown, as a person resizing the window would.
+    pub resize_to: Option<(u32, u32)> = .None
+    pub validation: bool = false
+}
+
+pub fn run_demo(demo: str, o: RunOptions) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+    let result = Run {
+        schema_version: SCHEMA_VERSION, command: "run", ok: false, demo: demo.clone(), presented: 0, skipped: 0, width: 0, height: 0, configured: 0,
+        ended_by: "", validation: o.validation, adapter: .None, error: .None,
+    }
+    if frame_of(demo, 0) is .None {
+        result.error = .Some("no example is called '$demo'; there is: $DEMOS")
+        return result
+    }
+    let window = try { pulse.platform.Window.open("Pulse: $demo", o.width, o.height)? } catch { pulse.platform.Error { message } => {
+        result.error = .Some("no window: $message")
+        return result
+    } }
+    try { windowed(demo, o, mut window, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
+    result.ok = result.error.is_none()
+    window.close()
+    result
+}
+
+/// Opens the GPU for the window, shows the example and closes the GPU again.
+fn windowed(demo: str, o: RunOptions, mut window: pulse.platform.Window, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+    let (gpu, surface) = pulse.gpu.Gpu.open_window(window.source(), o.width, o.height, pulse.gpu.Options { validation: o.validation })?
+    result.adapter = .Some(gpu.report())
+    try { show(demo, o, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
+    result.width = surface.width()
+    result.height = surface.height()
+    result.configured = surface.configured
+    surface.close()
+    gpu.close()
+}
+
+fn show(demo: str, o: RunOptions, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+    let renderer = pulse.render.Renderer.new(surface.format)
+    let tick: u64 = 0
+    let resized = false
+    result.ended_by = "closed"
+    while window.is_open() {
+        while window.next_event() is .Some(e) {
+            match e {
+                .Resized { width, height } => surface.resize(gpu, width, height),
+                .Key { key, pressed } => if pressed && key is .Escape {
+                    result.ended_by = "escape"
+                    return
+                },
+                _ => (),
+            }
+        }
+        if o.frames > 0 && result.presented + result.skipped >= o.frames {
+            result.ended_by = "frames"
+            return
+        }
+        if o.resize_to is .Some((w, h)) && !resized && result.presented >= o.frames / 2 {
+            window.resize(w, h)
+            resized = true
+        }
+        let .Some(frame) = frame_of(demo, tick) else { return }
+        renderer.prepare(gpu, frame)?
+        let picture = try { surface.acquire(gpu)? } catch { why => {
+            if why is .Lost {
+                result.ended_by = "lost"
+                return
+            }
+            // Minimized or just reconfigured: nothing to draw on, so do not spin.
+            result.skipped += 1
+            std.sys.Clock.sleep(std.time.millis(10))
+            continue
+        } }
+        let pass = gpu.begin_frame(picture, surface, pulse.render.clear_of(frame))
+        renderer.record(frame, mut pass)
+        pass.submit(gpu)
+        picture.present(surface, gpu)
+        gpu.check()?
+        result.presented += 1
+        tick += 1
+    }
+}

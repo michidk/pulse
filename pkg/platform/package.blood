@@ -1,0 +1,11 @@
+/// `pulse.platform`: the optional window and its input, on X11 or Wayland.
+Package {
+    name: "pulse.platform"
+    src: "."
+    deps: [
+        Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-window", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Env]
+    ffi: Ffi {}
+}

@@ -1,0 +1,70 @@
+/// `pulse.platform`: the optional window and its input. Everything that is tested also runs without one.
+namespace pulse.platform
+
+/// What opening a window needs. The native host at the root of a program provides it beside `pulse.gpu.Driver`.
+pub bundle System = { bgpu_window.System }
+
+/// There is no window: no display, or the system refused.
+@derive(Eq) pub struct Error { pub message: str }
+
+/// Something that happened to the window.
+@derive(Copy, Eq) pub enum Event {
+    /// The person asked to close it.
+    CloseRequested,
+    Resized { width: u32, height: u32 },
+    Key { key: Key, pressed: bool },
+    PointerMoved { x: f32, y: f32 },
+    /// Something Pulse has no use for yet.
+    Other,
+}
+
+@derive(Copy, Eq) pub enum Key {
+    Escape, Enter, Space, Left, Right, Up, Down,
+    /// A digit, or a letter in capitals.
+    Char(u8),
+    Other,
+}
+
+pub linear struct Window { priv raw: bgpu_window.Window }
+
+pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { System } fails { Error } {
+    let raw = try { bgpu_window.Window.open(title: title.clone(), width: width, height: height)? } catch { bgpu_window.Error { message } => fail Error { message } }
+    Window { raw }
+}
+
+pub fn Window.close(move w: Window) needs { System } {
+    let Window { raw } = move w
+    raw.close()
+}
+
+/// False once the person asked to close it.
+pub fn Window.is_open(w: Window) -> bool { w.raw.is_open() }
+
+/// The size of the part that is drawn in.
+pub fn Window.size(w: Window) -> (u32, u32) { w.raw.size() }
+
+/// Asks the system for another size, as a person dragging the border would.
+pub fn Window.resize(mut w: Window, width: u32, height: u32) needs { System } { w.raw.resize(width, height) }
+
+/// What `pulse.gpu` needs to draw in this window.
+pub fn Window.source(w: Window) -> pulse.gpu.SurfaceSource { pulse.gpu.SurfaceSource.of(w.raw.handle()) }
+
+/// The next thing that happened, without waiting.
+pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
+    let .Some(e) = w.raw.next_event() else { return .None }
+    .Some(match e {
+        .CloseRequested => Event.CloseRequested,
+        .Resized { width, height } => Event.Resized { width, height },
+        .Key { key, pressed } => Event.Key { key: key_of(key), pressed },
+        .MouseMoved { x, y } => Event.PointerMoved { x, y },
+        _ => Event.Other,
+    })
+}
+
+fn key_of(k: bgpu_window.Key) -> Key {
+    match k {
+        .Escape => .Escape, .Enter => .Enter, .Space => .Space, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down,
+        .Char(c) => .Char(c),
+        _ => .Other,
+    }
+}

@@ -1,0 +1,160 @@
+/// The device and what draws with it: targets, pipelines, passes and readback.
+namespace pulse.gpu
+
+/// An open GPU. Everything made from it lives until [[Gpu.close]].
+pub linear struct Gpu {
+    priv instance: bgpu.Instance
+    priv adapter: bgpu.Adapter
+    priv device: bgpu.Device
+    priv report: AdapterReport
+}
+
+/// Opens the Vulkan adapter. Mistakes in later calls are kept for [[Gpu.check]] instead of stopping the program.
+pub fn Gpu.open(options: Options = Options {}) -> Gpu needs { Host } fails { Error } {
+    let instance = bgpu.Instance.new(instance_descriptor(options))
+    let adapter = try { instance.request_adapter(.{ backends: bgpu_types.Backends.VULKAN })? } catch { bgpu.Error { kind, message } => {
+        instance.close()
+        fail Error { kind: kind_of(kind), message }
+    } }
+    Gpu.finish(move instance, move adapter)?
+}
+
+/// Checks the adapter and opens its device. Closes both if it cannot.
+fn Gpu.finish(move instance: bgpu.Instance, move adapter: bgpu.Adapter) -> Gpu needs { Host } fails { Error } {
+    let report = try { report_of(adapter.get_info())? } catch { e => {
+        adapter.close()
+        instance.close()
+        fail e
+    } }
+    let device = try { adapter.request_device()? } catch { bgpu.Error { kind, message } => {
+        adapter.close()
+        instance.close()
+        fail Error { kind: kind_of(kind), message }
+    } }
+    device.keep_errors()
+    Gpu { instance, adapter, device, report }
+}
+
+pub fn Gpu.close(move g: Gpu) needs { Host } {
+    let Gpu { instance, adapter, device, .. } = move g
+    device.close()
+    adapter.close()
+    instance.close()
+}
+
+/// The adapter this GPU is.
+pub fn Gpu.report(g: Gpu) -> AdapterReport { g.report.clone() }
+
+/// Fails with the first mistake the GPU API or the driver reported since the last call.
+pub fn Gpu.check(g: Gpu) fails { Error } {
+    let errors = g.device.take_errors()
+    if errors.len() > 0 { fail Error { kind: kind_of(errors[0].kind), message: errors[0].message.clone() } }
+}
+
+/// How the pixels of a target are stored. A pipeline is made for one of these.
+@derive(Copy, Eq, Hash) pub struct Format { priv raw: bgpu_types.TextureFormat }
+
+/// 8-bit RGBA, sRGB encoded: what off-screen targets use. Shaders write linear color.
+pub const Format.RGBA8_SRGB: Format = Format { raw: .Rgba8UnormSrgb }
+
+/// A picture to draw on, off screen.
+@derive(Copy) pub struct Target {
+    priv texture: bgpu.Texture
+    pub width: u32
+    pub height: u32
+    pub format: Format
+}
+
+/// An off-screen target that can be drawn on and read back.
+pub fn Gpu.create_target(g: Gpu, width: u32, height: u32) -> Target needs { Host } {
+    let format = Format.RGBA8_SRGB
+    let texture = g.device.create_texture(
+        label: "pulse target", size: .{ width, height, depth_or_array_layers: 1 }, format: format.raw,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC,
+    )
+    Target { texture, width, height, format }
+}
+
+/// A shader with a vertex stage `vs_main` and a fragment stage `fs_main`, ready to draw on targets of one format.
+@derive(Copy) pub struct Pipeline { priv raw: bgpu.RenderPipeline }
+
+/// Compiles WGSL. `name` is what diagnostics call the source, usually its path.
+pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format) -> Pipeline needs { Host } fails { Error } {
+    let module = g.device.create_shader_module(label: name.clone(), source: .Wgsl(wgsl))
+    for m in g.device.get_compilation_info(module).messages {
+        if !(m.message_type is .Error) { continue }
+        let at = if m.location is .Some(l) { "$name:${l.line_number}:${l.line_position}" } else { name.clone() }
+        let _ = g.device.take_errors()
+        fail Error { kind: .Shader, message: "$at: ${m.message}" }
+    }
+    g.check()?
+    let raw = g.device.create_render_pipeline(
+        label: name.clone(), vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format.raw })] }),
+    )
+    try { g.check()? } catch { Error { message, .. } => fail Error { kind: .Shader, message: "$name: entry points vs_main and fs_main: $message" } }
+    Pipeline { raw }
+}
+
+/// One pass of draws onto a target. End it with [[Pass.submit]].
+pub linear struct Pass {
+    priv encoder: bgpu.CommandEncoder
+    priv pass: bgpu.RenderPass
+    /// How many draws were recorded.
+    pub draws: u32
+}
+
+/// Starts a pass that first fills the target with `clear`: linear red, green, blue and alpha.
+pub fn Gpu.begin(g: Gpu, target: Target, clear: [f64; 4]) -> Pass needs { Host } {
+    g.begin_on(g.device.create_view(target.texture), clear)
+}
+
+fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, clear: [f64; 4]) -> Pass needs { Host } {
+    let encoder = g.device.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: on, ops: .{ load: .Clear(.{ r: clear[0], g: clear[1], b: clear[2], a: clear[3] }) } })])
+    Pass { encoder, pass, draws: 0 }
+}
+
+pub fn Pass.bind(mut p: Pass, pipeline: Pipeline) { p.pass.set_pipeline(pipeline.raw) }
+
+/// Draws `vertices` vertices without buffers: the shader makes them from the vertex index.
+pub fn Pass.draw(mut p: Pass, vertices: u32) {
+    p.pass.draw(0..vertices.to_u64())
+    p.draws += 1
+}
+
+/// Ends the pass and hands it to the GPU.
+pub fn Pass.submit(move p: Pass, g: Gpu) needs { Host } {
+    let Pass { encoder, pass, .. } = move p
+    pass.end(mut encoder)
+    let _ = g.device.submit([encoder.finish()])
+}
+
+/// Rows are copied out of the GPU at a multiple of this many bytes.
+const ROW_ALIGNMENT: u32 = 256
+
+/// The bytes one copied row takes: 3,328 for the 3,200 of an 800-pixel RGBA row.
+fn padded_row(width: u32) -> u32 { (width * 4 + ROW_ALIGNMENT - 1) / ROW_ALIGNMENT * ROW_ALIGNMENT }
+
+/// Drops the padding at the end of each copied row.
+fn strip_rows(padded: [u8], width: u32, height: u32) -> Vec<u8> {
+    let row = (width * 4).to_u64()
+    let stride = padded_row(width).to_u64()
+    let out: Vec<u8> = Vec.with_capacity(row * height.to_u64())
+    for y in 0..height.to_u64() { for x in 0..row { out.push(padded[y * stride + x]) } }
+    out
+}
+
+/// The pixels of a target after everything submitted has finished: 4 bytes each (red, green, blue, alpha), row by
+/// row from the top, with no padding.
+pub fn Gpu.read_pixels(g: Gpu, target: Target) -> Vec<u8> needs { Host } fails { Error } {
+    let stride = padded_row(target.width)
+    let staging = g.device.create_buffer(label: "pulse readback", size: stride.to_u64() * target.height.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let encoder = g.device.create_command_encoder()
+    encoder.copy_texture_to_buffer(.{ texture: target.texture }, .{ buffer: staging, layout: .{ bytes_per_row: .Some(stride) } }, target.texture.size())
+    let _ = g.device.submit([encoder.finish()])
+    // `read_buffer` maps, waits for the GPU and unmaps.
+    let padded = try { g.device.read_buffer(staging)? } catch { bgpu.Error { kind, message } => fail Error { kind: kind_of(kind), message } }
+    g.check()?
+    strip_rows(padded, target.width, target.height)
+}

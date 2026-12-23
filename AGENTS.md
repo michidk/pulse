@@ -10,22 +10,28 @@ There is no Clang or Vulkan driver on a bare host, so run everything through `to
 toolchain and defaults to `../.blood`.
 
 ```sh
-tools/bl blood test pkg/gpu                                   # inner loop
-tools/bl blood check pkg && tools/bl blood lint pkg           # finish gate, both clean
-tools/bl blood build pulse.cli.main -o build/pulse --release
-tools/bl build/pulse doctor --json
+just test                 # unit tests (inner loop: tools/bl blood test pkg/gpu)
+just check                # finish gate: type check and lint, both clean
+just capture triangle --json
+just verify --json        # acceptance checks, on a virtual display
+just all                  # check, test and verify
 ```
 
-Name `pkg` (or a path under it) in `check`, `lint` and `test`. A bare command also covers `third_party/bgpu`, which is
+`just` is one line per recipe over `tools/bl`; read the `justfile` if it is not installed. Run `build/pulse` from the
+root of the repository: it reads shader files by path.
+
+Name `pkg` and `examples` (or a path under them) in `check`, `lint` and `test`. A bare command also covers `third_party/bgpu`, which is
 slow and not ours to fix.
 
 ## Rules
 
-- Only `pkg/gpu` may depend on bgpu or name its types. Only `pkg/cli` provides `std.Unsafe` and the GPU services.
+- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe` and the GPU services.
+- An example returns `pulse.Frame` data and depends on `pulse` alone. To add one, add its package under `examples/`, its
+  name to `frame_of` in `pkg/cli/capture.blood`, and its checks to `pkg/cli/verify.blood` with a negative control.
 - Examples and gameplay code get no `ffi` and no capabilities.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.
 - A render check must read real pixels back from Vulkan. Do not weaken an acceptance test to get a change through.
-- Keep the build output in `build/`. Run one build at a time: a release build of bgpu needs several GiB.
+- Docker's storage here is small: do not pull extra images, and keep build output in `build/`. Run one build at a time: a release build of bgpu needs several GiB.
 - Update `STATUS.md` when a check starts or stops passing, with the command that shows it.
 
 ## Blood

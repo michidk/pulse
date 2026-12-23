@@ -8,7 +8,7 @@
 
 Built in [Blood](https://github.com/anomalyco/blood).
 
-[Try it](#try-it) · [Packages](#packages) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Development](#development)
+[Demos](#demos) · [Try it](#try-it) · [Packages](#packages) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Development](#development)
 
 [![Blood](https://img.shields.io/badge/Blood-0.0.19-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 [![bgpu](https://img.shields.io/badge/bgpu-2132429-dc1f3a)](https://github.com/Joseluk/bgpu/tree/2132429858ed1240686f644073edb432190070f1)
@@ -25,42 +25,62 @@ Pulse is a Vulkan-first 3D game engine written in Blood, drawing through [bgpu](
 - **Vulkan only.** Pulse asks for a Vulkan adapter and refuses any other backend.
 - **Small layers.** One package knows bgpu, one binary holds the native rights, and gameplay code can reach neither.
 
-The engine is being built example by example: a triangle, a rotating cube, a glTF scene, then particles. Today the workspace, the GPU boundary and `pulse doctor` work; [STATUS.md](STATUS.md) lists each check and the command that shows it.
+The engine is being built example by example: a triangle, a rotating cube, a glTF scene, then particles. [STATUS.md](STATUS.md) lists each check and the command that shows it.
+
+## Demos
+
+Each milestone is a demo you can run, and each picture here is a frame Pulse drew on Vulkan and read back.
+
+| Triangle |
+|---|
+| <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner on a dark background" width="400"> |
+| `just capture triangle` · [source](examples/triangle) |
 
 ## Try it
 
-You need Docker and a [Blood 0.0.19](https://github.com/anomalyco/blood#get-started) toolchain. `tools/bl` runs any command in a container that has Clang, the Vulkan loader, lavapipe, the validation layers and Xvfb.
+You need Docker, [just](https://github.com/casey/just) and a [Blood 0.0.19](https://github.com/anomalyco/blood#get-started) toolchain. Every recipe runs in a container that has Clang, the Vulkan loader, lavapipe, the validation layers and a virtual display.
 
 ```sh
 git clone --recurse-submodules https://github.com/michidk/pulse && cd pulse
 export BLOOD_HOME=/path/to/blood        # the directory with `blood` and its `std-store`; default ../.blood
-tools/bl blood build pulse.cli.main -o build/pulse --release
-tools/bl build/pulse doctor
+just doctor                             # is there a Vulkan adapter?
+just capture triangle --out triangle.png
+just verify                             # the acceptance checks
 ```
 
 ```console
-pulse 0.1.0
-vulkan   ok: llvmpipe (LLVM 20.1.2, 256 bits) (cpu), driver llvmpipe Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)
-         software rasterizer: fine for checks, not for performance numbers
-x11      no display
-wayland  no display
+$ just verify
+pass  triangle.pixels: 10 regions of an 800 x 600 frame have the expected colors, 1 draw
+pass  triangle.negative_control: with the draw left out, the 5 probes inside the face fail and the 5 outside still hold
+pass  triangle.validation: VK_LAYER_KHRONOS_validation was loaded and reported nothing
+pass  triangle.window: 20 frames shown and 0 skipped; resized from 800 x 600 to 640 x 480; surface configured 2 times; ended by frames
+ok
 ```
 
-`pulse doctor --json` prints the same as one object:
+| Recipe | What it does |
+|---|---|
+| `just doctor` | Says whether this machine can draw: the Vulkan adapter, its driver and the displays. |
+| `just capture EXAMPLE` | Draws one frame off screen and writes a PNG. Takes `--out`, `--width`, `--height`, `--tick`, `--validation`. |
+| `just run EXAMPLE` | Shows the example in a window until it is closed or Escape is pressed. |
+| `just run-headless EXAMPLE` | The same for 30 frames on a virtual display, to test the window path without a screen. |
+| `just verify` | Runs the acceptance checks and keeps the pictures it looked at in `build/verify`. |
+| `just screenshots` | Redraws the pictures in this README. |
+| `just test`, `just check`, `just all` | Unit tests; type check and lint; everything a change must pass. |
 
-```json
-{"schema_version":1,"command":"doctor","pulse_version":"0.1.0","ok":true,"adapter":{"name":"llvmpipe (LLVM 20.1.2, 256 bits)","backend":"vulkan","device_type":"cpu","driver":"llvmpipe","driver_info":"Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)","vendor_id":65541,"device_id":0},"error":null,"x11_display":null,"wayland_display":null}
+Every command takes `--json` and then prints one object with `schema_version`, `command` and `ok`. It exits 0 when it worked, 1 when the check or run failed, and 2 for a wrong command line. Results go to stdout and diagnostics to stderr.
+
+```console
+$ just capture triangle --json
+{"schema_version":1,"command":"capture","ok":true,"demo":"triangle","tick":0,"width":800,"height":600,"out":"triangle.png","draws":1,"validation":false,"adapter":{"name":"llvmpipe (LLVM 20.1.2, 256 bits)","backend":"vulkan","device_type":"cpu","driver":"llvmpipe","driver_info":"Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)","vendor_id":65541,"device_id":0},"error":null}
 ```
-
-It exits 0 when a Vulkan adapter is found, 1 when none is, and 2 for a wrong command line. Results go to stdout and diagnostics to stderr.
 
 Or paste this prompt into your coding agent:
 
 ```text
-Clone https://github.com/michidk/pulse with its submodules, read AGENTS.md and run `pulse doctor --json`.
+Clone https://github.com/michidk/pulse with its submodules, read AGENTS.md and run `just verify`.
 ```
 
-On Linux x86-64 with Clang 16+ and a Vulkan driver installed, the same `blood` commands work without the container.
+Without `just`, the recipes are one line each in the [justfile](justfile): `tools/bl` runs any command in the container. On Linux x86-64 with Clang 16+ and a Vulkan driver installed, the same `blood` and `build/pulse` commands work without it.
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
 
@@ -68,16 +88,21 @@ On Linux x86-64 with Clang 16+ and a Vulkan driver installed, the same `blood` c
 
 | Package | Directory | What it does |
 |---|---|---|
-| `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu. Selects the Vulkan adapter and reports it; no bgpu or Vulkan type appears in its public API. |
+| `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: plain data that describes a frame. No GPU, no files, no rights. |
+| `pulse.render` | [`pkg/render`](pkg/render) | Draws a frame with `pulse.gpu`. The same code draws off screen and in a window. |
+| `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |
+| `pulse.platform` | [`pkg/platform`](pkg/platform) | The optional window and its input, on X11 or Wayland. |
 | `pulse.cli` | [`pkg/cli`](pkg/cli) | The `pulse` command and the native host: the one place that provides the driver to the rest of the program. |
+| examples | [`examples`](examples) | One package per demo, depending on `pulse` alone. |
 
 bgpu is a git submodule in `third_party/bgpu`, pinned to one revision. [docs/architecture.md](docs/architecture.md) explains the layers, the rules the compiler enforces and the decisions behind them.
 
 ## Development
 
 ```sh
-tools/bl blood test pkg                                   # one test needs a Vulkan driver
-tools/bl blood check pkg && tools/bl blood lint pkg       # both must be clean
+just check      # type check and lint, both must be clean
+just test       # unit tests; one needs a Vulkan driver
+just verify     # the acceptance checks
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for changes and a few small tasks to start with. [AGENTS.md](AGENTS.md) is the short version for coding agents.
