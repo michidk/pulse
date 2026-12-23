@@ -70,7 +70,7 @@ priv fn timing(ns: Vec<u64>) -> Timing {
 }
 
 /// Runs one cloud for `WARMUP + frames` frames and appends each measured frame to `raw`.
-priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, frames: u64, mut raw: str) -> BenchRun needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, frames: u64, mut raw: str) -> BenchRun needs { Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(target.format)
     let app = particles.Show.with(count, seed, layout)
     renderer.upload(gpu, app.meshes(), app.textures())?
@@ -107,7 +107,7 @@ priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed
     }
 }
 
-priv fn bench_all(counts: [u64], seed: u64, frames: u64, mut out: Bench, mut raw: str) needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn bench_all(counts: [u64], seed: u64, frames: u64, mut out: Bench, mut raw: str) needs { Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open()?
     defer gpu.close()
     let report = gpu.report()
@@ -125,7 +125,7 @@ priv fn bench_all(counts: [u64], seed: u64, frames: u64, mut out: Bench, mut raw
 }
 
 /// Measures a cloud of each of `counts` particles in both layouts, and writes every frame's numbers to `dir`.
-pub fn bench(counts: [u64], seed: u64, frames: u64, dir: str) -> Bench needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } {
+pub fn bench(counts: [u64], seed: u64, frames: u64, dir: str) -> Bench needs { Machine, std.sys.Fs, std.sys.Clock } {
     let out = Bench {
         schema_version: SCHEMA_VERSION, command: "bench", ok: false, subject: "particles", seed, frames, warmup: WARMUP, width: 800, height: 600, adapter: .None, software: false, gpu_ms: .None,
         note: "", layouts_equal: false, runs: [], raw: .None, error: .None,

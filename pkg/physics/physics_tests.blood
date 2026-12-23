@@ -1,0 +1,47 @@
+namespace pulse.physics
+
+priv fn ground() -> pulse.Body { pulse.Body { shape: .Box { half: math.Vec3.new(10.0, 0.5, 10.0) }, position: math.Vec3.new(0.0, -0.5, 0.0), dynamic: false } }
+priv fn crate_at(y: f32) -> pulse.Body { pulse.Body { shape: .Box { half: math.Vec3.splat(0.5) }, position: math.Vec3.new(0.0, y, 0.0), restitution: 0.0 } }
+
+/// Where the bodies are after some steps.
+priv fn after(bodies: [pulse.Body], steps: u64) -> Vec<math.Mat4> needs { Engine } {
+    let w = World.of(bodies)
+    for _ in 0..steps { w.step() }
+    let poses = w.poses()
+    w.close()
+    poses
+}
+
+priv fn height(pose: math.Mat4) -> f32 { pose.transform_point3(math.Vec3.ZERO).y }
+
+test "a crate falls as gravity says, lands on the ground and rests there" {
+    provide { std.Unsafe } { provide { Engine } {
+        let bodies: Vec<pulse.Body> = [ground(), crate_at(3.0)]
+        let start = after(bodies, 0)
+        assert start.len() == 2 && height(start[1]) == 3.0 && height(start[0]) == -0.5
+        // Half a second of free fall is 1.226 m; stepping in sixtieths gives a little more.
+        let falling = after(bodies, 30)
+        assert (3.0 - height(falling[1]) - 1.23).abs() < 0.05
+        let resting = after(bodies, 240)
+        assert (height(resting[1]) - 0.5).abs() < 0.01 && height(resting[0]) == -0.5
+    } }
+}
+
+test "the same bodies and steps give the same poses bit for bit" {
+    provide { std.Unsafe } { provide { Engine } {
+        let bodies: Vec<pulse.Body> = [ground(), crate_at(1.0), crate_at(2.2), pulse.Body { shape: .Ball { radius: 0.3 }, position: math.Vec3.new(-3.0, 1.0, 0.1), velocity: math.Vec3.new(9.0, 2.0, 0.0), density: 4.0 }]
+        let (a, b) = (after(bodies, 120), after(bodies, 120))
+        assert a == b && a != after(bodies, 119)
+        // The ball hit the crates: the lower one is no longer straight above the origin.
+        assert a[1].transform_point3(math.Vec3.ZERO).x.abs() > 0.05
+    } }
+}
+
+test "a world without bodies does nothing" {
+    provide { std.Unsafe } { provide { Engine } {
+        let w = World.of([])
+        w.step()
+        assert w.count == 0 && w.poses().is_empty()
+        w.close()
+    } }
+}

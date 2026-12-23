@@ -1,0 +1,24 @@
+/// Rigid bodies: what an application tells the physics engine. Plain data; the engine itself is `pulse.physics`.
+namespace pulse
+
+@derive(Copy, Eq) pub enum Shape {
+    /// A box with sides of twice these lengths.
+    Box { half: math.Vec3 },
+    Ball { radius: f32 },
+}
+
+/// One rigid body at tick 0.
+@derive(Copy, Eq) pub struct Body {
+    pub shape: Shape
+    pub position: math.Vec3
+    pub rotation: math.Quat = math.Quat.IDENTITY
+    /// Meters a second.
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    /// Moved by gravity and by what hits it. A body that is not stays where it is, like the ground.
+    pub dynamic: bool = true
+    /// How much it bounces, from 0 to 1, and how much it grips.
+    pub restitution: f32 = 0.2
+    pub friction: f32 = 0.6
+    /// Its mass for each cubic meter.
+    pub density: f32 = 1.0
+}

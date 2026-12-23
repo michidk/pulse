@@ -1,0 +1,13 @@
+/// `pulse.physics`: rigid bodies through the Rapier physics engine. The only package that names it.
+///
+/// The Rust side is `native/`, a small crate that builds `libpulse_physics.a`; `just native` puts it in `native/lib`.
+Package {
+    name: "pulse.physics"
+    src: "."
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
+    caps: []
+    ffi: Ffi {
+        symbols: ["pulse_physics_*"]
+        linux: Link { libs: ["pulse_physics"], lib_dirs: ["native/lib"] }
+    }
+}

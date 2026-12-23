@@ -1,0 +1,63 @@
+/// `pulse.physics`: rigid bodies through Rapier. A world is made from the bodies an application describes, stepped
+/// once a tick, and asked where the bodies are. Nothing in its public signatures is a Rapier type.
+///
+/// Rapier is built with its `enhanced-determinism` feature, so the same bodies and the same number of steps give the
+/// same poses bit for bit, on every machine.
+namespace pulse.physics
+
+/// The C functions of `native/src/lib.rs`. A world is a pointer, kept as a number.
+pub extern service Native {
+    fn create(gx: f32, gy: f32, gz: f32, dt: f32) -> u64 = "pulse_physics_new"
+    fn free(world: u64) = "pulse_physics_free"
+    fn add(world: u64, shape: u32, dynamic: u32, params: [f32]) -> u64 = "pulse_physics_add"
+    fn step(world: u64) = "pulse_physics_step"
+    fn poses(world: u64, mut out: [f32]) -> u64 = "pulse_physics_poses"
+}
+
+/// What a call into the physics engine needs. The native host at the root of a program provides it, inside
+/// `provide { std.Unsafe }`.
+pub bundle Engine = { Native }
+
+/// The pull of the earth, in meters a second squared.
+pub const GRAVITY: math.Vec3 = math.Vec3 { x: 0.0, y: -9.81, z: 0.0 }
+
+/// Rigid bodies that move together. Close it with [[World.close]]; a world without bodies holds nothing.
+pub struct World {
+    priv raw: u64
+    /// How many bodies it has.
+    pub count: u64
+}
+
+/// A world of these bodies, which are numbered in this order. A step is `dt` seconds.
+pub fn World.of(bodies: [pulse.Body], dt: f32 = pulse.TICK_SECONDS, gravity: math.Vec3 = GRAVITY) -> World needs { Engine } {
+    if bodies.len() == 0 { return World { raw: 0, count: 0 } }
+    let raw = Native.create(gravity.x, gravity.y, gravity.z, dt)
+    for b in bodies {
+        let (shape, size): (u32, math.Vec3) = match b.shape { .Box { half } => (0, half), .Ball { radius } => (1, math.Vec3.splat(radius)) }
+        let params: Vec<f32> = [
+            size.x, size.y, size.z, b.position.x, b.position.y, b.position.z, b.rotation.x, b.rotation.y, b.rotation.z, b.rotation.w,
+            b.restitution, b.friction, b.density, b.velocity.x, b.velocity.y, b.velocity.z,
+        ]
+        let _ = Native.add(raw, shape, if b.dynamic { 1 } else { 0 }, params)
+    }
+    World { raw, count: bodies.len() }
+}
+
+/// Advances every body by one step.
+pub fn World.step(w: World) needs { Engine } { if w.raw != 0 { Native.step(w.raw) } }
+
+/// Where each body is now: takes its own space to the world. In the order the bodies were given.
+pub fn World.poses(w: World) -> Vec<math.Mat4> needs { Engine } {
+    let out: Vec<math.Mat4> = []
+    if w.raw == 0 { return out }
+    let raw: Vec<f32> = [0.0f32 for _ in 0..w.count * 7]
+    let written = Native.poses(w.raw, mut raw)
+    for i in 0..written {
+        let at = i * 7
+        out.push(math.Mat4.from_rotation_translation(math.Quat.from_xyzw(raw[at + 3], raw[at + 4], raw[at + 5], raw[at + 6]), math.Vec3.new(raw[at], raw[at + 1], raw[at + 2])))
+    }
+    out
+}
+
+/// Frees the world. It must not be used afterwards.
+pub fn World.close(w: World) needs { Engine } { if w.raw != 0 { Native.free(w.raw) } }

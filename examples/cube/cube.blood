@@ -41,6 +41,7 @@ impl pulse.App for Cube {
     fn new(_scene: pulse.Scene) -> Cube { Cube { angle_y: 0.0, angle_x: 0.0, orbit: pulse.Orbit { yaw: 0.6, pitch: 0.45, distance: 5.0 } } }
     fn meshes(_a: Cube) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(HALF, FACES)] }
     fn textures(_a: Cube) -> Vec<pulse.Texture> { [] }
+    fn bodies(_a: Cube) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["spin", "orbit"] }
     fn update(mut a: Cube, system: str, step: pulse.Step) {
         match system {

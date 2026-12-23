@@ -79,7 +79,7 @@ priv fn save(shot: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Runs every check and writes the pictures it looked at to `dir`.
-pub fn verify(dir: str) -> Verify needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+pub fn verify(dir: str) -> Verify needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     let v = Verify { schema_version: SCHEMA_VERSION, command: "verify", ok: false, adapter: .None, checks: [], skipped: [] }
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => v.skipped.push(Skipped { name: "evidence", reason: "cannot make the directory $dir, so no pictures are kept" }) }
     verify_triangle(dir, mut v)
@@ -95,6 +95,9 @@ pub fn verify(dir: str) -> Verify needs { pulse.gpu.Host, pulse.platform.System,
     verify_particles(dir, mut v)
     verify_validation("particles", dir, mut v)
     verify_window("particles", mut v)
+    verify_crates(dir, mut v)
+    verify_validation("crates", dir, mut v)
+    verify_window("crates", mut v)
     v.ok = v.checks.len() > 0
     for c in v.checks { if !c.ok { v.ok = false } }
     v
@@ -102,7 +105,7 @@ pub fn verify(dir: str) -> Verify needs { pulse.gpu.Host, pulse.platform.System,
 
 fn Verify.add(mut v: Verify, name: str, ok: bool, detail: str, evidence: Option<str> = .None) { v.checks.push(Check { name: name.clone(), ok, detail: detail.clone(), evidence: evidence.clone() }) }
 
-priv fn verify_triangle(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+priv fn verify_triangle(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let shot = try { shoot_app<triangle.Triangle>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.pixels", false, message) }
     v.adapter = .Some(shot.adapter.clone())
     let wrong = failures(shot, triangle_probes())
@@ -210,7 +213,7 @@ priv fn cube_failures(shot: Shot, state: cube.Cube) -> Vec<str> {
     out
 }
 
-priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<Shot> needs { pulse.gpu.Host, std.sys.Fs } {
+priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<Shot> needs { Machine, std.sys.Fs } {
     let shot = try { shoot_app<cube.Cube>(tick, width, height)? } catch { pulse.gpu.Error { message, .. } => {
         v.add(name, false, message)
         return .None
@@ -222,7 +225,7 @@ priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut 
     .Some(shot)
 }
 
-priv fn verify_cube(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+priv fn verify_cube(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let .Some(first) = cube_check("cube.tick0", 0, 800, 600, dir, mut v) else { return }
     let .Some(later) = cube_check("cube.tick60", 60, 800, 600, dir, mut v) else { return }
     v.add("cube.turns", first.pixels != later.pixels, if first.pixels != later.pixels { "the pictures at tick 0 and tick 60 differ" } else { "the pictures at tick 0 and tick 60 are the same" })
@@ -258,7 +261,7 @@ priv fn overlap_frame(near_first: bool, depth: bool) -> pulse.Frame {
 }
 
 /// Depth, not the order of the draws, must decide what is seen where two things overlap.
-priv fn verify_occlusion(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+priv fn verify_occlusion(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let name = "cube.occlusion"
     let meshes: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [NEAR; 6]), pulse.Mesh.cube(1.5, [FAR; 6])]
     let a = try { shoot(meshes, [], overlap_frame(true, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
@@ -312,7 +315,7 @@ priv fn verify_validation(demo: str, dir: str, mut v: Verify) needs { std.sys.Pr
 }
 
 /// Shows an example in a window, resizes it on the way and closes it.
-priv fn verify_window(demo: str, mut v: Verify) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn verify_window(demo: str, mut v: Verify) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let name = "$demo.window"
     if std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
         return v.skipped.push(Skipped { name, reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (just verify runs on a virtual one)" })

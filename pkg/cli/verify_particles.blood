@@ -41,7 +41,7 @@ priv fn night_failures(shot: Shot) -> Vec<str> {
     out
 }
 
-priv fn night(tick: u64, first: pulse.Input) -> Shot needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
+priv fn night(tick: u64, first: pulse.Input) -> Shot needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
 
 /// A frame with squares of the particle shader in front of a camera at z = 5, and maybe a cube before them.
 priv fn sprite_frame(squares: [(math.Vec3, f32, math.Vec3)], cube_at: Option<math.Vec3>, depth: bool) -> pulse.Frame {
@@ -58,7 +58,7 @@ priv const SECOND_LIGHT: math.Vec3 = math.Vec3 { x: 0.1, y: 0.2, z: 0.3 }
 priv const BLOCK: math.Vec3 = math.Vec3 { x: 0.3, y: 0.02, z: 0.02 }
 
 /// Two lights in one place must add up, in linear light; and a solid in front must hide them.
-priv fn verify_sprites(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs } {
+priv fn verify_sprites(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let name = "particles.blending"
     let block: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [BLOCK; 6])]
     let one = try { shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
@@ -80,7 +80,7 @@ priv fn verify_sprites(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.
     v.add("particles.depth_negative_control", !near(lit, want, 2) && lit[2].to_u32() > middle[2].to_u32() + 40, "with the depth test off the light shines through the cube: the middle is (${lit[0]}, ${lit[1]}, ${lit[2]})", save(through, "$dir/particles-no-depth.png"))
 }
 
-priv fn verify_particles(dir: str, mut v: Verify) needs { pulse.gpu.Host, std.sys.Fs, std.sys.Clock } {
+priv fn verify_particles(dir: str, mut v: Verify) needs { Machine, std.sys.Fs, std.sys.Clock } {
     let still = pulse.Input {}
     let shot = try { night(240, still)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.pixels", false, message) }
     let wrong = night_failures(shot)

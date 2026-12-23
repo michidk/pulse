@@ -27,11 +27,14 @@ slow and not ours to fix.
 
 ## Rules
 
-- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe` and the GPU services.
+- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe`, the GPU services and `pulse.physics.Engine`.
 - An example implements `pulse.App` and depends on `pulse` and `math` alone. To add one, add its package under
   `examples/`, its name to `DEMOS`, `shoot_demo`, `systems_of` (and `asset_of` if it loads a GLB file) in
   `pkg/cli/capture.blood` and to `run_demo` in `pkg/cli/run.blood`, its checks to `pkg/cli/verify*.blood` with a
   negative control, and its picture to `just screenshots` and the README.
+- An example with rigid bodies returns them from `App.bodies` and reads `step.poses`; it never depends on
+  `pulse.physics`. The Rust side is `pkg/physics/native`: build it with `just native` (`tools/cargo`), never with a
+  bare `cargo`, and commit `Cargo.lock`.
 - The files in `assets/` are written by `tools/make_assets.py`. Change the script and run `just assets`, then
   `just validate-assets`; never edit a `.glb` by hand or add a model from elsewhere without its license.
 - Never state a benchmark number without the adapter it ran on. `llvmpipe` is a CPU: its numbers are not GPU

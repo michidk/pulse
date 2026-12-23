@@ -1,0 +1,7 @@
+/// The physics example: a wall of crates that a ball knocks over.
+Package {
+    name: "crates"
+    src: "."
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
+    caps: []
+}

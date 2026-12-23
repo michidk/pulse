@@ -194,6 +194,7 @@ impl pulse.App for Show {
     fn new(_scene: pulse.Scene) -> Show { Show.with(COUNT, SEED, .Columns) }
     fn meshes(_a: Show) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, NIGHT)] }
     fn textures(_a: Show) -> Vec<pulse.Texture> { [] }
+    fn bodies(_a: Show) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["preset", "attract", "move"] }
     fn update(mut a: Show, system: str, step: pulse.Step) {
         match system {

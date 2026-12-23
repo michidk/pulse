@@ -12,6 +12,8 @@ Package {
         Dep { name: "cube" }
         Dep { name: "scene" }
         Dep { name: "particles" }
+        Dep { name: "crates" }
+        Dep { name: "pulse.physics", allow_ffi: true }
         Dep { name: "pulse.gltf" }
         Dep { name: "math", source: .Blood }
         Dep { name: "image", source: .Blood }

@@ -8,6 +8,7 @@ impl App for Counter {
     fn new(_scene: Scene) -> Counter { Counter { first: 0, second: 0, order_held: true, turned: 0.0 } }
     fn meshes(_a: Counter) -> Vec<Mesh> { [] }
     fn textures(_a: Counter) -> Vec<Texture> { [] }
+    fn bodies(_a: Counter) -> Vec<Body> { [] }
     fn systems() -> Vec<str> { ["first", "second"] }
     fn update(mut a: Counter, system: str, step: Step) {
         if system == "first" {
@@ -119,4 +120,22 @@ test "a lens sees along its entity's -Z and a sun shines along its entity's -Z" 
     let middle = frame.camera.project(math.Vec3.ZERO, 100, 100) ?? math.Vec2.ZERO
     assert (middle.x - 50.0).abs() < 0.01 && (middle.y - 50.0).abs() < 0.01
     assert frame.light.direction.distance(math.Vec3.new(0.0, -1.0, 0.0)) < 0.0001
+}
+
+test "every triangle of the sphere with an area is counter-clockwise seen from outside" {
+    let m = Mesh.sphere(2.0, math.Vec3.ONE, 6)
+    assert m.indices.len() == 6 * 12 * 6
+    let faces: u32 = 0
+    for t in 0..m.indices.len() / 3 {
+        let a = m.vertices[m.indices[t * 3].to_u64()]
+        let b = m.vertices[m.indices[t * 3 + 1].to_u64()]
+        let c = m.vertices[m.indices[t * 3 + 2].to_u64()]
+        assert (a.position.length() - 2.0).abs() < 0.0001 && (a.normal.length() - 1.0).abs() < 0.0001
+        let facing = b.position.sub(a.position).cross(c.position.sub(a.position))
+        // At the poles one side of a face has no length.
+        if facing.length() < 0.000001 { continue }
+        faces += 1
+        assert facing.dot(a.position.add(b.position).add(c.position)) > 0.0
+    }
+    assert faces == 6 * 12 * 2 - 24
 }

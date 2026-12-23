@@ -10,6 +10,7 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 | M2 rotating cube | done, with the gaps listed below | `just capture cube --tick 60`, `just run cube` |
 | M3 glTF scene | done, with the gaps listed below | `just capture scene`, `just run scene`, `just inspect assets/demo.glb` |
 | M4 particles | done, with the gaps listed below | `just capture particles --tick 240`, `just run particles`, `just bench` |
+| Physics (Rapier) | done, with the gaps listed below | `just capture crates --tick 45`, `just run crates` |
 
 ## Pins
 
@@ -17,6 +18,7 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 |---|---|
 | Blood | 0.0.19 (`#5e13f0cd`, store vintage `#c0ae8ad1`); binary sha256 `64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d` |
 | bgpu | `2132429858ed1240686f644073edb432190070f1`, submodule at `third_party/bgpu` |
+| Rapier | `rapier3d` 0.36.1 with `enhanced-determinism`, and its dependencies as pinned in `pkg/physics/native/Cargo.lock`; built with Rust 1.100.1 |
 | Blood `image` package | from Blood v0.0.19, pinned in `package.lock` |
 | Container | `ubuntu:24.04` with clang-18, lld-18, libvulkan1, mesa-vulkan-drivers, vulkan-validationlayers, xvfb |
 | Vulkan driver | llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2), software |
@@ -59,8 +61,11 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M4: pause, step, fixed-seed reset, presets | `just test` (`examples/particles/particles_tests.blood`) | pass |
 | M4: the benchmark runs and agrees with itself | `particles.bench`; `just bench --counts 1000,10000,100000 --seed 17 --json` | pass: exit 0, `layouts_equal: true`, six runs, raw CSV written |
 | M4: validation and window | `particles.validation`, `particles.window` | pass |
-| Unit tests | `just test` | 30 of 30 pass |
-| Acceptance checks | `just verify` | 38 pass, 0 skipped |
+| Physics: bodies fall, rest and repeat | `just test` (`pkg/physics`) | pass: a crate dropped from 2 m rests at a height of 0.5; the same bodies and steps give bit-equal poses |
+| Physics: Rapier's poses reach the pixels | `crates.poses`, `crates.poses_negative_control` | pass: five crates show their colors where Rapier has them at ticks 0, 20 and 240; the picture at tick 240 fails all 5 checks of the poses at tick 0 |
+| Physics: the demo | `crates.pixels`, `crates.validation`, `crates.window` | pass: the ball moves crates by more than 0.3 m, the picture is the same twice, 22 draws for 22 bodies |
+| Unit tests | `just test` | 34 of 34 pass |
+| Acceptance checks | `just verify` | 43 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
 
 The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `build/verify`.
@@ -113,6 +118,11 @@ What these numbers are, and are not:
 - **Frame intervals on a display.** The benchmark draws off screen; presentation and vertical sync were not timed.
 - **Light keys.** `J`, `L`, `I`, `K` feed the same `Input.light` the checks use, but no key was pressed.
 - **Large scenes.** One uniform buffer and bind group per draw; nothing was measured.
+- **Physics beyond boxes and balls.** Only fixed and dynamic boxes and balls exist: no joints, meshes, queries,
+  collision events, sleeping control, or bodies added or removed after tick 0.
+- **Physics across machines.** Poses are bit-equal between runs in this container. Rapier's `enhanced-determinism`
+  promises the same across platforms; that was not tried.
+- **Physics speed.** Nothing was timed.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
 
 ## Known issues
@@ -122,13 +132,15 @@ What these numbers are, and are not:
 - `xvfb-run` hangs as the first process of a container; `tools/bl` passes `--init` for that reason.
 - Docker's own storage can be small. `tools/bl` keeps the container's `/tmp` on the mounted disk and drops the build
   cache after building the image.
+- Cargo's own cache directory cannot be used from the Rust container, so `tools/cargo` keeps its target directory in
+  `../.blood-home/cargo-target`. The Rust image (2.2 GB) is never pulled unless `PULSE_PULL=1` is set.
 - A first release build of bgpu takes about two minutes and needs several GiB of memory.
 
 ## Next
 
-The four milestones are done. What would make the claims stronger, most useful first:
+The four milestones and the physics integration are done. What would make the claims stronger, most useful first:
 
 1. Run `just verify` and `just bench` on a hardware Vulkan GPU, and on a real display.
 2. Load glTF files from other tools (Blender, the Khronos sample assets) and add tests for the refusals no test runs.
 3. Wire timestamp queries so that the benchmark reports time on the GPU.
-4. Integrate a physics engine.
+4. Physics: collision events and bodies that come and go, when a demo needs them.

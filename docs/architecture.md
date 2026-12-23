@@ -8,6 +8,7 @@ them.
 |---|---|---|---|
 | `pulse` | `pkg/pulse` | What an application is written against: the data that describes a frame, meshes, textures, scenes, cameras, the entity world, named systems and fixed-step ticks | nothing |
 | `pulse.gltf` | `pkg/gltf` | Reads a `.glb` file into a `pulse.Scene` | `pulse` |
+| `pulse.physics` | `pkg/physics` | Rigid bodies: a Rapier world behind five C functions (`native/`, Rust), from `pulse.Body` values to one pose per body | `pulse` |
 | `pulse.gpu` | `pkg/gpu` | Adapter selection, opaque handles, targets, pipelines, command recording, submission, readback, window surfaces and presentation | bgpu |
 | `pulse.platform` | `pkg/platform` | The optional window and its input; hands a surface source to `pulse.gpu` | `pulse.gpu`, bgpu-window |
 | `pulse.render` | `pkg/render` | Turns a `pulse.Frame` into `pulse.gpu` calls and keeps what frames share, such as pipelines | `pulse`, `pulse.gpu` |
@@ -19,6 +20,7 @@ examples/*  ──►  pulse (frame data)  ◄──  pulse.render  ──►  p
                                                                  ▲
                                           pulse.platform  ───────┘
 pulse.gltf  ──►  pulse (scene data)
+pulse.physics  ──►  pulse (bodies)  ──►  Rapier (Rust static library)
 pulse.cli (native host) links all of it, reads the files and runs the examples
 ```
 
@@ -36,6 +38,10 @@ control in `pulse verify`) without touching the example.
   and cannot call C themselves.
 - **Examples hold no rights.** An example package has no `ffi` field and `caps: []`. It cannot open files, read the
   environment or reach the driver, only describe frames. `pulse run` and `pulse capture` run it.
+- **Physics belongs to the host.** An example lists its bodies as data (`App.bodies`). The host builds the Rapier
+  world, steps it before the systems of each tick and passes the poses in `Step.poses`, in the order of the bodies. So
+  an example needs no right to call Rapier, and a reset builds the world again from the same list. Rapier's types stay
+  inside `pkg/physics/native`; the Blood side sees a handle and arrays of `f32`.
 - **Capabilities are listed.** Every `package.blood` states its `caps`. `pulse.gpu` has `.Env` only because bgpu's
   types read the `WGPU_*` variables.
 

@@ -9,12 +9,16 @@ pulse := "build/pulse"
 default:
     @just --list
 
+# Build the Rapier shim (Rust) as a static library. Runs in the rust:1.100.1-bookworm image; PULSE_PULL=1 pulls it.
+native:
+    tools/cargo build --release
+
 # Build the `pulse` binary.
-build:
+build: native
     {{bl}} blood build pulse.cli.main -o {{pulse}} --release
 
 # Unit tests. One needs a Vulkan driver, which the container has.
-test:
+test: native
     {{bl}} blood test pkg examples
 
 # Type check and lint: both must be clean before a change is done.
@@ -64,6 +68,7 @@ screenshots: build
     {{bl}} {{pulse}} capture cube --tick 60 --out docs/screenshots/cube.png
     {{bl}} {{pulse}} capture scene --out docs/screenshots/scene.png
     {{bl}} {{pulse}} capture particles --tick 240 --out docs/screenshots/particles.png
+    {{bl}} {{pulse}} capture crates --tick 45 --out docs/screenshots/crates.png
 
 # Everything a change must pass.
 all: check test verify

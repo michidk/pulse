@@ -1,0 +1,19 @@
+[package]
+name = "pulse_physics"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "The C functions through which Pulse calls the Rapier physics engine."
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+# Bit-for-bit the same results on every machine, which Pulse's fixed ticks and pixel checks rely on.
+rapier3d = { version = "0.36.1", features = ["enhanced-determinism"] }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1

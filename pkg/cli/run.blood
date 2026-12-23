@@ -41,7 +41,7 @@ namespace pulse.cli
 }
 
 /// Runs an example by name. `asset` replaces the GLB file it loads.
-pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
     let scene = try { read_scene(asset ?? asset_of(demo))? } catch { AssetError { message } => {
         let r = Run.new(demo, o)
         r.error = .Some(message)
@@ -52,6 +52,7 @@ pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run nee
         "cube" => run_app<cube.Cube>(demo, o, scene),
         "scene" => run_app<scene.Viewer>(demo, o, scene),
         "particles" => run_app<particles.Show>(demo, o, scene),
+        "crates" => run_app<crates.Pile>(demo, o, scene),
         _ => {
             let r = Run.new(demo, o)
             r.error = .Some("no example is called '$demo'; there is: $DEMOS")
@@ -67,7 +68,7 @@ priv fn Run.new(demo: str, o: RunOptions) -> Run {
     }
 }
 
-pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Run needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Run needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
     let result = Run.new(demo, o)
     let window = try { pulse.platform.Window.open("Pulse: $demo", o.width, o.height)? } catch { pulse.platform.Error { message } => {
         result.error = .Some("no window: $message")
@@ -80,7 +81,7 @@ pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Ru
 }
 
 /// Opens the GPU for the window, shows the example and closes the GPU again.
-priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let (gpu, surface) = pulse.gpu.Gpu.open_window(window.source(), o.width, o.height, pulse.gpu.Options { validation: o.validation })?
     result.adapter = .Some(gpu.report())
     try { show<A>(o, scene, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
@@ -106,10 +107,11 @@ priv fn Held.light(h: Held) -> math.Vec2 { math.Vec2.new(pull(h.light_right, h.l
 /// At most this many ticks are computed for one frame, so a stall does not turn into a long freeze.
 priv const MAX_TICKS_PER_FRAME: u64 = 5
 
-priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { pulse.gpu.Host, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(surface.format)
-    let sim: pulse.Sim<A> = pulse.Sim.new(scene)
-    renderer.upload(gpu, sim.app.meshes(), sim.app.textures())?
+    let stage: Stage<A> = Stage.new(scene)
+    defer stage.close()
+    renderer.upload(gpu, stage.sim.app.meshes(), stage.sim.app.textures())?
     let held = Held {}
     let pointer: Option<math.Vec2> = .None
     // The number key that was pressed since the last tick, and the last one at all: a reset keeps that choice.
@@ -128,14 +130,14 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                 .Key { key, pressed } => match key {
                     .Escape => if pressed {
                         result.ended_by = "escape"
-                        result.tick = sim.tick
+                        result.tick = stage.sim.tick
                         return
                     },
-                    .Space => if pressed { sim.paused = !sim.paused },
+                    .Space => if pressed { stage.sim.paused = !stage.sim.paused },
                     .Char(c) => {
-                        if pressed && c == 'N' { sim.step() }
+                        if pressed && c == 'N' { stage.step() }
                         if pressed && c == 'R' {
-                            sim.reset()
+                            stage.reset()
                             choice = chosen
                         }
                         if pressed && c >= '1' && c <= '9' {
@@ -156,7 +158,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                 _ => (),
             }
         }
-        result.tick = sim.tick
+        result.tick = stage.sim.tick
         if o.frames > 0 && result.presented + result.skipped >= o.frames {
             result.ended_by = "frames"
             return
@@ -167,23 +169,23 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         }
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
         let input = pulse.Input { orbit: held.orbit(), light: held.light(), choice, pointer }
-        if !sim.paused { choice = .None }
+        if !stage.sim.paused { choice = .None }
         if o.frames > 0 {
-            sim.advance(input)
+            stage.advance(input)
         } else {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { sim.advance(input) }
+            for _ in 0..due { stage.advance(input) }
         }
         if surface.is_empty() {
             result.skipped += 1
             std.sys.Clock.sleep(std.time.millis(10))
             continue
         }
-        let frame = sim.app.frame(aspect_of(surface.width(), surface.height()))
+        let frame = stage.sim.app.frame(aspect_of(surface.width(), surface.height()))
         renderer.prepare(gpu, frame)?
         let picture = try { surface.acquire(gpu)? } catch { why => {
             if why is .Lost {
@@ -202,5 +204,5 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         gpu.check()?
         result.presented += 1
     }
-    result.tick = sim.tick
+    result.tick = stage.sim.tick
 }

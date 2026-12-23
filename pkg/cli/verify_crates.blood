@@ -1,0 +1,87 @@
+/// The acceptance checks of the physics example: bodies that Rapier moved must be drawn where it put them.
+namespace pulse.cli
+
+/// The colors of five test crates, in linear light.
+priv const TINTS: [math.Vec3; 5] = [
+    math.Vec3 { x: 0.9, y: 0.1, z: 0.1 }, math.Vec3 { x: 0.1, y: 0.8, z: 0.1 }, math.Vec3 { x: 0.1, y: 0.2, z: 0.9 }, math.Vec3 { x: 0.9, y: 0.8, z: 0.1 }, math.Vec3 { x: 0.8, y: 0.1, z: 0.8 },
+]
+
+/// The ground, then five crates of one meter side by side in the air, each higher than the one before.
+priv fn row() -> Vec<pulse.Body> {
+    let out: Vec<pulse.Body> = [pulse.Body { shape: .Box { half: math.Vec3.new(10.0, 0.5, 10.0) }, position: math.Vec3.new(0.0, -0.5, 0.0), dynamic: false }]
+    for i in 0..5 { out.push(pulse.Body { shape: .Box { half: math.Vec3.splat(0.5) }, position: math.Vec3.new((i.to_f32() - 2.0) * 2.0, 2.0 + i.to_f32() * 0.5, 0.0), restitution: 0.0 }) }
+    out
+}
+
+priv fn row_camera() -> pulse.Camera { pulse.Camera.perspective(math.Vec3.new(0.0, 2.0, 14.0), math.Vec3.new(0.0, 2.0, 0.0), 0.7853982, aspect_of(800, 600)) }
+
+/// The crates of the row, drawn unlit in their colors where `poses` has them. The ground is not drawn.
+priv fn row_frame(poses: [math.Mat4]) -> pulse.Frame {
+    let frame = pulse.Frame { clear: cube.BACKGROUND, camera: row_camera() }
+    for i in 0..5 { frame.draws.push(pulse.Draw { material: pulse.Material { shader: cube.SHADER }, mesh: .Some(pulse.MeshId { index: i.to_u32() }), transform: poses[i + 1] }) }
+    frame
+}
+
+/// What is wrong with a picture of the row if the crates are where `poses` says: each must show its color at its
+/// middle.
+priv fn row_failures(shot: Shot, poses: [math.Mat4]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..5 {
+        let .Some(p) = row_camera().project(poses[i + 1].transform_point3(math.Vec3.ZERO), shot.width, shot.height) else { continue }
+        let c = shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
+        let want = srgb_of(TINTS[i])
+        if !near(c, want, 3) { out.push("crate $i at (${p.x.to_u64()}, ${p.y.to_u64()}) is (${c[0]}, ${c[1]}, ${c[2]}), not (${want[0]}, ${want[1]}, ${want[2]})") }
+    }
+    out
+}
+
+/// How far the middle of a body is from where another list has it.
+priv fn moved(a: math.Mat4, b: math.Mat4) -> f32 { a.transform_point3(math.Vec3.ZERO).distance(b.transform_point3(math.Vec3.ZERO)) }
+
+priv fn verify_crates(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+    // Poses from Rapier, through the renderer, to pixels: at the start, in the air and at rest.
+    let name = "crates.poses"
+    let meshes: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [TINTS[i]; 6]) for i in 0..5]
+    let start = poses_at(row(), 0)
+    let wrong: Vec<str> = []
+    let resting = start.clone()
+    let last: Option<Shot> = .None
+    for until in [0u64, 20, 240] {
+        let poses = poses_at(row(), until)
+        let shot = try { shoot(meshes, [], row_frame(poses), 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+        for w in row_failures(shot, poses) { wrong.push("tick $until: $w") }
+        resting = poses
+        last = .Some(shot)
+    }
+    let .Some(final) = last else { return }
+    for i in 1..6 {
+        let y = resting[i].transform_point3(math.Vec3.ZERO).y
+        if (y - 0.5).abs() > 0.01 { wrong.push("crate ${i - 1} rests at a height of $y, not 0.5") }
+    }
+    v.add(name, wrong.is_empty(), if wrong.is_empty() { "five crates dropped from 2 to 4 meters show their colors where Rapier has them at ticks 0, 20 and 240, and rest on the ground at a height of 0.5" } else { std.text.join(wrong, "; ") }, save(final, "$dir/crates-row.png"))
+
+    // The picture of the crates at rest must fail when held against where they started.
+    let caught = row_failures(final, start)
+    v.add("crates.poses_negative_control", caught.len() == 5, if caught.len() == 5 { "the picture at tick 240 fails all 5 checks of the poses at tick 0" } else { "the picture at tick 240 fails ${caught.len()} checks of the poses at tick 0, not 5" })
+
+    // The example itself: the ball must knock the wall over, the same way each time.
+    let name = "crates.pixels"
+    let before = try { shoot_app<crates.Pile>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let after = try { shoot_app<crates.Pile>(150, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let again = try { shoot_app<crates.Pile>(150, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let bodies = crates.bodies()
+    let (then, now) = (poses_at(bodies, 0), poses_at(bodies, 150))
+    let knocked: u64 = 0
+    for i in 1..bodies.len() - 1 { if moved(then[i], now[i]) > 0.3 { knocked += 1 } }
+    let ok = knocked >= 5 && after.pixels != before.pixels && after.pixels == again.pixels && after.draws.to_u64() == bodies.len() && moved(then[0], now[0]) == 0.0
+    v.add(name, ok, "by tick 150 the ball has moved $knocked of ${bodies.len() - 2} crates by more than 0.3 m; the picture differs from tick 0 and is the same twice; ${after.draws} draws for ${bodies.len()} bodies", save(after, "$dir/crates.png"))
+}
+
+/// Where the bodies are after exactly `ticks` steps.
+priv fn poses_at(bodies: [pulse.Body], ticks: u64) -> Vec<math.Mat4> needs { pulse.physics.Engine } {
+    let world = pulse.physics.World.of(bodies)
+    for _ in 0..ticks { world.step() }
+    let poses = world.poses()
+    world.close()
+    poses
+}

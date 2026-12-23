@@ -1,3 +1,5 @@
 /build/
 /.blood/
 *.rgba
+/pkg/physics/native/lib/
+/pkg/physics/native/target/

@@ -60,3 +60,25 @@ pub fn Mesh.cube(half: f32, colors: [math.Vec3; 6]) -> Mesh {
     m.add_quad([v(h, -h, -h), v(-h, -h, -h), v(-h, h, -h), v(h, h, -h)], math.Vec3.Z.neg(), colors[5])
     m
 }
+
+/// A ball around the origin, in one color: `rings` bands from pole to pole, each of `2 * rings` faces.
+pub fn Mesh.sphere(radius: f32, color: math.Vec3, rings: u32 = 12) -> Mesh {
+    let m = Mesh { name: "sphere", vertices: [], indices: [] }
+    let around = rings * 2
+    for r in 0..rings + 1 {
+        let down = 3.1415927 * r.to_f32() / rings.to_f32()
+        for a in 0..around + 1 {
+            let turn = 6.2831855 * a.to_f32() / around.to_f32()
+            let normal = math.Vec3.new(std.f32.sin(down) * std.f32.cos(turn), std.f32.cos(down), std.f32.sin(down) * std.f32.sin(turn))
+            m.vertices.push(Vertex { position: normal.scale(radius), normal, uv: math.Vec2.new(a.to_f32() / around.to_f32(), r.to_f32() / rings.to_f32()), color })
+        }
+    }
+    for r in 0..rings {
+        for a in 0..around {
+            let top = r * (around + 1) + a
+            let below = top + around + 1
+            for i in [top, top + 1, below, top + 1, below + 1, below] { m.indices.push(i) }
+        }
+    }
+    m
+}

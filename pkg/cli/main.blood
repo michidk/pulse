@@ -10,7 +10,7 @@ pub const VERSION: str = "0.1.0"
 pub const SCHEMA_VERSION: u64 = 1
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, std.Log.Null } { run(std.os.args()) } }
+    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null } { run(std.os.args()) } }
 }
 
 priv const USAGE: str = "usage: pulse doctor [--json]
@@ -19,9 +19,9 @@ priv const USAGE: str = "usage: pulse doctor [--json]
        pulse inspect scene --asset FILE.glb [--json]
        pulse bench particles [--counts N,N,...] [--seed N] [--frames N] [--out DIR] [--json]
        pulse verify [--out DIR] [--json]
-examples: triangle, cube, scene, particles. --orbit, --light, --pointer (0 to 1 from the top left) and --preset (a number key) are the input of the first tick, so they need --tick 1 or more."
+examples: triangle, cube, scene, particles, crates. --orbit, --light, --pointer (0 to 1 from the top left) and --preset (a number key) are the input of the first tick, so they need --tick 1 or more."
 
-priv fn run(args: [str]) -> u8 needs { pulse.gpu.Host, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let a = try { Args.parse(args)? } catch { Usage { message } => {
         std.sys.Stdio.eprintln("pulse: $message\n$USAGE")
         return 2
@@ -209,7 +209,7 @@ pub fn Args.parse(args: [str]) -> Args fails { Usage } {
     pub wayland_display: Option<str>
 }
 
-pub fn doctor() -> Doctor needs { pulse.gpu.Host, std.sys.Env } {
+pub fn doctor() -> Doctor needs { Machine, std.sys.Env } {
     let found = try pulse.gpu.probe()
     let (adapter, error): (Option<pulse.gpu.AdapterReport>, Option<str>) = match found { .Ok(a) => (.Some(a), .None), .Err(e) => (.None, .Some(e.message)) }
     Doctor {

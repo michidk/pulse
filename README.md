@@ -26,7 +26,7 @@ Pulse is a Vulkan-first 3D game engine written in Blood, drawing through [bgpu](
 - **Vulkan only.** Pulse asks for a Vulkan adapter and refuses any other backend.
 - **Small layers.** One package knows bgpu, one binary holds the native rights, and gameplay code can reach neither.
 
-The engine was built example by example: a triangle, a rotating cube, a glTF scene and particles. Each one is a demo, a set of checks and a lesson in one part of the engine. [STATUS.md](STATUS.md) lists each check and the command that shows it.
+The engine was built example by example: a triangle, a rotating cube, a glTF scene, particles and rigid bodies. Each one is a demo, a set of checks and a lesson in one part of the engine. [STATUS.md](STATUS.md) lists each check and the command that shows it.
 
 ## Demos
 
@@ -44,11 +44,17 @@ Each milestone is a demo you can run, and each picture here is a frame Pulse dre
 | `just capture scene` · [source](examples/scene) | `just capture particles --tick 240` · [source](examples/particles) |
 | A [GLB file](assets) read from disk: a tree of nodes, shared meshes, textures and one far light. | 10,000 particles simulated on the CPU, drawn in one instanced call and added as light. The pointer pulls them. |
 
+| Crates |
+|---|
+| <img src="docs/screenshots/crates.png" alt="A white ball breaking through a wall of orange crates, which tumble away over a dark ground" width="400"> |
+| `just capture crates --tick 45` · [source](examples/crates) |
+| Rigid bodies stepped by [Rapier](https://rapier.rs): a ball thrown at a wall of 20 crates. The example only lists the bodies. |
+
 In a window (`just run particles`): Space pauses, `N` steps one tick, `R` resets, the arrows turn the camera, `J` `L` `I` `K` turn the light, `1` `2` `3` choose 1,000, 10,000 or 100,000 particles, the pointer pulls them, Escape quits. Each example uses the keys it has a use for. `just run scene --asset your.glb` shows another file, if it stays within [what Pulse reads](docs/architecture.md#gltf).
 
 ## Try it
 
-You need Docker, [just](https://github.com/casey/just) and a [Blood 0.0.19](https://github.com/anomalyco/blood#get-started) toolchain. Every recipe runs in a container that has Clang, the Vulkan loader, lavapipe, the validation layers and a virtual display.
+You need Docker, [just](https://github.com/casey/just) and a [Blood 0.0.19](https://github.com/anomalyco/blood#get-started) toolchain. Every recipe runs in a container that has Clang, the Vulkan loader, lavapipe, the validation layers and a virtual display. The physics library is Rust and builds in the `rust:1.100.1-bookworm` image: the first `just build` needs `PULSE_PULL=1` to pull it (about 2 GB).
 
 ```sh
 git clone --recurse-submodules https://github.com/michidk/pulse && cd pulse
@@ -124,13 +130,14 @@ Milliseconds, 120 frames after 10 of warmup, 800 × 600 off screen, seed 17. **T
 |---|---|---|
 | `pulse` | [`pkg/pulse`](pkg/pulse) | What an example is written against: meshes, textures, scenes, a small entity world, cameras, frames as plain data with meshes and instanced squares, and state that advances in fixed steps through named systems. No GPU, no files, no rights. |
 | `pulse.gltf` | [`pkg/gltf`](pkg/gltf) | Reads a `.glb` file into a `pulse.Scene`, and says why when it cannot. Written in Blood; knows nothing of the GPU. |
+| `pulse.physics` | [`pkg/physics`](pkg/physics) | Rigid bodies with [Rapier](https://rapier.rs), through a small Rust library in `pkg/physics/native`. Takes `pulse.Body` values, gives back a pose per body each tick. |
 | `pulse.render` | [`pkg/render`](pkg/render) | Draws a frame with `pulse.gpu`. The same code draws off screen and in a window. |
 | `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |
 | `pulse.platform` | [`pkg/platform`](pkg/platform) | The optional window and its input, on X11 or Wayland. |
 | `pulse.cli` | [`pkg/cli`](pkg/cli) | The `pulse` command and the native host: the one place that provides the driver to the rest of the program. |
 | examples | [`examples`](examples) | One package per demo, depending on `pulse` alone. |
 
-bgpu is a git submodule in `third_party/bgpu`, pinned to one revision. [docs/architecture.md](docs/architecture.md) explains the layers, the rules the compiler enforces and the decisions behind them.
+bgpu is a git submodule in `third_party/bgpu`, pinned to one revision. Rapier is a Rust crate, pinned in `pkg/physics/native/Cargo.lock`; `just native` builds it in a Rust container. [docs/architecture.md](docs/architecture.md) explains the layers, the rules the compiler enforces and the decisions behind them.
 
 ## Development
 

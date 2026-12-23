@@ -1,0 +1,95 @@
+/// A wall of crates on the ground, and a heavy ball thrown at it. The example only says what the bodies are; the
+/// host steps the physics engine and hands back where each body is.
+namespace crates
+
+/// The lit shader of the scene example.
+pub const SHADER: str = "examples/scene/scene.wgsl"
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.02, g: 0.03, b: 0.06 }
+
+/// The wall: this many crates side by side and on top of each other, each with sides of twice `HALF`.
+pub const COLUMNS: u32 = 5
+pub const ROWS: u32 = 4
+pub const HALF: f32 = 0.4
+pub const BALL: f32 = 0.6
+
+priv const GROUND_COLOR: math.Vec4 = math.Vec4 { x: 0.05, y: 0.065, z: 0.1, w: 1.0 }
+priv const BALL_COLOR: math.Vec4 = math.Vec4 { x: 0.85, y: 0.87, z: 0.92, w: 1.0 }
+
+/// The bodies at tick 0: the ground first, then the crates row by row from the bottom, then the ball.
+pub fn bodies() -> Vec<pulse.Body> {
+    let out: Vec<pulse.Body> = [pulse.Body { shape: .Box { half: math.Vec3.new(9.0, 0.5, 9.0) }, position: math.Vec3.new(0.0, -0.5, 0.0), dynamic: false }]
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            // Each row is shifted by half a crate, like bricks.
+            let x = (column.to_f32() - (COLUMNS - 1).to_f32() / 2.0 + if row % 2 == 1 { 0.5 } else { 0.0 }) * (HALF * 2.0 + 0.01)
+            out.push(pulse.Body { shape: .Box { half: math.Vec3.splat(HALF) }, position: math.Vec3.new(x, HALF + row.to_f32() * HALF * 2.0, 0.0), restitution: 0.05 })
+        }
+    }
+    out.push(pulse.Body { shape: .Ball { radius: BALL }, position: math.Vec3.new(0.3, 1.4, 7.0), velocity: math.Vec3.new(0.0, 1.5, -14.0), density: 8.0, restitution: 0.3 })
+    out
+}
+
+/// The size a body's mesh is drawn at: the unit cube and the unit sphere are scaled to it.
+priv fn size_of(b: pulse.Body) -> math.Vec3 { match b.shape { .Box { half } => half, .Ball { radius } => math.Vec3.splat(radius) } }
+
+/// Warm colors for the crates, a little different for each.
+priv fn crate_color(i: u64) -> math.Vec4 {
+    let t = (i * 7 % 10).to_f32() / 10.0
+    math.Vec4.new(0.7 - 0.3 * t, 0.16 + 0.14 * t, 0.03, 1.0)
+}
+
+pub struct Pile {
+    pub world: pulse.World
+    pub bodies: Vec<pulse.Body>
+    /// The entity of each body, in the order of `bodies`.
+    pub entities: Vec<pulse.Entity>
+    pub camera: pulse.Entity
+    pub orbit: pulse.Orbit
+}
+
+/// Puts each entity where the physics engine has its body.
+priv fn place(mut p: Pile, step: pulse.Step) {
+    for i in 0..std.num.min(step.poses.len(), p.entities.len()) {
+        p.world.locals[p.entities[i].index.to_u64()] = step.poses[i].mul(math.Mat4.from_scale(size_of(p.bodies[i])))
+    }
+}
+
+priv fn orbit(mut p: Pile, step: pulse.Step) {
+    p.orbit.turn(step.input.orbit.x, step.input.orbit.y)
+    p.world.locals[p.camera.index.to_u64()] = p.orbit.pose()
+}
+
+impl pulse.App for Pile {
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> Pile {
+        let world = pulse.World { ambient: math.Vec3.new(0.25, 0.27, 0.33), clear: BACKGROUND }
+        let all = bodies()
+        let entities: Vec<pulse.Entity> = []
+        for i in 0..all.len() {
+            let b = all[i]
+            let e = world.spawn("body $i", math.Mat4.from_rotation_translation(b.rotation, b.position).mul(math.Mat4.from_scale(size_of(b))))
+            let ball = b.shape is .Ball { .. }
+            let color = if i == 0 { GROUND_COLOR } else if ball { BALL_COLOR } else { crate_color(i) }
+            world.instances.push(pulse.MeshInstance { entity: e, mesh: pulse.MeshId { index: if ball { 1 } else { 0 } }, material: pulse.Material { shader: SHADER, base_color: color, texture: .Some(pulse.TextureId { index: 0 }) } })
+            entities.push(e)
+        }
+        let orbit = pulse.Orbit { target: math.Vec3.new(0.0, 1.2, 0.0), yaw: 0.75, pitch: 0.28, distance: 10.0 }
+        let camera = world.spawn("camera", orbit.pose())
+        world.lenses.push(pulse.Lens { entity: camera })
+        let sun = world.spawn("sun", math.Mat4.from_rotation_y(0.5).mul(math.Mat4.from_rotation_x(-0.9)))
+        world.suns.push(pulse.Sun { entity: sun })
+        Pile { world, bodies: all, entities, camera, orbit }
+    }
+    fn meshes(_a: Pile) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, [math.Vec3.ONE; 6]), pulse.Mesh.sphere(1.0, math.Vec3.ONE)] }
+    fn textures(_a: Pile) -> Vec<pulse.Texture> { [pulse.Texture.solid("white", [255, 255, 255, 255])] }
+    fn bodies(a: Pile) -> Vec<pulse.Body> { a.bodies.clone() }
+    fn systems() -> Vec<str> { ["place", "orbit"] }
+    fn update(mut a: Pile, system: str, step: pulse.Step) {
+        match system {
+            "place" => place(mut a, step),
+            "orbit" => orbit(mut a, step),
+            _ => (),
+        }
+    }
+    fn frame(a: Pile, aspect: f32) -> pulse.Frame { a.world.frame(aspect) }
+}

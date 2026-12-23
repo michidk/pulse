@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs cargo for the one Rust crate of Pulse (pkg/physics/native) inside a Rust container, and copies the static
+# library it builds to pkg/physics/native/lib, where the Blood package links it.
+#   tools/cargo build --release
+# PULSE_RUST_IMAGE: the Rust image (default: rust:1.100.1-bookworm). It is never pulled without PULSE_PULL=1, because a
+# pull of 2 GB can be more than Docker's storage has room for.
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd)
+mount=${PULSE_MOUNT:-$(dirname "$repo")}
+state=${PULSE_STATE:-$mount/.blood-home}
+image=${PULSE_RUST_IMAGE:-rust:1.100.1-bookworm}
+# Under the mounted directory, because that is all a container can reach when Docker runs beside this shell.
+target=${PULSE_CARGO_TARGET:-$state/cargo-target}
+if ! docker image inspect "$image" >/dev/null 2>&1 && [ "${PULSE_PULL:-0}" != 1 ]; then
+  echo "tools/cargo: the image $image is not here; run again with PULSE_PULL=1 to pull it (about 2 GB)" >&2
+  exit 1
+fi
+mkdir -p "$state/cargo" "$target" "$repo/pkg/physics/native/lib"
+docker run --rm -i --init --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
+  -e HOME="$state" -e CARGO_HOME="$state/cargo" -e CARGO_TARGET_DIR="$target" \
+  -v "$mount:$mount" -w "$repo/pkg/physics/native" "$image" cargo "$@"
+lib="$target/release/libpulse_physics.a"
+if [ -f "$lib" ]; then cp "$lib" "$repo/pkg/physics/native/lib/"; fi

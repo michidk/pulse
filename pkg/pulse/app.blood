@@ -17,12 +17,14 @@ pub const TICK_SECONDS: f32 = 0.016666668
 }
 
 /// One step of the simulation.
-@derive(Copy, Eq) pub struct Step {
+pub struct Step {
     /// The tick that is being computed: 1 for the first.
     pub tick: u64
     /// Seconds a tick takes: [[TICK_SECONDS]].
     pub dt: f32 = TICK_SECONDS
     pub input: Input = Input {}
+    /// Where the physics engine has moved each of [[App.bodies]] to, in their order. Empty without bodies.
+    pub poses: Vec<math.Mat4> = []
 }
 
 /// An example or a game. Its state is an ordinary struct, changed only by its named systems.
@@ -36,6 +38,9 @@ pub trait App {
     fn meshes(a: Self) -> Vec<Mesh>
     /// The textures it draws with, which never change. A [[TextureId]] is a place in this list.
     fn textures(a: Self) -> Vec<Texture>
+    /// Its rigid bodies as they are at tick 0. The host hands them to the physics engine, steps it once a tick before
+    /// the systems run, and passes on where they are as [[Step.poses]]. Empty for an application without physics.
+    fn bodies(a: Self) -> Vec<Body>
     /// The names of its update systems, in the order they run each tick.
     fn systems() -> Vec<str>
     /// Runs one system for one step.
@@ -57,10 +62,11 @@ pub struct Sim<A> {
 
 pub fn Sim.new<A: App>(scene: Scene = Scene {}) -> Sim<A> { Sim { app: A.new(scene), scene: scene.clone(), tick: 0, paused: false } }
 
-/// Computes one tick, even when paused: every system once, in order.
-pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}) {
+/// Computes one tick, even when paused: every system once, in order. `poses` is where the physics engine has the
+/// bodies after this tick.
+pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}, poses: Vec<math.Mat4> = []) {
     s.tick += 1
-    let step = Step { tick: s.tick, input }
+    let step = Step { tick: s.tick, input, poses: poses.clone() }
     for name in A.systems() { App.update(mut s.app, name, step) }
 }
 
