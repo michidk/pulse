@@ -35,3 +35,31 @@ test "engine actions turn into input: degrees become radians and turns add up" {
     assert std.f32.abs(i.orbit.y + 0.7853982) < 0.0001
     assert is_input_action("camera.orbit") && !is_input_action("sail.trim")
 }
+
+priv fn held(control: str) -> Action {
+    let b = binding(control) ?? Binding { control: "", action: "", param: "", amount: 0.0 }
+    Action { name: b.action.clone(), args: b.args(1.0) }
+}
+
+test "a held control acts every tick until let go, a counted one until its ticks run out" {
+    let c = Controls {}
+    c.press("Right", held("Right"))
+    c.press("Up", held("Up"), 7, .Some(2))
+    let first = c.input()
+    assert std.f32.abs(first.orbit.x - 0.03) < 0.00001 && std.f32.abs(first.orbit.y - 0.03) < 0.00001
+    let ended: Vec<str> = []
+    assert c.take(mut ended).len() == 2 && ended.len() == 1 && ended[0] == "Up"
+    assert c.input().orbit.y == 0.0
+    assert c.release("Right") && !c.release("Right") && c.input().orbit.x == 0.0
+}
+
+test "letting go of one owner's controls keeps the others" {
+    let c = Controls {}
+    c.press("Left", held("Left"), 1)
+    c.press("J", held("J"), 2)
+    c.press("1", held("1"), 1, .Some(1))
+    let gone = c.release_all(.Some(1))
+    assert gone.len() == 2 && c.holds.len() == 1 && c.holds[0].control == "J"
+    assert c.release_all().len() == 1 && c.holds.is_empty()
+    assert held("3").integer("n") == 3 && binding("stick.x").is_some() && binding("F13").is_none()
+}

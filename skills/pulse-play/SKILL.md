@@ -28,6 +28,30 @@ of the next tick, after anything queued before it (`result.seq`). Arguments can 
 `--args @move.json`, `--args -`. A refusal says why: `unavailable` (no such action, or not now: see `reason`) or
 `invalid` (wrong arguments: the message names the param and its range).
 
+## Hold controls
+
+```sh
+pulse describe controls --session play --json
+pulse press Right --ticks 30 --session play --json
+pulse release --all --session play --json
+```
+
+A control is a key, number key or stick the engine maps to an action: `Right` gives `camera.orbit` every tick while
+it is down, `1` taps `choice.select`, `stick.x --value -0.5` turns at half strength the other way. `--ticks N` holds
+it for exactly N ticks (`--ticks 1` is a tap). Controls that are down at once apply at the same tick and add up.
+To hold one until you let go, keep a connection open with `pulse play`, which reads one command per line from
+stdin and prints one JSON reply per line:
+
+```sh
+pulse play play < checks/hold.txt
+```
+
+where `checks/hold.txt` holds one command per line, here `press Right`, `step 30 --role developer` and
+`release Right`.
+
+Whatever `pulse play` holds is let go when it ends, even if it is killed: look for `input.released` events with
+`reason: "disconnect"`.
+
 ## Move the clock
 
 ```sh

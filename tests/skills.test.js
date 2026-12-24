@@ -46,6 +46,7 @@ describe("the shipped skills", () => {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(join(dir, "artifacts"), { recursive: true });
       mkdirSync(join(dir, "checks"), { recursive: true });
+      writeFileSync(join(dir, "checks/hold.txt"), "press Right\nstep 30 --role developer\nrelease Right\n");
       writeFileSync(join(dir, "checks/play.json"), JSON.stringify([{ op: "step" }, { op: "assert", path: "paused", equals: true }]));
       const text = readFileSync(join(root, "skills", name, "SKILL.md"), "utf8");
       const lines = shown(text);

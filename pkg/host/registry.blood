@@ -84,7 +84,7 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec {
             name: "describe", topic: "discovery",
             purpose: "Say what pulse can do: a short overview, or one topic in full.",
-            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
+            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "controls", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
             result: "for overview: commands, topics, games, skills, exit codes and what is not supported; for a topic: its entries",
             errors: ["invalid", "unavailable"], example: "pulse describe actions --game cube --json", runs: .Either,
         },
@@ -159,6 +159,28 @@ pub fn commands() -> Vec<CommandSpec> {
             ],
             result: "action, seq, args (with defaults filled in), applies_at_tick", errors: ["invalid", "unavailable"], role: .Player,
             effects: "queues input", example: "pulse input camera.orbit --args '{\"yaw\":15}' --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "press", topic: "input", purpose: "Hold a control down (`pulse describe controls`): it gives its action every tick until its ticks run out or it is let go. `--ticks 1` is a tap; a number key always is.",
+            args: [
+                ArgSpec { name: "control", help: "the control: Left, Right, Up, Down, J, L, I, K, 1 to 9, stick.x, stick.y", positional: true, required: true },
+                ArgSpec { name: "ticks", kind: .Integer, help: "hold it for this many ticks; without it, until `release` or until the connection ends, which only `pulse play` keeps open", min: .Some(1.0), max: .Some(100000.0), unit: "ticks" },
+                ArgSpec { name: "value", kind: .Number, help: "how far a stick is pushed", default: .Some("1"), min: .Some(-1.0), max: .Some(1.0) },
+            ],
+            result: "control, action, args, ticks, until, applies_from_tick, held", errors: ["invalid", "unavailable"], role: .Player,
+            effects: "holds a control; its action applies from the next tick", example: "pulse press Right --ticks 30 --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "release", topic: "input", purpose: "Let go of a control, or of every control.",
+            args: [ArgSpec { name: "control", help: "the control", positional: true }, flag("all", "let go of every control")],
+            result: "released, held", errors: ["invalid", "unavailable"], role: .Player,
+            effects: "lets go of controls", example: "pulse release --all --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "play", topic: "input", purpose: "Keep one connection open and run the session commands read from stdin, one per line, printing one JSON reply per line. Controls it holds are let go when it ends, however it ends.",
+            args: [ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true }, ArgSpec { name: "role", help: "the role to ask the session for", default: .Some("player"), choices: ["observer", "player", "developer"] }],
+            result: "one reply envelope per line read", errors: ["invalid", "unavailable"], role: .Player,
+            effects: "those of the commands it reads", example: "pulse play orbit", runs: .Local,
         },
         CommandSpec {
             name: "observe", topic: "state", purpose: "Where the session is now, and what changed since a cursor: events and state changes. Never moves time.",

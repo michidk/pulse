@@ -56,7 +56,7 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
     let session_given = p.text("session").is_some() || (p.spec.runs == .Session)
     if p.spec.runs == .Session || (p.spec.runs == .Either && p.text("session").is_some()) {
         let topic = p.text("topic") ?? ""
-        if p.spec.name == "describe" && topic != "actions" && topic != "state" && topic != "events" { return describe(p) }
+        if p.spec.name == "describe" && topic != "actions" && topic != "controls" && topic != "state" && topic != "events" { return describe(p) }
         return session_command(p)
     }
     let _ = session_given
@@ -66,6 +66,7 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
         "games list" => games_list(p),
         "session start" => session_start(p),
         "session list" => session_list(json),
+        "play" => play(p),
         "skills list" | "skills show" | "skills check" | "skills export" => skills_command(p),
         "doctor" => {
             let d = doctor()

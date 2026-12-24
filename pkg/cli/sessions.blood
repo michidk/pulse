@@ -184,27 +184,39 @@ priv fn read_json(spec: str) -> std.json.Value needs { std.sys.Fs, std.sys.Stdio
     std.json.Value.parse(text) catch { b => fail pulse.host.Invalid { message: "not JSON: ${b.format()}" } }
 }
 
-/// Sends a parsed session command to its session and prints the reply.
-pub fn session_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
-    let json = p.flag("json")
-    let name = p.text("session") ?? (std.sys.Env.var_non_empty("PULSE_SESSION") ?? "")
+/// A session command made ready to send.
+priv struct Prepared {
+    name: str
+    op: str
+    /// Where `--out` points, made absolute.
+    out: Option<str>
+    request: str
+}
+
+/// A session command that cannot be sent, as the reply to print.
+priv struct NotSent { reply: str }
+
+/// Turns a parsed session command into its request: client-only arguments taken out, files read, paths made absolute,
+/// and the role's token from the session file. `stream` marks a request from `pulse play`.
+priv fn prepare(p: pulse.host.Parsed, stream: bool = false, session: Option<str> = .None) -> Prepared needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { NotSent } {
+    let name = (session ?? (p.text("session") ?? (std.sys.Env.var_non_empty("PULSE_SESSION") ?? ""))).clone()
     let op = p.spec.name.clone()
-    if name.is_empty() { return finish(local_reply(op, "invalid", std.json.Value.Null, "$op needs --session NAME (or PULSE_SESSION)", "pulse session list"), json) }
-    if !pulse.host.valid_name(name) { return finish(local_reply(op, "invalid", std.json.Value.Null, "'$name' is not a session name"), json) }
+    if name.is_empty() { fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "$op needs --session NAME (or PULSE_SESSION)", "pulse session list") } }
+    if !pulse.host.valid_name(name) { fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "'$name' is not a session name") } }
     let args = std.json.object()
     let out: Option<str> = .None
-    let std.json.Value.Object { keys, values } = p.args else { return 6 }
+    let std.json.Value.Object { keys, values } = p.args else { fail NotSent { reply: local_reply(op, "internal", std.json.Value.Null, "arguments are not an object") } }
     for i in 0..keys.len() {
         let k = keys.get(i)
         if k == "session" || k == "request-id" || k == "role" || k == "json" { continue }
         let v = values.get(i)
         if op == "input" && k == "args" && v.is_str() {
-            let read = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => return finish(local_reply(op, "invalid", std.json.Value.Null, "--args: $message", "", .Some(name)), json) }
+            let read = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "--args: $message", "", .Some(name)) } }
             args.push(k, read)
             continue
         }
         if op == "batch" && k == "file" {
-            let ops = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => return finish(local_reply(op, "invalid", std.json.Value.Null, "--file: $message", "", .Some(name)), json) }
+            let ops = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "--file: $message", "", .Some(name)) } }
             args.push("file", v)
             args.push("ops", ops)
             continue
@@ -230,16 +242,92 @@ pub fn session_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.
     request.push("op", std.json.Value.Str { value: op.clone() })
     request.push("args", args.finish())
     request.push("token", std.json.Value.Str { value: token })
-    let reply = try { pulse.host.call(name, request.finish().encode())? } catch { pulse.host.Unreachable { message } => return finish(local_reply(op, "unavailable", std.json.Value.Null, message, "pulse session list", .Some(name)), json) }
-    if op == "inspect state" && out is .Some(path) {
-        let parsed = try std.json.Value.parse(reply)
-        if parsed is .Ok(v) && pulse.host.field(v, "status").as_str() == .Some("ok") {
-            let written = try std.sys.Fs.write(path, std.bytes.of_str(pulse.host.field(pulse.host.field(v, "result"), "state").encode()))
-            if written is .Err(_) { return finish(local_reply(op, "invalid", std.json.Value.Null, "cannot write $path", "", .Some(name)), json) }
-            return finish(with_evidence(reply, path), json)
+    if stream { request.push("stream", std.json.Value.Bool { value: true }) }
+    Prepared { name: name.clone(), op, out, request: request.finish().encode() }
+}
+
+/// What the client does with a reply before printing it: `inspect state --out` writes the state there.
+priv fn settle(c: Prepared, reply: str) -> str needs { std.sys.Fs } {
+    let .Some(path) = c.out else { return reply.clone() }
+    if c.op != "inspect state" { return reply.clone() }
+    let parsed = try std.json.Value.parse(reply)
+    let .Ok(v) = parsed else { return reply.clone() }
+    if pulse.host.field(v, "status").as_str() != .Some("ok") { return reply.clone() }
+    let written = try std.sys.Fs.write(path, std.bytes.of_str(pulse.host.field(pulse.host.field(v, "result"), "state").encode()))
+    if written is .Err(_) { return local_reply(c.op, "invalid", std.json.Value.Null, "cannot write $path", "", .Some(c.name.clone())) }
+    with_evidence(reply, path)
+}
+
+/// Sends a parsed session command to its session and prints the reply.
+pub fn session_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
+    let json = p.flag("json")
+    let c = try { prepare(p)? } catch { NotSent { reply } => return finish(reply, json) }
+    let reply = try { pulse.host.call(c.name, c.request)? } catch { pulse.host.Unreachable { message } => return finish(local_reply(c.op, "unavailable", std.json.Value.Null, message, "pulse session list", .Some(c.name)), json) }
+    finish(settle(c, reply), json)
+}
+
+/// `pulse play`: one connection for every line of stdin. Each line is a session command as it would follow `pulse`
+/// (`press Right`, `step 10`, `inspect state`), without --session; each reply is printed as one JSON line. When stdin
+/// ends, or this process is killed, the connection closes and the session lets go of the controls it held. Exits with
+/// the code of the first reply that was not ok.
+pub fn play(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
+    let name = p.text("session") ?? (std.sys.Env.var_non_empty("PULSE_SESSION") ?? "")
+    if name.is_empty() || !pulse.host.valid_name(name) { return finish(local_reply("play", "invalid", std.json.Value.Null, "play needs a session name (or PULSE_SESSION)", "pulse session list"), true) }
+    let role = p.text("role") ?? "player"
+    let fd = std.sys.Unix.connect(pulse.host.socket_path(name)) catch { std.sys.IoError { .. } => return finish(local_reply("play", "unavailable", std.json.Value.Null, "no session '$name' answers", "pulse session list", .Some(name)), true) }
+    let code: u8 = 0
+    let input = std.bytes.Bytes.new()
+    let replies = std.bytes.Bytes.new()
+    let open = true
+    while open {
+        let n = std.sys.Stdio.read_in_max(mut input, 65536) ?? 0
+        if n == 0 { open = false }
+        loop {
+            let view = input.view_of()
+            let end: Option<u64> = .None
+            for j in 0..view.len() { if end.is_none() && view[j] == 10 { end = .Some(j) } }
+            // The last line may lack its newline.
+            let at = match end { .Some(j) => j, .None => if open || view.len() == 0 { break } else { view.len() } }
+            let line_bytes = std.bytes.Bytes.new()
+            line_bytes.push_bytes(view[0..at])
+            input.consume(std.num.min(at + 1, input.len()))
+            let words = shell_words(line_bytes.into_str_lossy())
+            if words.is_empty() { continue }
+            if !words.contains("--role") {
+                words.push("--role")
+                words.push(role.clone())
+            }
+            let reply = play_line(name, words, fd, mut replies)
+            let status = finish(reply, true)
+            if status != 0 && code == 0 { code = status }
+            if status == 4 && reply.contains("closed the connection") { open = false; break }
         }
     }
-    finish(reply, json)
+    std.sys.Net.close_quiet(move fd)
+    code
+}
+
+/// Sends one line of `pulse play` and gives the reply.
+priv fn play_line(name: str, words: Vec<str>, fd: std.os.Fd, mut replies: std.bytes.Bytes) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net } {
+    let p = try { pulse.host.parse(words)? } catch { pulse.host.Invalid { message } => return local_reply(words[0], "invalid", std.json.Value.Null, message, "pulse --help", .Some(name.clone())) }
+    if p.spec.runs == .Local { return local_reply(p.spec.name, "invalid", std.json.Value.Null, "'${p.spec.name}' does not run in a session, so not in play", "", .Some(name.clone())) }
+    if p.help || p.schema { return local_reply(p.spec.name, "invalid", std.json.Value.Null, "--help and --schema are for the pulse command, not for play", "pulse ${p.spec.name} --help", .Some(name.clone())) }
+    let c = try { prepare(p, true, .Some(name.clone()))? } catch { NotSent { reply } => return reply.clone() }
+    let sent = try std.sys.Net.send(fd, std.bytes.of_str("${c.request}\n"))
+    if sent is .Err(_) { return local_reply(c.op, "unavailable", std.json.Value.Null, "session '$name' closed the connection", "", .Some(name.clone())) }
+    loop {
+        let view = replies.view_of()
+        let end: Option<u64> = .None
+        for j in 0..view.len() { if end.is_none() && view[j] == 10 { end = .Some(j) } }
+        if end is .Some(at) {
+            let line = std.bytes.Bytes.new()
+            line.push_bytes(view[0..at])
+            replies.consume(at + 1)
+            return settle(c, line.into_str_lossy())
+        }
+        let got = std.sys.Net.recv_upto(fd, mut replies, 1 << 20) ?? 0
+        if got == 0 { return local_reply(c.op, "unavailable", std.json.Value.Null, "session '$name' closed the connection", "", .Some(name.clone())) }
+    }
 }
 
 /// The reply with one more evidence path.

@@ -12,9 +12,10 @@ priv fn strings(xs: [str]) -> std.json.Value {
 priv fn encoded<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.json.encode(x)) ?? std.json.Value.Null }
 
 /// What pulse does not do yet. `describe` says so rather than leaving an agent to find out.
-pub const UNSUPPORTED: [str; 6] = [
+pub const UNSUPPORTED: [str; 7] = [
     "visible sessions: a session draws only when asked to capture (session start --visible is refused)",
-    "physical input (keys, mouse, gamepad) and a UI tree: drive a game through its actions",
+    "physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in a window: use controls (pulse press) and actions",
+    "a UI tree: no example has a UI; menus are game actions (choice.select)",
     "edits, saved recordings, forks and replay files: a replay is the same seed and the same actions in a new session",
     "pixel picking: capture reports each visible mesh with its projected bounds instead",
     "profiling with instrumentation on and off",
@@ -29,7 +30,7 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
     match topic {
         "overview" => {
             r.push("pulse", s(pulse.host.VERSION))
-            r.push("topics", strings(["commands", "actions", "input", "state", "events", "errors", "roles", "games", "skills"]))
+            r.push("topics", strings(["commands", "actions", "controls", "input", "state", "events", "errors", "roles", "games", "skills"]))
             let cmds: Vec<std.json.Value> = []
             for c in pulse.host.commands() {
                 let o = std.json.object()
@@ -62,11 +63,18 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             r.push("actions", entries)
             r.push("note", s("whether an action is available now depends on the game's state: start a session and describe it there"))
         }
+        "controls" => {
+            let specs: Vec<pulse.ActionSpec> = match p.text("game") { .Some(game) => static_specs(game) ?? [], .None => pulse.input_actions() }
+            r.push("controls", pulse.host.controls_of(specs))
+            r.push("note", s("hold: gives its action every tick while down; tap: one tick per press; axis: --value from -1 to 1 scales it. pulse press CONTROL --ticks N holds for N ticks; without --ticks only pulse play may hold, and the control is let go when it ends"))
+        }
         "input" => {
             r.push("layers", strings([
                 "actions: each game lists what it accepts (pulse describe actions); pulse input NAME --args JSON queues one for the next tick",
                 "engine actions (camera.orbit, light.turn, choice.select, pointer.move) become the engine's per-tick input; a game's own actions reach its systems as Step.actions",
-                "a window run maps keys to the same actions: arrows -> camera.orbit, J/L/I/K -> light.turn, 1-9 -> choice.select, the mouse -> pointer.move",
+                "controls (pulse describe controls): a window run and pulse press/release/play hold the same controls, which give the same actions: arrows -> camera.orbit, J/L/I/K -> light.turn, 1-9 -> choice.select, stick.x/stick.y -> camera.orbit scaled by --value; the mouse -> pointer.move",
+                "simultaneous: every control that is down and every queued action applies at the same tick; held controls first, in the order pressed, then queued actions by seq",
+                "release: a control is let go by release, when its ticks run out, on reset and stop, and when the pulse play connection that pressed it ends (input.released with the reason)",
                 "sequences: pulse batch runs step, input, assert and capture in order and stops at the first failure",
             ]))
             r.push("ordering", s("queued actions apply at the start of the next tick in the order they were queued (seq); time moves only by the clock, step or a bounded wait"))
@@ -82,7 +90,7 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             r.push("cursor", s("g<world generation>.r<revision>.e<last event>: kept for the last 32 observed states and 4096 events; an older cursor answers resync: true"))
         }
         "events" => {
-            r.push("engine", strings(["session.started", "session.paused", "session.resumed", "session.reset", "session.stopped", "input.queued", "input.applied"]))
+            r.push("engine", strings(["session.started", "session.paused", "session.resumed", "session.reset", "session.stopped", "input.queued", "input.applied", "input.pressed", "input.released"]))
             let per: Vec<std.json.Value> = []
             for g in all_games(.None) {
                 let o = std.json.object()
@@ -116,6 +124,13 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
 
 /// The actions of an example, without knowing whether each is available now.
 priv fn static_actions(game: str) -> Option<std.json.Value> {
+    let .Some(specs) = static_specs(game) else { return .None }
+    let out: Vec<std.json.Value> = []
+    for a in specs { out.push(pulse.host.action_entry(a, .None)) }
+    .Some(pulse.list_of(move out))
+}
+
+priv fn static_specs(game: str) -> Option<Vec<pulse.ActionSpec>> {
     let specs: Vec<pulse.ActionSpec> = match game {
         "triangle" => triangle.Triangle.actions(),
         "cube" => cube.Cube.actions(),
@@ -124,9 +139,7 @@ priv fn static_actions(game: str) -> Option<std.json.Value> {
         "crates" => crates.Pile.actions(),
         _ => return .None,
     }
-    let out: Vec<std.json.Value> = []
-    for spec in specs { out.push(pulse.host.action_entry(spec, .None)) }
-    .Some(pulse.list_of(move out))
+    .Some(specs)
 }
 
 /// The JSON schema of an action spec as `pulse describe actions` gives it.
@@ -278,7 +291,7 @@ pub fn shown_commands(text: str) -> Vec<str> {
 }
 
 /// A command line split as a POSIX shell would split it, for what skills show: words, and '...' or "..." quoting.
-/// Shell variables stay as they are written.
+/// Shell variables stay as they are written; a word that starts with `<`, `>` or `|` ends the command.
 pub fn shell_words(line: str) -> Vec<str> {
     let out: Vec<str> = []
     let word = ""
@@ -301,7 +314,8 @@ pub fn shell_words(line: str) -> Vec<str> {
             started = false
             continue
         }
-        if c == 35 && !started { break }
+        // A comment, or a redirection or pipe: what follows is not this command's.
+        if (c == 35 || c == 60 || c == 62 || c == 124) && !started { break }
         word.push(line[i..i + 1].clone())
         started = true
     }

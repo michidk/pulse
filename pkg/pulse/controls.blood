@@ -1,0 +1,117 @@
+/// Controls: keys, number keys and sticks, each mapped to one of the engine's actions. A window run and a session hold
+/// them the same way: a held control gives its action again every tick until it is let go or its ticks run out, a
+/// tapped one acts on one tick. What they give goes through [[Input.apply]], like an action from the command line.
+namespace pulse
+
+/// A control and the action it gives.
+pub struct Binding {
+    /// Its name, as a window reports it and as `pulse press` takes it: `Left`, `J`, `1`, `stick.x`.
+    pub control: str
+    pub action: str
+    /// The argument a press sets, and what it is at full strength.
+    pub param: str
+    pub amount: f64
+    /// Acts on one tick for each press, rather than on every tick while held.
+    pub tap: bool = false
+    /// Takes a strength from -1 to 1, as a stick does. A key always presses at 1.
+    pub axis: bool = false
+}
+
+/// What an arrow key turns the camera in one tick, in degrees: 0.03 radians.
+priv const DEGREES_PER_TICK: f64 = 1.7188733853924696
+
+/// Every control the engine knows. A gamepad stick is here as an axis (`stick.x`, `stick.y`) for `pulse press`; a window
+/// does not read gamepads yet.
+pub fn bindings() -> Vec<Binding> {
+    let all: Vec<Binding> = [
+        Binding { control: "Left", action: "camera.orbit", param: "yaw", amount: 0.0 - DEGREES_PER_TICK },
+        Binding { control: "Right", action: "camera.orbit", param: "yaw", amount: DEGREES_PER_TICK },
+        Binding { control: "Up", action: "camera.orbit", param: "pitch", amount: DEGREES_PER_TICK },
+        Binding { control: "Down", action: "camera.orbit", param: "pitch", amount: 0.0 - DEGREES_PER_TICK },
+        Binding { control: "J", action: "light.turn", param: "yaw", amount: 0.0 - DEGREES_PER_TICK },
+        Binding { control: "L", action: "light.turn", param: "yaw", amount: DEGREES_PER_TICK },
+        Binding { control: "I", action: "light.turn", param: "pitch", amount: DEGREES_PER_TICK },
+        Binding { control: "K", action: "light.turn", param: "pitch", amount: 0.0 - DEGREES_PER_TICK },
+        Binding { control: "stick.x", action: "camera.orbit", param: "yaw", amount: 3.0, axis: true },
+        Binding { control: "stick.y", action: "camera.orbit", param: "pitch", amount: 3.0, axis: true },
+    ]
+    for n in 1..10 { all.push(Binding { control: "$n", action: "choice.select", param: "n", amount: n.to_f64(), tap: true }) }
+    all
+}
+
+/// The control of this name.
+pub fn binding(control: str) -> Option<Binding> {
+    for b in bindings() { if b.control == control { return .Some(b.clone()) } }
+    .None
+}
+
+/// The action a press gives at this strength, unchecked: [[ActionSpec.check]] fills in the rest.
+pub fn Binding.args(b: Binding, strength: f64) -> std.json.Value {
+    let o = std.json.object()
+    o.push(b.param, if b.action == "choice.select" { std.json.Value.from_i64(b.amount.to_i64()) } else { std.json.Value.from_f64(b.amount * strength) })
+    o.finish()
+}
+
+/// A control that is down.
+pub struct Hold {
+    pub control: str
+    /// What it gives each tick, checked.
+    pub action: Action
+    /// Who pressed it, so that it can be let go when they leave; 0 for nobody in particular.
+    pub owner: u64
+    /// Ticks it has left, or `.None` while it is held until let go.
+    pub left: Option<u64>
+}
+
+/// The controls that are down, in the order they were pressed.
+pub struct Controls { pub holds: Vec<Hold> = [] }
+
+/// Holds a control down. Pressing one that is down already replaces it.
+pub fn Controls.press(mut c: Controls, control: str, action: Action, owner: u64 = 0, ticks: Option<u64> = .None) {
+    c.release(control)
+    c.holds.push(Hold { control: control.clone(), action: action.clone(), owner, left: ticks })
+}
+
+/// Lets a control go. False when it was not down.
+pub fn Controls.release(mut c: Controls, control: str) -> bool {
+    let kept: Vec<Hold> = []
+    for h in c.holds { if h.control != control { kept.push(h.clone()) } }
+    let was = kept.len() < c.holds.len()
+    c.holds = kept
+    was
+}
+
+/// Lets go of every control this owner pressed, or every one for `.None`, and names them.
+pub fn Controls.release_all(mut c: Controls, owner: Option<u64> = .None) -> Vec<str> {
+    let kept: Vec<Hold> = []
+    let gone: Vec<str> = []
+    for h in c.holds {
+        if owner is .Some(o) && h.owner != o { kept.push(h.clone()) } else { gone.push(h.control.clone()) }
+    }
+    c.holds = kept
+    gone
+}
+
+/// What the controls give this tick, in the order they were pressed. Those whose ticks run out are let go and named in
+/// `ended`.
+pub fn Controls.take(mut c: Controls, mut ended: Vec<str>) -> Vec<Action> {
+    let out: Vec<Action> = []
+    let kept: Vec<Hold> = []
+    for h in c.holds {
+        out.push(h.action.clone())
+        match h.left {
+            .Some(n) => if n > 1 { kept.push(Hold { control: h.control.clone(), action: h.action.clone(), owner: h.owner, left: .Some(n - 1) }) } else { ended.push(h.control.clone()) },
+            .None => kept.push(h.clone()),
+        }
+    }
+    c.holds = kept
+    out
+}
+
+/// The input of the next tick from what the controls give.
+pub fn Controls.input(mut c: Controls) -> Input {
+    let ended: Vec<str> = []
+    let i = Input {}
+    for a in c.take(mut ended) { i.apply(a) }
+    i
+}

@@ -92,17 +92,25 @@ priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
     gpu.close()
 }
 
-/// What the keys that are held down ask of the camera and of the light, for one tick.
-@derive(Copy) struct Held { left: bool = false, right: bool = false, up: bool = false, down: bool = false, light_left: bool = false, light_right: bool = false, light_up: bool = false, light_down: bool = false }
+/// The control a window key is, or "" for one that only works the clock or nothing.
+priv fn control_of(key: pulse.platform.Key) -> str {
+    match key {
+        .Left => "Left",
+        .Right => "Right",
+        .Up => "Up",
+        .Down => "Down",
+        .Char(c) => if (c >= '1' && c <= '9') || c == 'J' || c == 'L' || c == 'I' || c == 'K' { std.text.from_scalar(c.to_u32()) } else { "" },
+        _ => "",
+    }
+}
 
-/// Radians the camera turns in one tick while an arrow is held.
-priv const ORBIT_PER_TICK: f32 = 0.03
-
-/// One step for the first key, minus one for the second.
-priv fn pull(more: bool, less: bool) -> f32 { if more { ORBIT_PER_TICK } else { 0.0 } - if less { ORBIT_PER_TICK } else { 0.0 } }
-
-priv fn Held.orbit(h: Held) -> math.Vec2 { math.Vec2.new(pull(h.right, h.left), pull(h.up, h.down)) }
-priv fn Held.light(h: Held) -> math.Vec2 { math.Vec2.new(pull(h.light_right, h.light_left), pull(h.light_up, h.light_down)) }
+/// The input of the next tick: what the controls that are down give, then where the pointer is. The same actions as
+/// `pulse press` and `pulse input`, through [[pulse.Input.apply]].
+priv fn next_input(mut controls: pulse.Controls, pointer: Option<pulse.Action>) -> pulse.Input {
+    let input = controls.input()
+    if pointer is .Some(a) { input.apply(a) }
+    input
+}
 
 /// At most this many ticks are computed for one frame, so a stall does not turn into a long freeze.
 priv const MAX_TICKS_PER_FRAME: u64 = 5
@@ -112,11 +120,10 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene)
     defer stage.close()
     renderer.upload(gpu, stage.sim.app.meshes(), stage.sim.app.textures())?
-    let held = Held {}
-    let pointer: Option<math.Vec2> = .None
-    // The number key that was pressed since the last tick, and the last one at all: a reset keeps that choice.
-    let choice: Option<u8> = .None
-    let chosen: Option<u8> = .None
+    let controls = pulse.Controls {}
+    let pointer: Option<pulse.Action> = .None
+    // The last number key: a reset keeps that choice.
+    let chosen = ""
     let resized = false
     let tick_ns = (pulse.TICK_SECONDS.to_f64() * 1_000_000_000.0).to_u64()
     let last = std.sys.Clock.now()
@@ -126,7 +133,12 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         while window.next_event() is .Some(e) {
             match e {
                 .Resized { width, height } => surface.resize(gpu, width, height),
-                .PointerMoved { x, y } => if !surface.is_empty() { pointer = .Some(math.Vec2.new(x / surface.width().to_f32(), y / surface.height().to_f32())) },
+                .PointerMoved { x, y } => if !surface.is_empty() {
+                    let at = std.json.object()
+                    at.push("x", std.json.Value.from_f64(std.f32.clamp(x / surface.width().to_f32(), 0.0, 1.0).to_f64()))
+                    at.push("y", std.json.Value.from_f64(std.f32.clamp(y / surface.height().to_f32(), 0.0, 1.0).to_f64()))
+                    pointer = .Some(pulse.Action { name: "pointer.move", args: at.finish() })
+                },
                 .Key { key, pressed } => match key {
                     .Escape => if pressed {
                         result.ended_by = "escape"
@@ -134,26 +146,20 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                         return
                     },
                     .Space => if pressed { stage.sim.paused = !stage.sim.paused },
-                    .Char(c) => {
-                        if pressed && c == 'N' { stage.step() }
-                        if pressed && c == 'R' {
-                            stage.reset()
-                            choice = chosen
-                        }
-                        if pressed && c >= '1' && c <= '9' {
-                            choice = .Some(c - '0')
-                            chosen = choice
-                        }
-                        if c == 'J' { held.light_left = pressed }
-                        if c == 'L' { held.light_right = pressed }
-                        if c == 'I' { held.light_up = pressed }
-                        if c == 'K' { held.light_down = pressed }
+                    .Char('N') => if pressed { stage.step(next_input(mut controls, pointer)) },
+                    .Char('R') => if pressed {
+                        stage.reset()
+                        if !chosen.is_empty() { press(mut controls, chosen) }
                     },
-                    .Left => held.left = pressed,
-                    .Right => held.right = pressed,
-                    .Up => held.up = pressed,
-                    .Down => held.down = pressed,
-                    _ => (),
+                    _ => {
+                        let control = control_of(key)
+                        if control.is_empty() { continue }
+                        if !pressed {
+                            controls.release(control)
+                            continue
+                        }
+                        if press(mut controls, control) { chosen = control.clone() }
+                    },
                 },
                 _ => (),
             }
@@ -168,17 +174,16 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
             resized = true
         }
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
-        let input = pulse.Input { orbit: held.orbit(), light: held.light(), choice, pointer }
-        if !stage.sim.paused { choice = .None }
-        if o.frames > 0 {
-            stage.advance(input)
-        } else {
+        // While paused, the controls that are down wait for the next tick.
+        if !stage.sim.paused && o.frames > 0 {
+            stage.advance(next_input(mut controls, pointer))
+        } else if !stage.sim.paused {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { stage.advance(input) }
+            for _ in 0..due { stage.advance(next_input(mut controls, pointer)) }
         }
         if surface.is_empty() {
             result.skipped += 1
@@ -205,4 +210,12 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         result.presented += 1
     }
     result.tick = stage.sim.tick
+}
+
+/// Presses a control from the window: held until its key comes up, or for one tick when it is a number key. True for a
+/// number key.
+priv fn press(mut controls: pulse.Controls, control: str) -> bool {
+    let .Some(b) = pulse.binding(control) else { return false }
+    controls.press(control, pulse.Action { name: b.action.clone(), args: b.args(1.0) }, 0, if b.tap { .Some(1) } else { .None })
+    b.tap
 }

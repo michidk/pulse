@@ -41,6 +41,13 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   in the order they were queued. The engine's own actions (`camera.orbit`, `light.turn`, `choice.select`,
   `pointer.move`) become the tick's `pulse.Input`; a game's own actions reach its systems as `step.actions`. An
   action can exist but be unavailable now (`pulse.App.unavailable`), with a reason.
+- **Controls.** Keys, number keys and sticks map to the engine's actions (`pulse describe controls`). A window run
+  and a session hold them the same way, so a person and a script give the same actions: a held control gives its
+  action every tick, a tapped one acts on one tick, a stick scales by `--value`. `pulse press CONTROL --ticks N`
+  holds one for exactly N ticks. Holding until `release` needs a connection that stays open, `pulse play`, and the
+  host lets go of everything a connection held when it ends, however it ends (`input.released`, reason `disconnect`).
+  Release also happens when the ticks run out (`expired`), on `reset` and on `session stop`. In each tick, held
+  controls apply first in the order they were pressed, then queued actions by `seq`.
 - **State.** `inspect state` gives the clock, the seed, what the frame shows (camera, light, every draw), where the
   physics engine has each body, and what the game reports through `pulse.App.state`. The `coverage` part says where
   each part comes from; a game that reports nothing is marked opaque, not hidden. The `digest` is the SHA-256 of the
@@ -48,7 +55,7 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
 - **Cursors.** `observe`, `events` and `session status` give a cursor, `g<world generation>.r<revision>.e<event>`.
   `observe --since CURSOR` gives the events and the state changes (`path`, `from`, `to`) since then. A session keeps
   the last 32 observed states and 4096 events; an older cursor, or one from before a `reset`, answers `resync: true`.
-- **Events.** The engine logs `session.*`, `input.queued` and `input.applied`; a game adds its own through
+- **Events.** The engine logs `session.*`, `input.queued`, `input.applied`, `input.pressed` and `input.released`; a game adds its own through
   `pulse.App.take_events` and names them in `pulse.App.event_names`. `wait --event NAME` in a paused session is an
   explicit, bounded advance: it steps until the event, at most `--max-ticks`.
 - **Roles.** The host binds each request to a role with a token from its private session file: observer (reads),
@@ -109,5 +116,6 @@ The host has already checked `amount` against its range when the system sees it.
 ## What is not built yet
 
 `pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
-sessions, physical and mapped input layers and a UI tree, edits, saved recordings and replay files, pixel picking,
+sessions, physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in
+a window, a UI tree, edits, saved recordings and replay files, pixel picking,
 profiling, and a game's state beyond what it reports.
