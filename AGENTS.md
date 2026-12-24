@@ -16,7 +16,9 @@ just capture scene --json
 just inspect assets/demo.glb --json
 just bench --counts 1000,10000 --json
 just verify --json        # acceptance checks, on a virtual display
-just all                  # check, test and verify
+just test-web             # the web page's modules in Bun: every example starts, steps and draws
+just verify-web           # the web renderer's pictures equal pulse capture's, pixel for pixel
+just all                  # check, test, verify, test-web and verify-web
 ```
 
 `just` is one line per recipe over `tools/bl`; read the `justfile` if it is not installed. Run `build/pulse` from the
@@ -35,6 +37,10 @@ slow and not ours to fix.
 - An example with rigid bodies returns them from `App.bodies` and reads `step.poses`; it never depends on
   `pulse.physics`. The Rust side is `pkg/physics/native`: build it with `just native` (`tools/cargo`), never with a
   bare `cargo`, and commit `Cargo.lock`.
+- The web page (`web/`, `pkg/web`, `site/`) runs every example in `DEMOS`. A new example also goes into `Running` and
+  the `match`es in `web/main.blood`, `DEMOS` and `INFO` in `site/`, and `TICKS` in `site/webgpu_check.js`. A change
+  to the byte layout of `pkg/web/wire.blood` changes `site/engine.js` in the same commit. The page draws what Blood
+  hands it: put new drawing logic in Blood, not in JavaScript.
 - The files in `assets/` are written by `tools/make_assets.py`. Change the script and run `just assets`, then
   `just validate-assets`; never edit a `.glb` by hand or add a model from elsewhere without its license.
 - Never state a benchmark number without the adapter it ran on. `llvmpipe` is a CPU: its numbers are not GPU

@@ -5,6 +5,9 @@
 /// Results go to stdout, diagnostics to stderr. Exit codes: 0 done, 1 the check failed, 2 the command line was wrong.
 namespace pulse.cli
 
+/// What drawing and simulating need: the GPU and the physics engine.
+pub bundle Machine = { pulse.gpu.Host, pulse.physics.Engine }
+
 pub const VERSION: str = "0.1.0"
 /// Raised when a field of the JSON output changes meaning or goes away. Adding a field does not raise it.
 pub const SCHEMA_VERSION: u64 = 1

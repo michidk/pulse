@@ -13,3 +13,5 @@ and the Rust crates it depends on into the `pulse` binary. `pkg/physics/native/C
 version. Their licenses, as their manifests state them: Apache-2.0 (Rapier, Parry, nalgebra, simba), MIT, MIT or
 Apache-2.0, Zlib (`foldhash`), and Unicode-3.0 for the data in `unicode-ident`, which only runs at build time. The
 Rust standard library is under MIT or Apache-2.0.
+
+The web page carries the same crates, compiled to WebAssembly, in `physics.wasm`.

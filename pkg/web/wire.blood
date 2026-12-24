@@ -1,0 +1,85 @@
+/// The bytes the page reads. Every number is little-endian and four bytes long; text and byte runs are a `u32` length
+/// and then the bytes, padded with zeros to a multiple of four. `site/pulse.js` reads the same layout.
+namespace pulse.web
+
+/// Marks a frame: "PLSF".
+pub const FRAME_MAGIC: u32 = 0x46534C50
+/// Marks the meshes and textures: "PLSA".
+pub const ASSETS_MAGIC: u32 = 0x41534C50
+/// Where a draw names no mesh or no texture.
+pub const NONE: u32 = 0xFFFF_FFFF
+
+/// Bits of the flags of a draw.
+pub const DEPTH: u32 = 1
+pub const DEPTH_WRITE: u32 = 2
+pub const CULL_BACK: u32 = 4
+pub const MIRRORED: u32 = 8
+/// The blend is in bits 8 and 9: 0 opaque, 1 alpha, 2 additive.
+pub const BLEND_SHIFT: u32 = 8
+
+priv fn run(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_u32_le(bytes.len().to_u32())
+    out.push_bytes(bytes)
+    while out.len() % 4 != 0 { out.push(0) }
+}
+
+/// The magic, then the count of meshes and for each its vertex bytes (44 a vertex: position, normal, uv, color as
+/// `f32`) and its `u32` indices; then the count of textures and for each its width, height, whether it is sRGB, and
+/// its pixels (red, green, blue, alpha, row by row from the top).
+pub fn assets_bytes(meshes: [pulse.Mesh], textures: [pulse.Texture]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u32_le(ASSETS_MAGIC)
+    out.push_u32_le(meshes.len().to_u32())
+    for m in meshes {
+        run(mut out, m.vertex_bytes())
+        run(mut out, m.index_bytes())
+    }
+    out.push_u32_le(textures.len().to_u32())
+    for t in textures {
+        out.push_u32_le(t.width)
+        out.push_u32_le(t.height)
+        out.push_u32_le(if t.srgb { 1 } else { 0 })
+        run(mut out, t.pixels)
+    }
+    out
+}
+
+/// The flags of a draw: see [[DEPTH]].
+pub fn flags_of(m: pulse.Material) -> u32 {
+    let blend: u32 = match m.blend { .Opaque => 0, .Alpha => 1, .Additive => 2 }
+    (if m.depth { DEPTH } else { 0 }) | (if m.blend is .Opaque { DEPTH_WRITE } else { 0 }) | (if m.cull_back { CULL_BACK } else { 0 })
+        | (if m.mirrored { MIRRORED } else { 0 }) | (blend << BLEND_SHIFT)
+}
+
+/// The magic, the count of draws (batches of no instances are left out) and the clear color (four `f32`); then for each draw its shader path, flags, mesh,
+/// texture, vertex count, instance count, uniform bytes and instance bytes. The uniform is what the desktop renderer
+/// writes: [[pulse.object_bytes]] for a mesh, [[pulse.sprite_bytes]] for instances, nothing for neither.
+pub fn frame_bytes(frame: pulse.Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u32_le(FRAME_MAGIC)
+    // A batch of no instances draws nothing, as on the desktop, so it is left out.
+    let empty: u64 = 0
+    for d in frame.draws { if d.instances is .Some(b) && b.count == 0 { empty += 1 } }
+    out.push_u32_le((frame.draws.len() - empty).to_u32())
+    for c in [frame.clear.r, frame.clear.g, frame.clear.b, frame.clear.a] { out.push_u32_le(c.to_f32().to_bits()) }
+    let clip_from_world = frame.camera.clip_from_world()
+    for d in frame.draws {
+        if d.instances is .Some(b) && b.count == 0 { continue }
+        run(mut out, std.bytes.of_str(d.material.shader))
+        out.push_u32_le(flags_of(d.material))
+        out.push_u32_le(if d.mesh is .Some(m) { m.index } else { NONE })
+        out.push_u32_le(if d.material.texture is .Some(t) { t.index } else { NONE })
+        out.push_u32_le(d.vertices)
+        if d.instances is .Some(batch) {
+            out.push_u32_le(batch.count)
+            run(mut out, pulse.sprite_bytes(frame.camera))
+            run(mut out, batch.bytes)
+        } else {
+            out.push_u32_le(0)
+            let uniform: Vec<u8> = if d.mesh.is_some() { pulse.object_bytes(clip_from_world, d, frame.light) } else { [] }
+            run(mut out, uniform)
+            run(mut out, [])
+        }
+    }
+    out
+}

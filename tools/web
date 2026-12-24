@@ -1,0 +1,22 @@
+#!/bin/sh
+# Builds the web page into build/site: the engine and the examples as one WebAssembly module (Blood), the Rapier
+# shim as another (Rust), the page from site/, and the shaders, GLB file and screenshots it loads.
+#   sh tools/web            # then serve build/site, for example: python3 -m http.server -d build/site
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+root=$(sh tools/llvm)
+llvm="$root/usr/lib/llvm-20"
+mkdir -p build/web
+tools/bl env LD_LIBRARY_PATH="$llvm/lib:$root/usr/lib/x86_64-linux-gnu" BLOOD_CC="$llvm/bin/clang" BLOOD_WASM_LD="$llvm/bin/wasm-ld" \
+  blood build pulse.wasm --target wasm32-unknown-unknown --emit cdylib --release -o build/web/pulse.wasm
+sh tools/cargo wasm
+
+rm -rf build/site
+mkdir -p build/site/assets build/site/screenshots
+for f in site/*; do case "$f" in *_test.js) ;; *) cp "$f" build/site/ ;; esac; done
+cp build/web/pulse.wasm build/web/physics.wasm build/site/
+for f in examples/*/*.wgsl; do mkdir -p "build/site/$(dirname "$f")" && cp "$f" "build/site/$f"; done
+cp assets/demo.glb build/site/assets/
+cp docs/screenshots/*.png build/site/screenshots/
+echo "wrote build/site" >&2

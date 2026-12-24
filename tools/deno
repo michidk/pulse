@@ -1,0 +1,15 @@
+#!/bin/sh
+# Prints the path of a Deno that tools/bl can run, and fetches it the first time. Deno has WebGPU without a browser,
+# which `just verify-web` uses to draw the web page's frames on lavapipe.
+set -eu
+version=2.9.10
+repo=$(cd "$(dirname "$0")/.." && pwd)
+mount=${PULSE_MOUNT:-$(dirname "$repo")}
+state=${PULSE_STATE:-$mount/.blood-home}
+dir="$state/deno-$version"
+if [ ! -x "$dir/deno" ]; then
+  mkdir -p "$dir"
+  curl -fsSLo "$dir/deno.zip" "https://github.com/denoland/deno/releases/download/v$version/deno-x86_64-unknown-linux-gnu.zip"
+  python3 -m zipfile -e "$dir/deno.zip" "$dir" && rm "$dir/deno.zip" && chmod +x "$dir/deno"
+fi
+echo "$dir/deno"

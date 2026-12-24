@@ -1,0 +1,42 @@
+/// A simulation together with the physics world its bodies live in. The host owns the world, so that an example
+/// needs no right to call the physics engine. Every host (the `pulse` command, the web page) runs examples this way.
+namespace pulse.physics
+
+pub struct Stage<A> {
+    pub sim: pulse.Sim<A>
+    priv world: World
+}
+
+/// An application at tick 0. Close it with [[Stage.close]].
+pub fn Stage.new<A: pulse.App>(scene: pulse.Scene) -> Stage<A> needs { Engine } {
+    let sim: pulse.Sim<A> = pulse.Sim.new(scene)
+    let world = World.of(sim.app.bodies())
+    Stage { sim, world }
+}
+
+/// Computes one tick, even when paused: the bodies move first, then the systems run and see where they are.
+pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}) needs { Engine } {
+    s.world.step()
+    s.sim.step(input, s.world.poses())
+}
+
+/// Computes one tick unless paused.
+pub fn Stage.advance<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}) needs { Engine } {
+    if !s.sim.paused { s.step(input) }
+}
+
+/// Goes back to tick 0, with the bodies where they started.
+pub fn Stage.reset<A: pulse.App>(mut s: Stage<A>) needs { Engine } {
+    s.sim.reset()
+    s.world.close()
+    s.world = World.of(s.sim.app.bodies())
+}
+
+pub fn Stage.close<A: pulse.App>(s: Stage<A>) needs { Engine } { s.world.close() }
+
+/// The state after exactly `ticks` ticks. The first tick gets `first` as its input, the others none.
+pub fn Stage.at<A: pulse.App>(ticks: u64, scene: pulse.Scene, first: pulse.Input = pulse.Input {}) -> Stage<A> needs { Engine } {
+    let s: Stage<A> = Stage.new(scene)
+    for i in 0..ticks { s.step(if i == 0 { first } else { pulse.Input {} }) }
+    s
+}

@@ -1,0 +1,166 @@
+/// The WebAssembly face of Pulse. The page opens an example, steps it once a tick with what the person did, and asks
+/// for each frame as bytes that say what to draw. Everything the GPU reads (vertices, textures, uniforms, instances)
+/// is made here, by the same code as on the desktop; the page only hands it to WebGPU.
+///
+/// An export that makes bytes keeps them and returns how many there are; [[pulse_web_read]] copies them out.
+namespace pulse.wasm
+
+priv enum Running {
+    Triangle(pulse.physics.Stage<triangle.Triangle>),
+    Cube(pulse.physics.Stage<cube.Cube>),
+    Scene(pulse.physics.Stage<scene.Viewer>),
+    Particles(pulse.physics.Stage<particles.Show>),
+    Crates(pulse.physics.Stage<crates.Pile>),
+    /// Why the example did not start.
+    Failed(str),
+}
+
+priv struct State {
+    running: Running
+    /// What the last export made.
+    out: Vec<u8>
+}
+
+priv fn start(demo: u32, scene: pulse.Scene) -> Running needs { pulse.physics.Engine } {
+    match demo {
+        0 => .Triangle(pulse.physics.Stage.new(scene)),
+        1 => .Cube(pulse.physics.Stage.new(scene)),
+        2 => .Scene(pulse.physics.Stage.new(scene)),
+        3 => .Particles(pulse.physics.Stage.new(scene)),
+        4 => .Crates(pulse.physics.Stage.new(scene)),
+        _ => .Failed("there is no example $demo"),
+    }
+}
+
+/// Starts example `demo`: 0 triangle, 1 cube, 2 scene, 3 particles, 4 crates. `asset` is the GLB file of an example
+/// that reads one (the page fetches it), else empty. Returns a handle; [[pulse_web_error]] says whether it started.
+@export("pulse_web_open")
+pub fn pulse_web_open(demo: u32, asset: [u8]) -> u64 {
+    provide { std.Unsafe } { provide { pulse.physics.Engine } {
+        let running = if asset.is_empty() { start(demo, pulse.Scene {}) } else {
+            try { start(demo, pulse.gltf.load(asset)?) } catch { pulse.gltf.Error { message, .. } => .Failed(message) }
+        }
+        std.hot.box_new<State>(State { running, out: [] })
+    } }
+}
+
+@export("pulse_web_close")
+pub fn pulse_web_close(handle: u64) {
+    provide { std.Unsafe } { provide { pulse.physics.Engine } {
+        let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+        match s.running {
+            .Triangle(t) => t.close(),
+            .Cube(t) => t.close(),
+            .Scene(t) => t.close(),
+            .Particles(t) => t.close(),
+            .Crates(t) => t.close(),
+            .Failed(_) => (),
+        }
+    } }
+}
+
+/// The length of the reason the example did not start, kept for [[pulse_web_read]]; 0 if it runs.
+@export("pulse_web_error")
+pub fn pulse_web_error(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.out = if s.running is .Failed(why) { std.bytes.of_str(why) } else { [] }
+    s.out.len().to_u32()
+}
+
+/// Copies what the last export made into `out`, which must have room for it. Returns how many bytes were copied.
+@export("pulse_web_read")
+pub fn pulse_web_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = std.num.min(out.len(), s.out.len())
+    for i in 0..n { out[i] = s.out[i] }
+    n.to_u32()
+}
+
+/// The meshes and textures of the example, in the order its frames name them. See [[pulse.web.assets_bytes]].
+@export("pulse_web_assets")
+pub fn pulse_web_assets(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.out = match s.running {
+        .Triangle(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Cube(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Scene(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Particles(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Crates(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Failed(_) => [],
+    }
+    s.out.len().to_u32()
+}
+
+/// Computes one tick with what the person did: the camera and the light turned by so many radians, a number key
+/// (0 for none), and the pointer from 0 to 1 from the top left (`has_pointer` 0 when it is outside the picture).
+@export("pulse_web_step")
+pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, light_y: f32, choice: u32, has_pointer: u32, pointer_x: f32, pointer_y: f32) {
+    provide { std.Unsafe } { provide { pulse.physics.Engine } {
+        let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+        defer { std.hot.box_put<State>(handle, move s) }
+        let input = pulse.Input {
+            orbit: math.Vec2.new(orbit_x, orbit_y), light: math.Vec2.new(light_x, light_y),
+            choice: if choice >= 1 && choice <= 9 { .Some(choice.to_u8()) } else { .None },
+            pointer: if has_pointer != 0 { .Some(math.Vec2.new(pointer_x, pointer_y)) } else { .None },
+        }
+        s.running = match move s.running {
+            .Triangle(t) => { t.step(input); .Triangle(t) },
+            .Cube(t) => { t.step(input); .Cube(t) },
+            .Scene(t) => { t.step(input); .Scene(t) },
+            .Particles(t) => { t.step(input); .Particles(t) },
+            .Crates(t) => { t.step(input); .Crates(t) },
+            other => other,
+        }
+    } }
+}
+
+/// Goes back to tick 0.
+@export("pulse_web_reset")
+pub fn pulse_web_reset(handle: u64) {
+    provide { std.Unsafe } { provide { pulse.physics.Engine } {
+        let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+        defer { std.hot.box_put<State>(handle, move s) }
+        s.running = match move s.running {
+            .Triangle(t) => { t.reset(); .Triangle(t) },
+            .Cube(t) => { t.reset(); .Cube(t) },
+            .Scene(t) => { t.reset(); .Scene(t) },
+            .Particles(t) => { t.reset(); .Particles(t) },
+            .Crates(t) => { t.reset(); .Crates(t) },
+            other => other,
+        }
+    } }
+}
+
+/// The tick the example is at.
+@export("pulse_web_tick")
+pub fn pulse_web_tick(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    match s.running {
+        .Triangle(t) => t.sim.tick,
+        .Cube(t) => t.sim.tick,
+        .Scene(t) => t.sim.tick,
+        .Particles(t) => t.sim.tick,
+        .Crates(t) => t.sim.tick,
+        .Failed(_) => 0,
+    }
+}
+
+/// What to draw now, for a picture `aspect` times as wide as it is high. See [[pulse.web.frame_bytes]].
+@export("pulse_web_frame")
+pub fn pulse_web_frame(handle: u64, aspect: f32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.out = match s.running {
+        .Triangle(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
+        .Cube(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
+        .Scene(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
+        .Particles(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
+        .Crates(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
+        .Failed(_) => [],
+    }
+    s.out.len().to_u32()
+}

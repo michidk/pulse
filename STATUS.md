@@ -11,6 +11,7 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 | M3 glTF scene | done, with the gaps listed below | `just capture scene`, `just run scene`, `just inspect assets/demo.glb` |
 | M4 particles | done, with the gaps listed below | `just capture particles --tick 240`, `just run particles`, `just bench` |
 | Physics (Rapier) | done, with the gaps listed below | `just capture crates --tick 45`, `just run crates` |
+| Web page (WebAssembly, WebGPU) | done, with the gaps listed below | `just web`, `just serve-web`; published at https://michidk.github.io/pulse/ |
 
 ## Pins
 
@@ -66,7 +67,10 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | Physics: the demo | `crates.pixels`, `crates.validation`, `crates.window` | pass: the ball moves crates by more than 0.3 m, the picture is the same twice, 22 draws for 22 bodies |
 | M3: mirrored and two-sided parts, a camera that frames any scene | `just test` (`pkg/pulse`, `pkg/gltf`) | pass |
 | M4: the pass is timed by the GPU's clock | `just test` (`pkg/gpu`), with validation on; `just bench` | pass: two timestamps in order, nothing reported by the validation layers |
-| Unit tests | `just test` | 39 of 39 pass |
+| Web: every example runs in the page's modules | `just test-web` (Bun, no GPU) | pass: 7 of 7; all five examples start, step 30 ticks, make frames that parse and reset; the crates move through the Rapier module the same way twice; a file that is not GLB is refused with the reader's message |
+| Web: the page draws what the desktop draws | `just verify-web` (Deno 2.9.10 WebGPU on llvmpipe) | pass: triangle (tick 0), cube (60), scene (0), particles (240) and crates (45) each have 0 of 480,000 pixels unlike `pulse capture`; no validation error; the negative control (crates at tick 45 against tick 0) differs in 84,813 pixels |
+| Web: the byte layout | `just test` (`pkg/web`) | pass |
+| Unit tests | `just test` | 43 of 43 pass |
 | Acceptance checks | `just verify` | 43 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
 
@@ -131,6 +135,9 @@ What these numbers are, and are not:
 - **Physics across machines.** Poses are bit-equal between runs in this container. Rapier's `enhanced-determinism`
   promises the same across platforms; that was not tried.
 - **Physics speed.** Nothing was timed.
+- **The web page in a browser.** No browser with a WebGPU adapter has opened it: the browser here has none, and it
+  showed the page's fallback (the desktop screenshot and a message). Chrome compiles WGSL with Tint, not with naga as
+  Deno and bgpu do, so a shader Tint refuses would only show there. Keys, dragging and the pointer were not tried.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
 
 ## Known issues
@@ -146,8 +153,10 @@ What these numbers are, and are not:
 
 ## Next
 
-The four milestones and the physics integration are done. What would make the claims stronger, most useful first:
+The four milestones, the physics integration and the web page are done. What would make the claims stronger, most
+useful first:
 
-1. Run `just verify` and `just bench` on a hardware Vulkan GPU, and on a real display.
+1. Run `just verify` and `just bench` on a hardware Vulkan GPU, and on a real display; open the web page in Chrome,
+   Safari and Firefox.
 2. Load glTF files exported from Blender, and read vertex colors and sampler settings.
 3. Physics: collision events and bodies that come and go, when a demo needs them.

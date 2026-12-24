@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulse demos</title>
+  <meta name="description" content="The demos of Pulse, a Vulkan-first 3D game engine in Blood, running in your browser on WebAssembly and WebGPU.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="https://github.com/michidk/pulse"><img src="icon.svg" alt="" width="28" height="28"><span>Pulse</span></a>
+    <p class="tagline">A Vulkan-first 3D game engine in <a href="https://github.com/anomalyco/blood">Blood</a>. Here it runs on WebAssembly and draws with WebGPU.</p>
+  </header>
+
+  <main>
+    <nav class="tabs" role="tablist" aria-label="Demos"></nav>
+
+    <section class="stage">
+      <div class="view" id="view">
+        <canvas id="canvas" tabindex="0" aria-label="Demo picture. Arrow keys turn the camera."></canvas>
+        <div class="notice" id="notice" hidden></div>
+      </div>
+
+      <div class="bar">
+        <div class="buttons">
+          <button id="pause" type="button" aria-keyshortcuts="Space">Pause</button>
+          <button id="step" type="button" aria-keyshortcuts="N">Step</button>
+          <button id="reset" type="button" aria-keyshortcuts="R">Reset</button>
+          <span class="choices" id="choices"></span>
+        </div>
+        <output class="tick" id="tick" aria-live="off">tick 0</output>
+      </div>
+
+      <div class="about">
+        <h1 id="title"></h1>
+        <p id="summary"></p>
+        <p class="keys" id="keys"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Every frame is computed by the same Blood code as the desktop build: the examples, the glTF reader and the
+      Rapier physics are compiled to WebAssembly, and the page only hands their frames to WebGPU.
+      <a href="https://github.com/michidk/pulse">Source on GitHub</a> · MIT license ·
+      physics by <a href="https://rapier.rs">Rapier</a> (Apache-2.0)</p>
+  </footer>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

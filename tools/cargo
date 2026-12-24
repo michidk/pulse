@@ -2,6 +2,7 @@
 # Runs cargo for the one Rust crate of Pulse (pkg/physics/native) inside a Rust container, and copies the static
 # library it builds to pkg/physics/native/lib, where the Blood package links it.
 #   sh tools/cargo build --release
+#   sh tools/cargo wasm            # the same crate as a WebAssembly module, for the web page: build/web/physics.wasm
 # PULSE_RUST_IMAGE: the Rust image (default: rust:1.100.1-bookworm). It is never pulled without PULSE_PULL=1, because a
 # pull of 2 GB can be more than Docker's storage has room for.
 set -eu
@@ -16,8 +17,20 @@ if ! docker image inspect "$image" >/dev/null 2>&1 && [ "${PULSE_PULL:-0}" != 1 
   exit 1
 fi
 mkdir -p "$state/cargo" "$target" "$repo/pkg/physics/native/lib"
-docker run --rm -i --init --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
-  -e HOME="$state" -e CARGO_HOME="$state/cargo" -e CARGO_TARGET_DIR="$target" \
-  -v "$mount:$mount" -w "$repo/pkg/physics/native" "$image" cargo "$@"
+run() {
+  docker run --rm -i --init --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
+    -e HOME="$state" -e CARGO_HOME="$state/cargo" -e CARGO_TARGET_DIR="$target" "$@"
+}
+if [ "${1:-}" = wasm ]; then
+  # The image has no WebAssembly standard library, so a toolchain of the same version that has one is kept on the
+  # mounted disk.
+  version=$(docker run --rm "$image" rustc --version | cut -d' ' -f2)
+  run -e RUSTUP_HOME="$state/rustup" -v "$mount:$mount" -w "$repo/pkg/physics/native" "$image" sh -c \
+    "CARGO_HOME=/usr/local/cargo rustup toolchain install $version --profile minimal --target wasm32-unknown-unknown >&2 && PATH=$state/rustup/toolchains/$version-x86_64-unknown-linux-gnu/bin:\$PATH cargo rustc --release --target wasm32-unknown-unknown --crate-type cdylib"
+  mkdir -p "$repo/build/web"
+  cp "$target/wasm32-unknown-unknown/release/pulse_physics.wasm" "$repo/build/web/physics.wasm"
+  exit 0
+fi
+run -v "$mount:$mount" -w "$repo/pkg/physics/native" "$image" cargo "$@"
 lib="$target/release/libpulse_physics.a"
 if [ -f "$lib" ]; then cp "$lib" "$repo/pkg/physics/native/lib/"; fi

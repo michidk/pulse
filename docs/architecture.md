@@ -13,6 +13,8 @@ them.
 | `pulse.platform` | `pkg/platform` | The optional window and its input; hands a surface source to `pulse.gpu` | `pulse.gpu`, bgpu-window |
 | `pulse.render` | `pkg/render` | Turns a `pulse.Frame` into `pulse.gpu` calls and keeps what frames share, such as pipelines | `pulse`, `pulse.gpu` |
 | `pulse.cli` | `pkg/cli` | The `pulse` command and the native host | everything above, the examples |
+| `pulse.web` | `pkg/web` | The bytes the web page reads: a frame's draws with their uniforms, and an example's meshes and textures | `pulse` |
+| `pulse.wasm` | `web` | The WebAssembly module of the web page: opens, steps and draws the examples behind `pulse_web_*` exports | `pulse`, `pulse.gltf`, `pulse.physics`, `pulse.web`, the examples |
 | examples | `examples/<name>` | One runnable scene each | `pulse` |
 
 ```
@@ -22,6 +24,7 @@ examples/*  ──►  pulse (frame data)  ◄──  pulse.render  ──►  p
 pulse.gltf  ──►  pulse (scene data)
 pulse.physics  ──►  pulse (bodies)  ──►  Rapier (Rust static library)
 pulse.cli (native host) links all of it, reads the files and runs the examples
+pulse.wasm (web host) links the examples, pulse.gltf and pulse.physics; site/ draws its frames with WebGPU
 ```
 
 An example never calls the renderer. It returns a `pulse.Frame` for a tick, and the host hands that to `pulse.render`.
@@ -164,3 +167,28 @@ every run. In a window the host computes as many whole ticks as the clock is owe
 Every `--json` result is one object on stdout with `schema_version`, `command` and `ok`. Diagnostics go to stderr.
 Exit codes: 0 done, 1 the check or run failed, 2 the command line was wrong. A field is never removed or redefined
 without raising `schema_version`.
+
+## The web page
+
+The web page runs the same examples, with the same fixed ticks, as the desktop build. Only the host differs.
+
+- **Two WebAssembly modules.** `web/` (`pulse.wasm`) is the engine side: `pulse`, the examples, `pulse.gltf` and
+  `pulse.physics.Stage`, built with `blood build --target wasm32-unknown-unknown --emit cdylib`. The Rapier shim of
+  `pkg/physics/native` is a second module, built by `tools/cargo wasm`. Pulse imports the shim's five functions from
+  the page, which passes them across and copies float arrays between the two memories. Linking the Rust static
+  library into Pulse's module would put two allocators in one memory.
+- **Blood makes every byte the GPU reads.** `pulse.web` turns a `pulse.Frame` into one byte run: per draw the shader
+  path, depth, culling and blend flags, mesh and texture numbers, and the uniform that `pulse.object_bytes` or
+  `pulse.sprite_bytes` write, which are the functions `pulse.render` uses on the desktop. `site/engine.js` reads that
+  layout, and `site/render.js` hands it to WebGPU with the same vertex layouts, blend factors and depth rules as
+  `pulse.gpu`. The WGSL files are the examples' own.
+- **The pictures are the same.** `just verify-web` draws each example through `site/render.js` on WebGPU without a
+  browser (Deno's WebGPU on lavapipe) and compares it with `pulse capture`: every pixel must be equal. A browser
+  compiles WGSL with its own compiler (Tint in Chrome), which this check does not cover.
+- **Why not bgpu on the web.** bgpu has Vulkan and Direct3D 12 back ends and no WebGPU one. The browser already has
+  WebGPU, so the page uses it directly instead of a port of bgpu.
+- **Clang 20 for WebAssembly.** Blood's WebAssembly back end writes LLVM IR that Clang 18 cannot read. `tools/llvm`
+  unpacks Ubuntu's Clang 20 onto the mounted disk for `tools/web`, so the dev image stays as it is.
+
+`.github/workflows/pages.yml` runs `sh tools/web`, `bun test site/` and `just verify-web` on every push to `main` and
+publishes `build/site` to GitHub Pages.

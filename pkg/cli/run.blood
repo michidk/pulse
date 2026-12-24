@@ -109,7 +109,7 @@ priv const MAX_TICKS_PER_FRAME: u64 = 5
 
 priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(surface.format)
-    let stage: Stage<A> = Stage.new(scene)
+    let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene)
     defer stage.close()
     renderer.upload(gpu, stage.sim.app.meshes(), stage.sim.app.textures())?
     let held = Held {}

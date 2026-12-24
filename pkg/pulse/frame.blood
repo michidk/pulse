@@ -119,3 +119,33 @@ pub struct Frame {
     /// Drawn in this order. With depth on, the order does not change the picture.
     pub draws: Vec<Draw> = []
 }
+
+/// How many bytes the uniform of a mesh takes: three matrices and four vectors.
+pub const OBJECT_SIZE: u64 = 256
+
+/// What a shader for a mesh reads as its uniform: `clip_from_local`, `world_from_local`, `normal_from_local`, then
+/// `base_color`, `to_light`, `light_color` and `ambient`. Normals go to the world by the inverse transpose, so they
+/// stay square to a surface that was scaled unevenly.
+pub fn object_bytes(clip_from_world: math.Mat4, d: Draw, light: Light) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(OBJECT_SIZE)
+    let normal_from_local = if d.transform.try_inverse() is .Some(i) { i.transpose() } else { d.transform }
+    for m in [clip_from_world.mul(d.transform), d.transform, normal_from_local] {
+        for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) } }
+    }
+    for v in [d.material.base_color, light.direction.neg().extend(0.0), light.color.extend(0.0), light.ambient.extend(0.0)] {
+        for f in [v.x, v.y, v.z, v.w] { out.push_u32_le(f.to_bits()) }
+    }
+    out
+}
+
+/// What a shader for instances reads as its uniform: `clip_from_world`, then the directions that are right and up
+/// in the picture, so that each square can face the camera.
+pub fn sprite_bytes(camera: Camera) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(96)
+    let m = camera.clip_from_world()
+    let v = camera.view
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis, math.Vec4.new(v.x_axis.x, v.y_axis.x, v.z_axis.x, 0.0), math.Vec4.new(v.x_axis.y, v.y_axis.y, v.z_axis.y, 0.0)] {
+        for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) }
+    }
+    out
+}

@@ -1,0 +1,25 @@
+/// `pulse.wasm`: the WebAssembly module of the web page. Only `blood build --target wasm32` builds it.
+///
+/// The physics engine is a second WebAssembly module: its five functions are imported from the page, so the link
+/// leaves them undefined. That linker flag is why this is a package of its own: nothing native links it.
+Package {
+    name: "pulse.wasm"
+    src: "."
+    deps: [
+        Dep { name: "pulse" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "pulse.gltf" }
+        Dep { name: "pulse.physics", allow_ffi: true }
+        Dep { name: "pulse.web" }
+        Dep { name: "triangle" }
+        Dep { name: "cube" }
+        Dep { name: "scene" }
+        Dep { name: "particles" }
+        Dep { name: "crates" }
+    ]
+    caps: []
+    ffi: Ffi {
+        symbols: ["pulse_web_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

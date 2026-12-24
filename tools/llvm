@@ -1,0 +1,17 @@
+#!/bin/sh
+# Prints the directory of a Clang 20 that tools/bl can run, and fetches it the first time. Blood's WebAssembly back
+# end writes LLVM IR that the dev container's Clang 18 cannot read, so `tools/web` needs a newer one. It is unpacked
+# from Ubuntu 24.04's own packages onto the mounted disk, so the dev image and Docker's storage stay as they are.
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd)
+mount=${PULSE_MOUNT:-$(dirname "$repo")}
+state=${PULSE_STATE:-$mount/.blood-home}
+root="$state/llvm20/root"
+if [ ! -x "$root/usr/lib/llvm-20/bin/clang" ]; then
+  mkdir -p "$state/llvm20/debs"
+  docker run --rm --user 0 -v "$state/llvm20/debs:/out" ubuntu:24.04 sh -c \
+    "apt-get update -qq >/dev/null && cd /out && apt-get download -qq clang-20 lld-20 libclang-cpp20 libllvm20 libclang-common-20-dev llvm-20-linker-tools 2>/dev/null; chown -R $(id -u):$(id -g) /out" >&2
+  for deb in "$state/llvm20/debs"/*.deb; do dpkg-deb -x "$deb" "$root"; done
+  rm -rf "$state/llvm20/debs"
+fi
+echo "$root"

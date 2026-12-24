@@ -85,3 +85,21 @@ pub unsafe extern "C" fn pulse_physics_poses(world: *const World, out: *mut f32,
     }
     written
 }
+
+/// Room for `len` floats in this module's memory. On the web the engine is a WebAssembly module of its own, so the
+/// page copies arrays from Pulse's memory into room made here, and back.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn pulse_physics_alloc(len: usize) -> *mut f32 {
+    let mut room = vec![0f32; len].into_boxed_slice();
+    let p = room.as_mut_ptr();
+    std::mem::forget(room);
+    p
+}
+
+/// Gives back room that [`pulse_physics_alloc`] made for `len` floats.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn pulse_physics_dealloc(p: *mut f32, len: usize) {
+    drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len)));
+}

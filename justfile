@@ -23,8 +23,8 @@ test: native
 
 # Type check and lint: both must be clean before a change is done.
 check:
-    {{bl}} blood check pkg examples
-    {{bl}} blood lint pkg examples
+    {{bl}} blood check pkg examples web
+    {{bl}} blood lint pkg examples web
 
 # Say whether this machine can draw.
 doctor *args: build
@@ -70,5 +70,22 @@ screenshots: build
     {{bl}} {{pulse}} capture particles --tick 240 --out docs/screenshots/particles.png
     {{bl}} {{pulse}} capture crates --tick 45 --out docs/screenshots/crates.png
 
+# Build the web page into build/site: both WebAssembly modules, the page, shaders and assets.
+web:
+    sh tools/web
+
+# Build the web page and test its modules in Bun (no GPU): every example starts, steps and draws.
+test-web: web
+    bun test site/
+
+# Draw every demo through the web page's renderer on WebGPU (Deno, lavapipe) and check that each picture is exactly
+# the one `pulse capture` draws.
+verify-web: build web
+    {{bl}} env DENO_DIR={{justfile_directory()}}/build/deno $(sh tools/deno) run --allow-read --allow-write=build --allow-run=build/pulse --unstable-webgpu site/webgpu_check.js
+
+# Serve the web page on http://localhost:8000 (WebGPU needs a browser that has it).
+serve-web: web
+    python3 -m http.server -d build/site 8000
+
 # Everything a change must pass.
-all: check test verify
+all: check test verify test-web verify-web

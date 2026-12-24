@@ -41,36 +41,6 @@ pub fn Renderer.upload(mut r: Renderer, gpu: pulse.gpu.Gpu, meshes: [pulse.Mesh]
 /// The fields of `pulse.Vertex`: position, normal, uv, color.
 priv fn vertex_layout() -> Vec<pulse.gpu.Attribute> { [.F32x3, .F32x3, .F32x2, .F32x3] }
 
-/// How many bytes the uniform of a mesh takes: three matrices and four vectors.
-priv const OBJECT_SIZE: u64 = 256
-
-/// What a shader for a mesh reads as its uniform: `clip_from_local`, `world_from_local`, `normal_from_local`, then
-/// `base_color`, `to_light`, `light_color` and `ambient`. Normals go to the world by the inverse transpose, so they
-/// stay square to a surface that was scaled unevenly.
-pub fn object_bytes(clip_from_world: math.Mat4, d: pulse.Draw, light: pulse.Light) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(OBJECT_SIZE)
-    let normal_from_local = if d.transform.try_inverse() is .Some(i) { i.transpose() } else { d.transform }
-    for m in [clip_from_world.mul(d.transform), d.transform, normal_from_local] {
-        for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) } }
-    }
-    for v in [d.material.base_color, light.direction.neg().extend(0.0), light.color.extend(0.0), light.ambient.extend(0.0)] {
-        for f in [v.x, v.y, v.z, v.w] { out.push_u32_le(f.to_bits()) }
-    }
-    out
-}
-
-/// What a shader for instances reads as its uniform: `clip_from_world`, then the directions that are right and up
-/// in the picture, so that each square can face the camera.
-pub fn sprite_bytes(camera: pulse.Camera) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(96)
-    let m = camera.clip_from_world()
-    let v = camera.view
-    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis, math.Vec4.new(v.x_axis.x, v.y_axis.x, v.z_axis.x, 0.0), math.Vec4.new(v.x_axis.y, v.y_axis.y, v.z_axis.y, 0.0)] {
-        for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) }
-    }
-    out
-}
-
 priv fn blend_of(b: pulse.Blend) -> pulse.gpu.Blend { match b { .Opaque => .Opaque, .Alpha => .Alpha, .Additive => .Additive } }
 
 /// Makes a frame ready to draw: compiles shaders that were not seen before and writes the uniforms of its draws.
@@ -113,7 +83,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
                 pool.push(gpu.create_uniform(pipeline, 96))
                 r.uniforms.insert(key.clone(), pool.clone())
             }
-            gpu.write_uniform(pool[slot], sprite_bytes(frame.camera))
+            gpu.write_uniform(pool[slot], pulse.sprite_bytes(frame.camera))
             r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .None, vertices: d.vertices, instances: .Some(r.instances[batches]), count: batch.count })
             batches += 1
             continue
@@ -129,10 +99,10 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
         used.insert(pool_key.clone(), slot + 1)
         let pool = r.uniforms.get(pool_key) catch { NotFound { .. } => [] }
         if slot >= pool.len() {
-            pool.push(gpu.create_uniform(pipeline, OBJECT_SIZE, texture))
+            pool.push(gpu.create_uniform(pipeline, pulse.OBJECT_SIZE, texture))
             r.uniforms.insert(pool_key.clone(), pool.clone())
         }
-        gpu.write_uniform(pool[slot], object_bytes(clip_from_world, d, frame.light))
+        gpu.write_uniform(pool[slot], pulse.object_bytes(clip_from_world, d, frame.light))
         r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0, instances: .None, count: 0 })
     }
     gpu.check()?

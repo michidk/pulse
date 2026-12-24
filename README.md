@@ -8,7 +8,7 @@
 
 Built in [Blood](https://github.com/anomalyco/blood).
 
-[Demos](#demos) · [Try it](#try-it) · [Benchmark](#benchmark) · [Packages](#packages) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Development](#development)
+[Live demo](https://michidk.github.io/pulse/) · [Demos](#demos) · [Try it](#try-it) · [Benchmark](#benchmark) · [Packages](#packages) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Development](#development)
 
 [![Blood](https://img.shields.io/badge/Blood-0.0.19-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 [![bgpu](https://img.shields.io/badge/bgpu-2132429-dc1f3a)](https://github.com/Joseluk/bgpu/tree/2132429858ed1240686f644073edb432190070f1)
@@ -30,7 +30,7 @@ The engine was built example by example: a triangle, a rotating cube, a glTF sce
 
 ## Demos
 
-Each milestone is a demo you can run, and each picture here is a frame Pulse drew on Vulkan and read back.
+Each milestone is a demo you can run, and each picture here is a frame Pulse drew on Vulkan and read back. **[Run them in your browser](https://michidk.github.io/pulse/)**: the same examples compiled to WebAssembly and drawn with WebGPU, pixel for pixel the pictures below.
 
 | Triangle | Cube |
 |---|---|
@@ -87,6 +87,8 @@ ok
 | `just bench` | Times the particle example frame by frame in two memory layouts and writes every frame's numbers to `build/bench`. Takes `--counts`, `--seed`, `--frames`. |
 | `just verify` | Runs the acceptance checks and keeps the pictures it looked at in `build/verify`. |
 | `just screenshots` | Redraws the pictures in this README. |
+| `just web`, `just serve-web` | Builds the [web page](https://michidk.github.io/pulse/) into `build/site`: both WebAssembly modules, the page, shaders and assets; serves it on port 8000. |
+| `just test-web`, `just verify-web` | Runs every example in the page's modules in Bun; draws each through the page's WebGPU renderer (Deno, lavapipe) and checks it equals `pulse capture` pixel for pixel. |
 | `just assets`, `just validate-assets` | Writes the GLB fixtures again; checks them with the Khronos glTF Validator. Both run on the host. |
 | `just test`, `just check`, `just all` | Unit tests; type check and lint; everything a change must pass. |
 
@@ -134,6 +136,7 @@ Milliseconds, 120 frames after 10 of warmup, 800 × 600 off screen, seed 17. **T
 | `pulse.render` | [`pkg/render`](pkg/render) | Draws a frame with `pulse.gpu`. The same code draws off screen and in a window. |
 | `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |
 | `pulse.platform` | [`pkg/platform`](pkg/platform) | The optional window and its input, on X11 or Wayland. |
+| `pulse.web`, `pulse.wasm` | [`pkg/web`](pkg/web), [`web`](web) | The web host: the examples, the glTF reader and the physics stage as a WebAssembly module, and the bytes it hands the page. [`site`](site) is the page, which draws those frames with WebGPU. |
 | `pulse.cli` | [`pkg/cli`](pkg/cli) | The `pulse` command and the native host: the one place that provides the driver to the rest of the program. |
 | examples | [`examples`](examples) | One package per demo, depending on `pulse` alone. |
 
