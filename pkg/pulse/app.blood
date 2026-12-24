@@ -25,6 +25,8 @@ pub struct Step {
     pub input: Input = Input {}
     /// Where the physics engine has moved each of [[App.bodies]] to, in their order. Empty without bodies.
     pub poses: Vec<math.Mat4> = []
+    /// The game's own actions (not the engine's, which are in `input`) that apply at this tick, in the order they came.
+    pub actions: Vec<Action> = []
 }
 
 /// An example or a game. Its state is an ordinary struct, changed only by its named systems.
@@ -47,6 +49,19 @@ pub trait App {
     fn update(mut a: Self, system: str, step: Step)
     /// What to draw now, in a picture whose width over height is `aspect`.
     fn frame(a: Self, aspect: f32) -> Frame
+    /// The state at tick 0 for a seed. Only a game that uses chance needs to override it.
+    fn seeded(scene: Scene, seed: u64) -> Self { Self.new(scene) }
+    /// The actions it accepts: those of [[input_actions]] it reads, then its own. All of the engine's by default.
+    fn actions() -> Vec<ActionSpec> { input_actions() }
+    /// Why an action cannot be taken now, or `.None` when it can.
+    fn unavailable(a: Self, action: str) -> Option<str> { .None }
+    /// Its state as JSON, for `pulse inspect state`. Opaque (null) by default: the engine still reports the clock, the
+    /// camera, the light, the draws and the bodies.
+    fn state(a: Self) -> std.json.Value { std.json.Value.Null }
+    /// The names of the events it can tell, for discovery before anything has happened.
+    fn event_names() -> Vec<str> { [] }
+    /// The events since the last call, oldest first. A game that has some keeps them in its state until then.
+    fn take_events(mut a: Self) -> Vec<Event> { [] }
 }
 
 /// An application and the time it is at.
@@ -58,15 +73,25 @@ pub struct Sim<A> {
     pub tick: u64
     /// While paused, [[Sim.advance]] does nothing and [[Sim.step]] still does.
     pub paused: bool
+    /// What [[App.seeded]] was given, kept for [[Sim.reset]].
+    pub seed: Option<u64> = .None
 }
 
-pub fn Sim.new<A: App>(scene: Scene = Scene {}) -> Sim<A> { Sim { app: A.new(scene), scene: scene.clone(), tick: 0, paused: false } }
+/// Without a seed, the game starts from its own: [[App.new]].
+pub fn Sim.new<A: App>(scene: Scene = Scene {}, seed: Option<u64> = .None) -> Sim<A> { Sim { app: start<A>(scene, seed), scene: scene.clone(), tick: 0, paused: false, seed } }
+
+priv fn start<A: App>(scene: Scene, seed: Option<u64>) -> A {
+    match seed {
+        .Some(n) => A.seeded(scene, n),
+        .None => A.new(scene),
+    }
+}
 
 /// Computes one tick, even when paused: every system once, in order. `poses` is where the physics engine has the
 /// bodies after this tick.
-pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}, poses: Vec<math.Mat4> = []) {
+pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}, poses: Vec<math.Mat4> = [], actions: Vec<Action> = []) {
     s.tick += 1
-    let step = Step { tick: s.tick, input, poses: poses.clone() }
+    let step = Step { tick: s.tick, input, poses: poses.clone(), actions: actions.clone() }
     for name in A.systems() { App.update(mut s.app, name, step) }
 }
 
@@ -77,7 +102,7 @@ pub fn Sim.advance<A: App>(mut s: Sim<A>, input: Input = Input {}) {
 
 /// Goes back to tick 0. Whether it is paused stays as it is.
 pub fn Sim.reset<A: App>(mut s: Sim<A>) {
-    s.app = A.new(s.scene)
+    s.app = start<A>(s.scene, s.seed)
     s.tick = 0
 }
 

@@ -1,0 +1,25 @@
+#!/bin/sh
+# The `pulse` command from this checkout: put tools/bin on PATH. Runs build/pulse directly when this machine can, and
+# otherwise in a long-lived dev container (`pulse-dev-<uid>`), so that a session started by one call is still there
+# for the next. `tools/bin/pulse --stop-container` removes that container and every session in it.
+set -eu
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+bin="$repo/build/pulse"
+[ -x "$bin" ] || { echo "pulse: $bin is not built; run 'just build'" >&2; exit 4; }
+if [ "${1:-}" != "--stop-container" ] && "$bin" --version >/dev/null 2>&1; then exec "$bin" "$@"; fi
+mount=${PULSE_MOUNT:-$(dirname "$repo")}
+state=${PULSE_STATE:-$mount/.blood-home}
+image=${PULSE_IMAGE:-pulse-dev:24.04}
+name="pulse-dev-$(id -u)"
+if [ "${1:-}" = "--stop-container" ]; then docker rm -f "$name" >/dev/null 2>&1 || true; exit 0; fi
+running=$(docker container inspect -f '{{.State.Running}} {{.Image}}' "$name" 2>/dev/null || true)
+wanted=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)
+[ -n "$wanted" ] || { echo "pulse: no $image image; run any just recipe once to build it" >&2; exit 4; }
+if [ "$running" != "true $wanted" ]; then
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  mkdir -p "$state/tmp"
+  # Sessions live in /tmp/pulse (XDG_RUNTIME_DIR), on the mounted disk, private to this user.
+  docker run -d --name "$name" --init --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
+    -e HOME="$state" -e XDG_RUNTIME_DIR=/tmp -v "$state/tmp:/tmp" -v "$mount:$mount" "$image" sleep infinity >/dev/null
+fi
+exec docker exec -i -w "$PWD" -e PULSE_SESSION -e PULSE_SKILLS_DIR -e WGPU_BACKEND -e VK_INSTANCE_LAYERS "$name" "$bin" "$@"

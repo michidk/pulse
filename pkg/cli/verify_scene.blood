@@ -28,10 +28,10 @@ pub fn linear_of(encoded: u8) -> f64 {
 /// What is wrong with a picture of the viewer, worked out on the CPU from its world: each quarter of the sign must
 /// show its own color where the camera puts it, lit as the light of the frame says. `upside_down` asks for the
 /// colors a texture with its rows in the wrong order would show.
-priv fn sign_failures(shot: Shot, app: scene.Viewer, upside_down: bool = false) -> Vec<str> {
+priv fn sign_failures(shot: pulse.host.Shot, app: scene.Viewer, upside_down: bool = false) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(sign) = app.world.find("sign") else { return ["the scene has no node called 'sign'"] }
-    let frame = app.world.frame(aspect_of(shot.width, shot.height))
+    let frame = app.world.frame(pulse.host.aspect_of(shot.width, shot.height))
     let world = app.world.world_from_local(sign)
     let facing = std.num.max(world.transform_vector3(math.Vec3.Z).normalize_or_zero().dot(frame.light.direction.neg()), 0.0)
     let light = frame.light.ambient.add(frame.light.color.scale(facing))
@@ -52,7 +52,7 @@ priv fn sign_failures(shot: Shot, app: scene.Viewer, upside_down: bool = false) 
 }
 
 /// Draws the viewer one tick in, with an input on that tick, and checks the sign.
-priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: Verify) -> Option<Shot> needs { Machine, std.sys.Fs } {
+priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { Machine, std.sys.Fs } {
     let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, loaded, first)? } catch { pulse.gpu.Error { message, .. } => {
         v.add(name, false, message)
         return .None
@@ -90,7 +90,7 @@ priv fn demo_failures(s: pulse.Scene) -> Vec<str> {
 }
 
 priv fn verify_scene(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
-    let loaded = try { read_scene(scene.ASSET)? } catch { AssetError { message } => return v.add("scene.asset", false, message) }
+    let loaded = try { pulse.host.read_scene(scene.ASSET)? } catch { pulse.host.AssetError { message } => return v.add("scene.asset", false, message) }
     let wrong = demo_failures(loaded)
     v.add("scene.asset", wrong.is_empty(), if wrong.is_empty() { "${scene.ASSET}: 6 nodes, 5 meshes drawn 6 times, 5 surfaces, 2 textures; the crates share a mesh, and the marker is where its three parents put it" } else { std.text.join(wrong, "; ") })
 
@@ -102,9 +102,9 @@ priv fn verify_scene(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let flipped = sign_failures(first, sim.app, true)
     v.add("scene.orientation_negative_control", flipped.len() == 4, if flipped.len() == 4 { "asked for an upside-down texture instead, all 4 quarters fail" } else { "asked for an upside-down texture instead, ${flipped.len()} quarters fail, not 4" })
 
-    let frame = sim.app.frame(aspect_of(800, 600))
+    let frame = sim.app.frame(pulse.host.aspect_of(800, 600))
     frame.draws.clear()
-    let blank = try { shoot(sim.app.meshes(), sim.app.textures(), frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.negative_control", false, message) }
+    let blank = try { pulse.host.shoot(sim.app.meshes(), sim.app.textures(), frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.negative_control", false, message) }
     let caught = sign_failures(blank, sim.app)
     v.add("scene.negative_control", caught.len() == 4, if caught.len() == 4 { "with the draws left out, all 4 quarters fail" } else { "with the draws left out, ${caught.len()} quarters fail, not 4" })
 
@@ -117,7 +117,7 @@ priv fn verify_scene(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     }
 
     // Another file, built in another way, through the same viewer and renderer.
-    let other = try { read_scene(SECOND)? } catch { AssetError { message } => return v.add("scene.second_asset", false, message) }
+    let other = try { pulse.host.read_scene(SECOND)? } catch { pulse.host.AssetError { message } => return v.add("scene.second_asset", false, message) }
     let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, other)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.second_asset", false, message) }
     let background: [u8; 3] = [srgb8(scene.BACKGROUND.r), srgb8(scene.BACKGROUND.g), srgb8(scene.BACKGROUND.b)]
     let ok = other.nodes.len() == 2 && other.instances() == 2 && shot.draws == 2 && drawn_bounds(shot, background).is_some() && shot.pixels != first.pixels

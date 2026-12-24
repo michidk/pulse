@@ -51,7 +51,7 @@ pub fn inspect(asset: str) -> Inspect needs { std.sys.Fs } {
         schema_version: SCHEMA_VERSION, command: "inspect", ok: false, asset: asset.clone(), scene: "", nodes: 0, meshes: 0, instances: 0, shared_meshes: 0, surfaces: 0, vertices: 0,
         triangles: 0, textures: [], tree: [], truncated: false, error: .None,
     }
-    let scene = try { read_scene(asset)? } catch { AssetError { message } => {
+    let scene = try { pulse.host.read_scene(asset)? } catch { pulse.host.AssetError { message } => {
         out.error = .Some(message)
         return out
     } }

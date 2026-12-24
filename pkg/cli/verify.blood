@@ -40,7 +40,7 @@ pub struct Probe {
 }
 
 /// What is wrong with a picture, one line per probe that does not hold. Empty if all hold.
-pub fn failures(shot: Shot, probes: [Probe]) -> Vec<str> {
+pub fn failures(shot: pulse.host.Shot, probes: [Probe]) -> Vec<str> {
     let out: Vec<str> = []
     for p in probes {
         let x = std.num.min((p.x * shot.width.to_f64()).to_u64().to_u32(), shot.width - 1)
@@ -74,7 +74,7 @@ priv fn triangle_probes() -> Vec<Probe> {
 }
 
 /// Writes a picture a check looked at, and gives its path if that worked.
-priv fn save(shot: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
+priv fn save(shot: pulse.host.Shot, path: str) -> Option<str> needs { std.sys.Fs } {
     if shot.write_png(path) is .Some(_) { .None } else { .Some(path.clone()) }
 }
 
@@ -113,9 +113,9 @@ priv fn verify_triangle(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     v.add("triangle.pixels", wrong.is_empty(), detail, save(shot, "$dir/triangle.png"))
 
     // The same frame without its draws must fail the same probes, or the probes prove nothing.
-    let frame = triangle.Triangle.new(pulse.Scene {}).frame(aspect_of(800, 600))
+    let frame = triangle.Triangle.new(pulse.Scene {}).frame(pulse.host.aspect_of(800, 600))
     frame.draws.clear()
-    let blank = try { shoot([], [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.negative_control", false, message) }
+    let blank = try { pulse.host.shoot([], [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.negative_control", false, message) }
     let caught = failures(blank, triangle_probes())
     let ok = caught.len() == 5 && blank.draws == 0
     let detail = if ok { "with the draw left out, the 5 probes inside the face fail and the 5 outside still hold" } else { "with the draw left out, ${caught.len()} probes fail instead of 5" }
@@ -144,7 +144,7 @@ pub fn near(pixel: [u8; 4], want: [u8; 3], tolerance: u8) -> bool {
 @derive(Copy, Eq) pub struct Bounds { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
 
 /// The box around every pixel that is not the background, give or take 8 a channel. `.None` if all are background.
-pub fn drawn_bounds(shot: Shot, background: [u8; 3]) -> Option<Bounds> {
+pub fn drawn_bounds(shot: pulse.host.Shot, background: [u8; 3]) -> Option<Bounds> {
     let (left, top, right, bottom): (u32, u32, u32, u32) = (shot.width, shot.height, 0, 0)
     let found = false
     for y in 0..shot.height {
@@ -172,9 +172,9 @@ priv fn cube_corners(world: math.Mat4) -> Vec<math.Vec3> {
 
 /// What is wrong with a picture of the cube example at a state, worked out on the CPU from the same camera: where its
 /// outline must be, and which face colors must be seen where. Empty if nothing is.
-priv fn cube_failures(shot: Shot, state: cube.Cube) -> Vec<str> {
+priv fn cube_failures(shot: pulse.host.Shot, state: cube.Cube) -> Vec<str> {
     let out: Vec<str> = []
-    let camera = state.orbit.camera(aspect_of(shot.width, shot.height))
+    let camera = state.orbit.camera(pulse.host.aspect_of(shot.width, shot.height))
     let world = state.transform()
     let (left, top, right, bottom): (f32, f32, f32, f32) = (std.f32.MAX, std.f32.MAX, std.f32.MIN, std.f32.MIN)
     for corner in cube_corners(world) {
@@ -213,7 +213,7 @@ priv fn cube_failures(shot: Shot, state: cube.Cube) -> Vec<str> {
     out
 }
 
-priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<Shot> needs { Machine, std.sys.Fs } {
+priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { Machine, std.sys.Fs } {
     let shot = try { shoot_app<cube.Cube>(tick, width, height)? } catch { pulse.gpu.Error { message, .. } => {
         v.add(name, false, message)
         return .None
@@ -241,9 +241,9 @@ priv fn verify_cube(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     }
 
     let sim: pulse.Sim<cube.Cube> = pulse.Sim.at(60)
-    let frame = sim.app.frame(aspect_of(800, 600))
+    let frame = sim.app.frame(pulse.host.aspect_of(800, 600))
     frame.draws.clear()
-    let blank = try { shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.negative_control", false, message) }
+    let blank = try { pulse.host.shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.negative_control", false, message) }
     let caught = cube_failures(blank, sim.app)
     v.add("cube.negative_control", caught.len() > 0, if caught.is_empty() { "with the draw left out, the cube checks still pass" } else { "with the draw left out: ${caught[0]}" })
 }
@@ -256,7 +256,7 @@ priv fn overlap_frame(near_first: bool, depth: bool) -> pulse.Frame {
     let material = pulse.Material { shader: cube.SHADER, depth }
     let near = pulse.Draw { material: material.clone(), mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, 1.5)) }
     let far = pulse.Draw { material, mesh: .Some(pulse.MeshId { index: 1 }), transform: math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, -1.5)) }
-    let camera = pulse.Camera.perspective(math.Vec3.new(0.0, 0.0, 8.0), math.Vec3.ZERO, 0.7853982, aspect_of(400, 400))
+    let camera = pulse.Camera.perspective(math.Vec3.new(0.0, 0.0, 8.0), math.Vec3.ZERO, 0.7853982, pulse.host.aspect_of(400, 400))
     pulse.Frame { clear: cube.BACKGROUND, camera, draws: if near_first { [near, far] } else { [far, near] } }
 }
 
@@ -264,8 +264,8 @@ priv fn overlap_frame(near_first: bool, depth: bool) -> pulse.Frame {
 priv fn verify_occlusion(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let name = "cube.occlusion"
     let meshes: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [NEAR; 6]), pulse.Mesh.cube(1.5, [FAR; 6])]
-    let a = try { shoot(meshes, [], overlap_frame(true, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
-    let b = try { shoot(meshes, [], overlap_frame(false, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let a = try { pulse.host.shoot(meshes, [], overlap_frame(true, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let b = try { pulse.host.shoot(meshes, [], overlap_frame(false, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     // The middle is covered by both cubes; a little way out, only by the far one.
     let probes: Vec<Probe> = [
         Probe { name: "the near cube in the middle", x: 0.5, y: 0.5, lo: [245, 150, 30], hi: [255, 170, 50] },
@@ -278,7 +278,7 @@ priv fn verify_occlusion(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } 
     v.add(name, wrong.is_empty(), detail, save(b, "$dir/cube-occlusion.png"))
 
     // Without the depth test the same far-last order must put the far cube on top, or the check above proves nothing.
-    let flat = try { shoot(meshes, [], overlap_frame(true, false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.occlusion_negative_control", false, message) }
+    let flat = try { pulse.host.shoot(meshes, [], overlap_frame(true, false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.occlusion_negative_control", false, message) }
     let caught = failures(flat, probes)
     v.add("cube.occlusion_negative_control", caught.len() == 1, if caught.len() == 1 { "with depth off and the far cube drawn last, it covers the near one" } else { "with depth off, ${caught.len()} probes fail instead of 1" }, save(flat, "$dir/cube-occlusion-no-depth.png"))
 }

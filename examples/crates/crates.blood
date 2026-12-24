@@ -84,6 +84,7 @@ impl pulse.App for Pile {
     fn textures(_a: Pile) -> Vec<pulse.Texture> { [pulse.Texture.solid("white", [255, 255, 255, 255])] }
     fn bodies(a: Pile) -> Vec<pulse.Body> { a.bodies.clone() }
     fn systems() -> Vec<str> { ["place", "orbit"] }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit"]) }
     fn update(mut a: Pile, system: str, step: pulse.Step) {
         match system {
             "place" => place(mut a, step),

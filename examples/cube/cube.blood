@@ -22,10 +22,15 @@ pub const SPIN_X: f32 = 0.5
     pub angle_y: f32
     pub angle_x: f32
     pub orbit: pulse.Orbit
+    /// How many whole turns around Y were already told as `cube.turned` events.
+    pub turns_told: u64 = 0
 }
 
 /// Where the cube is in the world: turned around X first, then around Y.
 pub fn Cube.transform(c: Cube) -> math.Mat4 { math.Mat4.from_rotation_y(c.angle_y).mul(math.Mat4.from_rotation_x(c.angle_x)) }
+
+/// How many whole turns it has made around Y.
+pub fn Cube.turns(c: Cube) -> u64 { std.f32.floor(c.angle_y / 6.2831855).to_u64() }
 
 /// Turns the cube a little.
 priv fn spin(mut c: Cube, step: pulse.Step) {
@@ -43,6 +48,26 @@ impl pulse.App for Cube {
     fn textures(_a: Cube) -> Vec<pulse.Texture> { [] }
     fn bodies(_a: Cube) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["spin", "orbit"] }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit"]) }
+    fn state(a: Cube) -> std.json.Value {
+        let s = std.json.object()
+        s.push("angle_y", std.json.Value.from_f64(a.angle_y.to_f64()))
+        s.push("angle_x", std.json.Value.from_f64(a.angle_x.to_f64()))
+        s.push("orbit", pulse.orbit_json(a.orbit))
+        s.push("turns", std.json.Value.from_u64(a.turns()))
+        s.finish()
+    }
+    fn event_names() -> Vec<str> { ["cube.turned"] }
+    fn take_events(mut a: Cube) -> Vec<pulse.Event> {
+        let out: Vec<pulse.Event> = []
+        while a.turns_told < a.turns() {
+            a.turns_told += 1
+            let data = std.json.object()
+            data.push("turns", std.json.Value.from_u64(a.turns_told))
+            out.push(pulse.Event { name: "cube.turned", data: data.finish() })
+        }
+        out
+    }
     fn update(mut a: Cube, system: str, step: pulse.Step) {
         match system {
             "spin" => spin(mut a, step),

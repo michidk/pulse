@@ -12,6 +12,7 @@ them.
 | `pulse.gpu` | `pkg/gpu` | Adapter selection, opaque handles, targets, pipelines, command recording, submission, readback, window surfaces and presentation | bgpu |
 | `pulse.platform` | `pkg/platform` | The optional window and its input; hands a surface source to `pulse.gpu` | `pulse.gpu`, bgpu-window |
 | `pulse.render` | `pkg/render` | Turns a `pulse.Frame` into `pulse.gpu` calls and keeps what frames share, such as pipelines | `pulse`, `pulse.gpu` |
+| `pulse.host` | `pkg/host` | The command registry; session hosts (one game, one clock, a private Unix socket); the state, digest and changes a session reports; drawing one frame off screen | `pulse`, `pulse.gpu`, `pulse.render`, `pulse.physics`, `pulse.gltf` |
 | `pulse.cli` | `pkg/cli` | The `pulse` command and the native host | everything above, the examples |
 | `pulse.web` | `pkg/web` | The bytes the web page reads: a frame's draws with their uniforms, and an example's meshes and textures | `pulse` |
 | `pulse.wasm` | `web` | The WebAssembly module of the web page: opens, steps and draws the examples behind `pulse_web_*` exports | `pulse`, `pulse.gltf`, `pulse.physics`, `pulse.web`, the examples |
@@ -164,9 +165,32 @@ every run. In a window the host computes as many whole ticks as the clock is owe
 
 ## Command output
 
-Every `--json` result is one object on stdout with `schema_version`, `command` and `ok`. Diagnostics go to stderr.
-Exit codes: 0 done, 1 the check or run failed, 2 the command line was wrong. A field is never removed or redefined
-without raising `schema_version`.
+Every command is an entry of the registry in `pkg/host/registry.blood`; `--help`, `--schema`, parsing and the checks
+a session host makes come from it. Every `--json` result is one object on stdout. The tooling commands (`doctor`,
+`capture` of an example, `run`, `inspect scene`, `bench`, `verify`) print `schema_version`, `command` and `ok`;
+session and discovery commands print the result shape of [agents.md](agents.md). Diagnostics go to stderr. Exit
+codes: 0 ok, 1 failed, 2 invalid, 3 conflict, 4 unavailable, 5 timeout, 6 internal. A field is never removed or
+redefined without raising `schema_version`.
+
+## Sessions
+
+`pulse session start GAME --name N` runs `pulse session host` in the background (a game outside this repository runs
+its own binary, named in its `pulse-game.json`). The host links `pulse.host.serve<A>`: it owns one
+`pulse.physics.Stage<A>`, listens on `$XDG_RUNTIME_DIR/pulse/N.sock` in a directory only its user may enter, and
+refuses a peer with another uid. Each later `pulse` call is one connection: one JSON request, one JSON reply.
+
+- **One path for every action.** `pulse input` checks the arguments against the game's `pulse.ActionSpec` and queues
+  them; the next tick folds engine actions into `pulse.Input` and passes a game's own as `Step.actions`, in the order
+  they were queued, before the systems run. Nothing parses or encodes JSON on the frame path of a run without a
+  session.
+- **The clock is the host's.** Paused, it blocks on the socket; running, it ticks at 60 Hz between requests and
+  catches up at most five ticks. `step`, `wait` in a paused session and `reset` are the only other ways time moves.
+- **State is engine-derived plus adapters.** The engine reports the clock, the frame (camera, light, every draw)
+  and the bodies of any game; `pulse.App.state` adds what the game keeps. The digest is SHA-256 over the canonical
+  JSON. Cursors name a world generation, a revision and an event, so `observe --since` can return changes or ask for a
+  resync.
+- **Roles are bound by the host** with tokens it writes to its private session file; `pulse.host.Options.privileged`
+  decides whether the developer role exists at all.
 
 ## The web page
 

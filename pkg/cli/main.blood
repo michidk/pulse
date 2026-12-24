@@ -1,74 +1,148 @@
 /// The `pulse` command. It is also the native host: the one place that provides the GPU, so no other package needs FFI.
 ///
-/// - `pulse doctor [--json]` says whether this machine can draw: the Vulkan adapter, its driver, and the displays.
-///
-/// Results go to stdout, diagnostics to stderr. Exit codes: 0 done, 1 the check failed, 2 the command line was wrong.
+/// Every command is an entry of the registry in `pulse.host` (`pulse --help` lists them); parsing, `--help` and
+/// `--schema` come from it. Results go to stdout, diagnostics to stderr. Exit codes follow the status of the result:
+/// 0 ok, 1 failed, 2 invalid, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
 namespace pulse.cli
 
 /// What drawing and simulating need: the GPU and the physics engine.
 pub bundle Machine = { pulse.gpu.Host, pulse.physics.Engine }
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = pulse.host.VERSION
 /// Raised when a field of the JSON output changes meaning or goes away. Adding a field does not raise it.
-pub const SCHEMA_VERSION: u64 = 1
+pub const SCHEMA_VERSION: u64 = pulse.host.SCHEMA_VERSION
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+/// What the commands need of the system.
+pub bundle Sys = { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random }
+
+pub fn main() -> u8 needs { Sys } {
     provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null } { run(std.os.args()) } }
 }
 
-priv const USAGE: str = "usage: pulse doctor [--json]
-       pulse capture EXAMPLE [--out FILE.png] [--width N] [--height N] [--tick N] [--asset FILE.glb] [--orbit YAW,PITCH] [--light YAW,PITCH] [--pointer X,Y] [--preset N] [--validation] [--json]
-       pulse run EXAMPLE [--width N] [--height N] [--frames N] [--asset FILE.glb] [--validation] [--json]
-       pulse inspect scene --asset FILE.glb [--json]
-       pulse bench particles [--counts N,N,...] [--seed N] [--frames N] [--out DIR] [--json]
-       pulse verify [--out DIR] [--json]
-examples: triangle, cube, scene, particles, crates. --orbit, --light, --pointer (0 to 1 from the top left) and --preset (a number key) are the input of the first tick, so they need --tick 1 or more."
-
-priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    let a = try { Args.parse(args)? } catch { Usage { message } => {
-        std.sys.Stdio.eprintln("pulse: $message\n$USAGE")
+priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
+    if args.len() == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+        if args.len() > 1 {
+            let words: Vec<str> = []
+            for i in 1..args.len() { words.push(args[i].clone()) }
+            words.push("--help")
+            return run(words)
+        }
+        print(pulse.host.overview_help())
+        return if args.len() == 0 { 2 } else { 0 }
+    }
+    if args[0] == "--version" {
+        print("pulse ${VERSION}")
+        return 0
+    }
+    if args.len() > 1 && args[0] == "session" && args[1] == "host" { return host_main(args[2..args.len()]) }
+    let p = try { pulse.host.parse(args)? } catch { pulse.host.Invalid { message } => {
+        std.sys.Stdio.eprintln("pulse: $message")
+        let wants_json = false
+        for a in args { if a == "--json" { wants_json = true } }
+        if wants_json { print(local_reply(args[0], "invalid", std.json.Value.Null, message, "pulse --help")) }
         return 2
     } }
-    match a.command {
+    if p.help {
+        print(p.spec.help())
+        return 0
+    }
+    if p.schema {
+        let o = std.json.object()
+        o.push("schema_version", std.json.Value.from_u64(SCHEMA_VERSION))
+        o.push("command", std.json.Value.parse(std.json.encode(p.spec)) ?? std.json.Value.Null)
+        print(o.finish().encode())
+        return 0
+    }
+    let session_given = p.text("session").is_some() || (p.spec.runs == .Session)
+    if p.spec.runs == .Session || (p.spec.runs == .Either && p.text("session").is_some()) {
+        let topic = p.text("topic") ?? ""
+        if p.spec.name == "describe" && topic != "actions" && topic != "state" && topic != "events" { return describe(p) }
+        return session_command(p)
+    }
+    let _ = session_given
+    let json = p.flag("json")
+    match p.spec.name {
+        "describe" => describe(p),
+        "games list" => games_list(p),
+        "session start" => session_start(p),
+        "session list" => session_list(json),
+        "skills list" | "skills show" | "skills check" | "skills export" => skills_command(p),
         "doctor" => {
             let d = doctor()
-            print(if a.json { std.json.encode(d) } else { d.text() })
+            print(if json { std.json.encode(d) } else { d.text() })
             if d.ok { 0 } else { 1 }
         }
         "capture" => {
-            let c = capture(a.demo, a.tick, a.width, a.height, a.out ?? "${a.demo}.png", a.validation, a.asset, pulse.Input { orbit: a.orbit, light: a.light, choice: a.preset, pointer: a.pointer })
+            let demo = p.text("example") ?? ""
+            if demo.is_empty() {
+                std.sys.Stdio.eprintln("pulse: capture needs an example, or --session NAME for a running session")
+                return 2
+            }
+            let first = try { first_input(p)? } catch { pulse.host.Invalid { message } => {
+                std.sys.Stdio.eprintln("pulse: $message")
+                return 2
+            } }
+            let c = capture(demo, p.integer("tick") ?? 0, (p.integer("width") ?? 800).to_u32(), (p.integer("height") ?? 600).to_u32(), p.text("out") ?? "$demo.png", p.flag("validation"), p.text("asset"), first)
             if c.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
-            if a.json { print(std.json.encode(c)) } else if c.out is .Some(to) { print("wrote $to") }
+            if json { print(std.json.encode(c)) } else if c.out is .Some(to) { print("wrote $to") }
             if c.ok { 0 } else { 1 }
         }
         "run" => {
-            let r = run_demo(a.demo, RunOptions { width: a.width, height: a.height, frames: a.frames, validation: a.validation }, a.asset)
+            let r = run_demo(p.text("example") ?? "", RunOptions { width: (p.integer("width") ?? 800).to_u32(), height: (p.integer("height") ?? 600).to_u32(), frames: p.integer("frames") ?? 0, validation: p.flag("validation") }, p.text("asset"))
             if r.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
-            if a.json { print(std.json.encode(r)) }
+            if json { print(std.json.encode(r)) }
             if r.ok { 0 } else { 1 }
         }
-        "inspect" => {
-            let i = inspect(a.asset ?? "")
+        "inspect scene" => {
+            let i = inspect(p.text("asset") ?? "")
             if i.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
-            if a.json { print(std.json.encode(i)) } else if i.ok { print(i.text()) }
+            if json { print(std.json.encode(i)) } else if i.ok { print(i.text()) }
             if i.ok { 0 } else { 1 }
         }
         "bench" => {
-            let b = bench(a.counts, a.seed, if a.frames == 0 { 120 } else { a.frames }, a.out ?? "build/bench")
+            let counts = try { counts_of(p.text("counts") ?? "1000,10000,100000")? } catch { pulse.host.Invalid { message } => {
+                std.sys.Stdio.eprintln("pulse: $message")
+                return 2
+            } }
+            let frames = p.integer("frames") ?? 0
+            let b = bench(counts, p.integer("seed") ?? 17, if frames == 0 { 120 } else { frames }, p.text("out") ?? "build/bench")
             if b.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
-            if a.json { print(std.json.encode(b)) } else if b.ok { print(b.text()) }
+            if json { print(std.json.encode(b)) } else if b.ok { print(b.text()) }
             if b.ok { 0 } else { 1 }
         }
         "verify" => {
-            let v = verify(a.out ?? "build/verify")
-            if a.json { print(std.json.encode(v)) } else { print(v.text()) }
+            let v = verify(p.text("out") ?? "build/verify")
+            if json { print(std.json.encode(v)) } else { print(v.text()) }
             if v.ok { 0 } else { 1 }
         }
         _ => {
-            std.sys.Stdio.eprintln(USAGE)
+            std.sys.Stdio.eprintln("pulse: '${p.spec.name}' runs in a session: give --session NAME")
             2
         }
     }
+}
+
+/// The input of the first tick of a capture without a session.
+priv fn first_input(p: pulse.host.Parsed) -> pulse.Input fails { pulse.host.Invalid } {
+    let i = pulse.Input {}
+    if p.text("orbit") is .Some(v) { i.orbit = pair("--orbit", v)? }
+    if p.text("light") is .Some(v) { i.light = pair("--light", v)? }
+    if p.text("pointer") is .Some(v) { i.pointer = .Some(pair("--pointer", v)?) }
+    if p.integer("preset") is .Some(n) { i.choice = .Some(n.to_u8()) }
+    let none = pulse.Input {}
+    if i != none && (p.integer("tick") ?? 0) == 0 { fail pulse.host.Invalid { message: "--orbit, --light, --pointer and --preset are the input of the first tick, so they need --tick 1 or more" } }
+    i
+}
+
+priv fn counts_of(text: str) -> Vec<u64> fails { pulse.host.Invalid } {
+    let counts: Vec<u64> = []
+    for part in text.split(",") {
+        let count = std.num.parse_u64(part) catch { _ => fail pulse.host.Invalid { message: "--counts takes numbers with commas between them, not '$text'" } }
+        if count == 0 || count > 2_000_000 { fail pulse.host.Invalid { message: "each of --counts must be from 1 to 2000000" } }
+        counts.push(count)
+    }
+    if counts.len() > 8 { fail pulse.host.Invalid { message: "--counts takes at most 8 numbers" } }
+    counts
 }
 
 pub fn Verify.text(v: Verify) -> str {
@@ -81,120 +155,13 @@ pub fn Verify.text(v: Verify) -> str {
 
 priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
 
-/// A command line that cannot be understood.
-pub struct Usage { pub message: str }
-
-/// The command line, taken apart.
-pub struct Args {
-    pub command: str
-    /// The example, for the commands that take one.
-    pub demo: str = ""
-    pub json: bool = false
-    pub validation: bool = false
-    pub width: u32 = 800
-    pub height: u32 = 600
-    pub tick: u64 = 0
-    pub frames: u64 = 0
-    pub out: Option<str> = .None
-    pub asset: Option<str> = .None
-    /// Radians to turn the camera and the light on the first tick: around the Y axis, and up.
-    pub orbit: math.Vec2 = math.Vec2.ZERO
-    pub light: math.Vec2 = math.Vec2.ZERO
-    pub pointer: Option<math.Vec2> = .None
-    pub preset: Option<u8> = .None
-    /// For `bench`: how many particles in each run, and what the clouds are made from.
-    pub counts: Vec<u64> = [1000, 10000, 100000]
-    pub seed: u64 = 17
-}
-
 /// Two numbers with a comma between them.
-priv fn pair(word: str, value: str) -> math.Vec2 fails { Usage } {
-    let parts = std.text.split(value, ",")
-    if parts.len() != 2 { fail Usage { message: "$word takes two numbers with a comma between them, not '$value'" } }
-    let x = std.num.parse_f64(parts[0]) catch { _ => fail Usage { message: "$word takes two numbers with a comma between them, not '$value'" } }
-    let y = std.num.parse_f64(parts[1]) catch { _ => fail Usage { message: "$word takes two numbers with a comma between them, not '$value'" } }
+priv fn pair(word: str, value: str) -> math.Vec2 fails { pulse.host.Invalid } {
+    let parts = value.split(",")
+    if parts.len() != 2 { fail pulse.host.Invalid { message: "$word takes two numbers with a comma between them, not '$value'" } }
+    let x = std.num.parse_f64(parts[0]) catch { _ => fail pulse.host.Invalid { message: "$word takes two numbers with a comma between them, not '$value'" } }
+    let y = std.num.parse_f64(parts[1]) catch { _ => fail pulse.host.Invalid { message: "$word takes two numbers with a comma between them, not '$value'" } }
     math.Vec2.new(x.to_f32(), y.to_f32())
-}
-
-pub fn Args.parse(args: [str]) -> Args fails { Usage } {
-    if args.len() == 0 { fail Usage { message: "no command" } }
-    let a = Args { command: args[0].clone() }
-    let i: u64 = 1
-    while i < args.len() {
-        let word = args[i].clone()
-        i += 1
-        match word {
-            "--json" => a.json = true,
-            "--validation" => a.validation = true,
-            "--width" | "--height" | "--tick" | "--frames" | "--out" | "--asset" | "--orbit" | "--light" | "--pointer" | "--preset" | "--counts" | "--seed" => {
-                if i >= args.len() { fail Usage { message: "$word needs a value" } }
-                let value = args[i].clone()
-                i += 1
-                if word == "--out" {
-                    a.out = .Some(value)
-                    continue
-                }
-                if word == "--asset" {
-                    a.asset = .Some(value)
-                    continue
-                }
-                if word == "--orbit" {
-                    a.orbit = pair(word, value)?
-                    continue
-                }
-                if word == "--light" {
-                    a.light = pair(word, value)?
-                    continue
-                }
-                if word == "--pointer" {
-                    a.pointer = .Some(pair(word, value)?)
-                    continue
-                }
-                if word == "--counts" {
-                    a.counts = []
-                    for part in std.text.split(value, ",") {
-                        let count = std.num.parse_u64(part) catch { _ => fail Usage { message: "--counts takes numbers with commas between them, not '$value'" } }
-                        if count == 0 || count > 2_000_000 { fail Usage { message: "each of --counts must be from 1 to 2000000" } }
-                        a.counts.push(count)
-                    }
-                    if a.counts.len() > 8 { fail Usage { message: "--counts takes at most 8 numbers" } }
-                    continue
-                }
-                let n = std.num.parse_u64(value) catch { _ => fail Usage { message: "$word takes a number, not '$value'" } }
-                if word == "--tick" {
-                    a.tick = n
-                    continue
-                }
-                if word == "--frames" {
-                    a.frames = n
-                    continue
-                }
-                if word == "--seed" {
-                    a.seed = n
-                    continue
-                }
-                if word == "--preset" {
-                    if n == 0 || n > 9 { fail Usage { message: "--preset must be from 1 to 9" } }
-                    a.preset = .Some(n.to_u8())
-                    continue
-                }
-                if n == 0 || n > 8192 { fail Usage { message: "$word must be from 1 to 8192" } }
-                if word == "--width" { a.width = n.to_u32() } else { a.height = n.to_u32() }
-            }
-            _ => {
-                if word.starts_with("-") || !a.demo.is_empty() { fail Usage { message: "unexpected '$word'" } }
-                a.demo = word
-            }
-        }
-    }
-    if (a.command == "capture" || a.command == "run") && a.demo.is_empty() { fail Usage { message: "${a.command} needs the name of an example" } }
-    if a.command == "bench" && a.demo != "particles" { fail Usage { message: "bench takes 'particles'" } }
-    if a.command == "bench" && a.frames > 10_000 { fail Usage { message: "--frames must be at most 10000 for bench" } }
-    if a.command == "inspect" && (a.demo != "scene" || a.asset.is_none()) { fail Usage { message: "inspect takes 'scene' and --asset FILE.glb" } }
-    if (a.orbit != math.Vec2.ZERO || a.light != math.Vec2.ZERO || a.pointer.is_some() || a.preset.is_some()) && (a.command != "capture" || a.tick == 0) {
-        fail Usage { message: "--orbit, --light, --pointer and --preset are for capture, and need --tick 1 or more" }
-    }
-    a
 }
 
 /// What `pulse doctor` found.

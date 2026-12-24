@@ -1,0 +1,238 @@
+/// The logical state of a running game as JSON, its digest, and what changed between two states. The engine reports
+/// what it owns for every game (the clock, the camera, the light, every draw and every body); a game adds its own
+/// state through [[pulse.App.state]].
+namespace pulse.host
+
+/// The value with the keys of every object sorted, so that the same state always reads the same.
+pub fn canonical(v: std.json.Value) -> std.json.Value {
+    if v.is_object() {
+        let std.json.Value.Object { keys, values } = v else { return v.clone() }
+        let pairs: Vec<(str, u64)> = []
+        for i in 0..keys.len() { pairs.push((keys.get(i).clone(), i)) }
+        pairs.sort_by_key(|p| p.0.clone())
+        let out = std.json.object()
+        for p in pairs { out.push(p.0, canonical(values.get(p.1))) }
+        return out.finish()
+    }
+    if v.is_array() {
+        let std.json.Value.List { items } = v else { return v.clone() }
+        let out: Vec<std.json.Value> = []
+        for i in 0..items.len() { out.push(canonical(items.get(i))) }
+        return pulse.list_of(move out)
+    }
+    v.clone()
+}
+
+/// "sha256:" and the hex of the SHA-256 of the canonical JSON.
+pub fn digest(v: std.json.Value) -> str { "sha256:${hex(std.crypto.sha256(std.bytes.of_str(canonical(v).encode())))}" }
+
+priv fn hex(bytes: [u8; 32]) -> str {
+    let all: Vec<u8> = []
+    for b in bytes { all.push(b) }
+    std.text.to_hex(all)
+}
+
+/// Adds to `out` each place where `new` differs from `old`, as `{path, from, to}`, up to `limit` of them. Objects are
+/// compared key by key and lists of the same length item by item; anything else is one change.
+pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<std.json.Value>, limit: u64) {
+    if out.len() >= limit { return }
+    if old.is_object() && new.is_object() {
+        let std.json.Value.Object { keys: new_keys, .. } = new else { return }
+        let std.json.Value.Object { keys: old_keys, .. } = old else { return }
+        for i in 0..new_keys.len() {
+            let k = new_keys.get(i)
+            let before = field(old, k)
+            let after = field(new, k)
+            diff(before, after, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit)
+        }
+        for i in 0..old_keys.len() {
+            let k = old_keys.get(i)
+            if new.get_view(k).is_none() { diff(field(old, k), std.json.Value.Null, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit) }
+        }
+        return
+    }
+    if old.is_array() && new.is_array() && old.len() == new.len() {
+        for i in 0..new.len() {
+            let before = item(old, i)
+            let after = item(new, i)
+            diff(before, after, "$path[$i]", mut out, limit)
+        }
+        return
+    }
+    if old.encode() == new.encode() { return }
+    let change = std.json.object()
+    change.push("path", std.json.Value.Str { value: path.clone() })
+    change.push("from", old)
+    change.push("to", new)
+    out.push(change.finish())
+}
+
+/// The part of a value at a path such as `game.orbit.yaw` or `draws[0].mesh`. Null when there is nothing there.
+pub fn at_path(v: std.json.Value, path: str) -> std.json.Value {
+    let here = v.clone()
+    for part in path.split(".") {
+        let name = part.clone()
+        let index: Option<u64> = .None
+        let open = try part.find("[")
+        if open is .Ok(at) && part.ends_with("]") {
+            name = part[0..at].clone()
+            let n: Option<u64> = try std.num.parse_u64(part[at + 1..part.len() - 1].clone())
+            if n.is_none() { return std.json.Value.Null }
+            index = n
+        }
+        if !name.is_empty() { here = field(here, name) }
+        if index is .Some(i) { here = item(here, i) }
+    }
+    here
+}
+
+/// The value under a key, or null.
+pub fn field(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    std.json.Value.Null
+}
+
+/// The item at a place in a list, or null.
+pub fn item(v: std.json.Value, i: u64) -> std.json.Value {
+    if v.at_view(i) is .Some(x) { return x.to_owned() }
+    std.json.Value.Null
+}
+
+priv fn num(x: f64) -> std.json.Value { std.json.Value.from_f64(x) }
+
+priv fn text_value(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+/// What a frame shows, as the engine sees it: the camera, the light and every draw. Instance data is summed up by its
+/// count and a digest of its bytes.
+pub fn frame_state(frame: pulse.Frame) -> std.json.Value {
+    let camera = std.json.object()
+    camera.push("view", pulse.mat4_json(frame.camera.view))
+    camera.push("projection", pulse.mat4_json(frame.camera.projection))
+    let eye = frame.camera.view.try_inverse() ?? math.Mat4.IDENTITY
+    camera.push("eye", pulse.vec3_json(math.Vec3.new(eye.w_axis.x, eye.w_axis.y, eye.w_axis.z)))
+    let light = std.json.object()
+    light.push("direction", pulse.vec3_json(frame.light.direction))
+    light.push("color", pulse.vec3_json(frame.light.color))
+    light.push("ambient", pulse.vec3_json(frame.light.ambient))
+    let draws: Vec<std.json.Value> = []
+    for i in 0..frame.draws.len() {
+        let d = frame.draws[i]
+        let o = std.json.object()
+        o.push("index", std.json.Value.from_u64(i))
+        o.push("shader", text_value(d.material.shader))
+        o.push("mesh", match d.mesh { .Some(m) => std.json.Value.from_u64(m.index.to_u64()), .None => std.json.Value.Null })
+        o.push("texture", match d.material.texture { .Some(t) => std.json.Value.from_u64(t.index.to_u64()), .None => std.json.Value.Null })
+        o.push("blend", text_value(match d.material.blend { .Opaque => "opaque", .Alpha => "alpha", .Additive => "additive" }))
+        o.push("base_color", pulse.list_of([num(d.material.base_color.x.to_f64()), num(d.material.base_color.y.to_f64()), num(d.material.base_color.z.to_f64()), num(d.material.base_color.w.to_f64())]))
+        o.push("transform", pulse.mat4_json(d.transform))
+        if d.instances is .Some(inst) {
+            o.push("instances", std.json.Value.from_u64(inst.count.to_u64()))
+            o.push("instances_digest", text_value("sha256:${hex(std.crypto.sha256(inst.bytes))}"))
+        } else {
+            o.push("vertices", std.json.Value.from_u64(d.vertices.to_u64()))
+        }
+        draws.push(o.finish())
+    }
+    let out = std.json.object()
+    out.push("clear", pulse.list_of([num(frame.clear.r), num(frame.clear.g), num(frame.clear.b), num(frame.clear.a)]))
+    out.push("camera", camera.finish())
+    out.push("light", light.finish())
+    out.push("draws", pulse.list_of(move draws))
+    out.finish()
+}
+
+/// The whole logical state of a game: the clock, what its frame shows at this aspect, its bodies, and its own state.
+/// The digest is taken over this.
+pub fn world_state<A: pulse.App>(stage: pulse.physics.Stage<A>, aspect: f32) -> std.json.Value needs { pulse.physics.Engine } {
+    let s = std.json.object()
+    s.push("tick", std.json.Value.from_u64(stage.sim.tick))
+    s.push("seed", match stage.sim.seed { .Some(n) => std.json.Value.from_u64(n), .None => std.json.Value.Null })
+    s.push("frame", frame_state(stage.sim.app.frame(aspect)))
+    let bodies: Vec<std.json.Value> = []
+    for p in stage.poses() { bodies.push(pulse.mat4_json(p)) }
+    s.push("bodies", pulse.list_of(move bodies))
+    s.push("game", stage.sim.app.state())
+    s.finish()
+}
+
+/// Which parts of the state are reported, and from where. Nothing a game keeps is hidden without saying so.
+pub fn coverage<A: pulse.App>(stage: pulse.physics.Stage<A>) -> std.json.Value {
+    let parts: Vec<std.json.Value> = []
+    for (part, source, note) in [
+        ("tick", "engine", "the clock"),
+        ("seed", "engine", "what the game started from"),
+        ("frame.camera", "engine", "view and projection of the frame the game describes"),
+        ("frame.light", "engine", "the far light and the ambient light"),
+        ("frame.draws", "engine", "every draw: shader, mesh, texture, blend, color, transform; instances by count and digest"),
+        ("bodies", "engine", "where the physics engine has each rigid body"),
+    ] {
+        let o = std.json.object()
+        o.push("path", text_value(part))
+        o.push("source", text_value(source))
+        o.push("covered", std.json.Value.Bool { value: true })
+        o.push("note", text_value(note))
+        parts.push(o.finish())
+    }
+    let game = stage.sim.app.state()
+    let o = std.json.object()
+    o.push("path", text_value("game"))
+    o.push("source", text_value(if game.is_null() { "none" } else { "adapter" }))
+    o.push("covered", std.json.Value.Bool { value: !game.is_null() })
+    o.push("note", text_value(if game.is_null() { "the game keeps state of its own that it does not report: implement pulse.App.state to cover it" } else { "what the game's pulse.App.state reports" }))
+    parts.push(o.finish())
+    pulse.list_of(move parts)
+}
+
+/// Each mesh draw that can be seen, with where its bounding box lands in a `width` x `height` picture, as
+/// [left, top, right, bottom] pixels. A draw without a mesh has no bounds the engine knows.
+pub fn visible(meshes: [pulse.Mesh], frame: pulse.Frame, width: u32, height: u32) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for i in 0..frame.draws.len() {
+        let d = frame.draws[i]
+        let o = std.json.object()
+        o.push("draw", std.json.Value.from_u64(i))
+        o.push("shader", text_value(d.material.shader))
+        if d.instances is .Some(inst) {
+            o.push("instances", std.json.Value.from_u64(inst.count.to_u64()))
+            o.push("bounds", std.json.Value.Null)
+            out.push(o.finish())
+            continue
+        }
+        let .Some(id) = d.mesh else {
+            o.push("bounds", std.json.Value.Null)
+            out.push(o.finish())
+            continue
+        }
+        let index = id.index.to_u64()
+        if index >= meshes.len() || meshes[index].vertices.is_empty() { continue }
+        let lo = math.Vec3.splat(1.0e30)
+        let hi = math.Vec3.splat(-1.0e30)
+        for v in meshes[index].vertices {
+            lo = lo.min(v.position)
+            hi = hi.max(v.position)
+        }
+        let left: f32 = 1.0e30
+        let top: f32 = 1.0e30
+        let right: f32 = -1.0e30
+        let bottom: f32 = -1.0e30
+        let seen = false
+        for x in [lo.x, hi.x] { for y in [lo.y, hi.y] { for z in [lo.z, hi.z] {
+            let p = d.transform.transform_point3(math.Vec3.new(x, y, z))
+            if frame.camera.project(p, width, height) is .Some(s) {
+                seen = true
+                left = std.num.min(left, s.x)
+                top = std.num.min(top, s.y)
+                right = std.num.max(right, s.x)
+                bottom = std.num.max(bottom, s.y)
+            }
+        } } }
+        let w = width.to_f32()
+        let h = height.to_f32()
+        if !seen || right < 0.0 || bottom < 0.0 || left > w || top > h { continue }
+        o.push("mesh", std.json.Value.from_u64(index))
+        o.push("mesh_name", text_value(meshes[index].name))
+        o.push("bounds", pulse.list_of([num(std.num.max(left, 0.0).to_f64()), num(std.num.max(top, 0.0).to_f64()), num(std.num.min(right, w).to_f64()), num(std.num.min(bottom, h).to_f64())]))
+        out.push(o.finish())
+    }
+    pulse.list_of(move out)
+}

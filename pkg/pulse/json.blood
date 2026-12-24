@@ -1,0 +1,37 @@
+/// Math values as JSON, for state that games and the engine report. Vectors are arrays; a matrix is its 16 numbers
+/// column by column.
+namespace pulse
+
+pub fn f32_json(x: f32) -> std.json.Value { std.json.Value.from_f64(x.to_f64()) }
+
+pub fn vec2_json(v: math.Vec2) -> std.json.Value { list_json([v.x, v.y]) }
+
+pub fn vec3_json(v: math.Vec3) -> std.json.Value { list_json([v.x, v.y, v.z]) }
+
+pub fn mat4_json(m: math.Mat4) -> std.json.Value {
+    let all: Vec<f32> = []
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { all.push(f) } }
+    list_json(all)
+}
+
+pub fn orbit_json(o: Orbit) -> std.json.Value {
+    let s = std.json.object()
+    s.push("target", vec3_json(o.target))
+    s.push("yaw", f32_json(o.yaw))
+    s.push("pitch", f32_json(o.pitch))
+    s.push("distance", f32_json(o.distance))
+    s.finish()
+}
+
+/// A JSON array of these values.
+pub fn list_of(move items: Vec<std.json.Value>) -> std.json.Value {
+    let b: buf<std.json.Value> = std.buf.new()
+    for v in items { b.push(v.clone()) }
+    std.json.Value.List { items: b }
+}
+
+priv fn list_json(xs: [f32]) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for x in xs { items.push(f32_json(x)) }
+    list_of(move items)
+}

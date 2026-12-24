@@ -1,0 +1,92 @@
+---
+name: pulse-play
+description: Drive a running Pulse game from the command line - queue its actions, move its clock by exact ticks, read what changed, wait for events and capture evidence. Use to operate a game's controls, reproduce behavior step by step, or check what an action does.
+---
+
+# Play a Pulse game
+
+Read `pulse-explore` first if you do not know the game. Every command below takes `--json`; check `status` (and the
+exit code) before you read `result`.
+
+## Start paused, so that time is yours
+
+```sh
+pulse session start cube --name play --headless --paused --seed 17 --json
+pulse describe actions --session play --json
+```
+
+The same game, seed and actions at the same ticks always give the same state: that is how you reproduce something.
+
+## Act
+
+```sh
+pulse input camera.orbit --args '{"yaw":15}' --session play --json
+```
+
+An action is checked against its params and queued; `result.applies_at_tick` says when it takes effect: at the start
+of the next tick, after anything queued before it (`result.seq`). Arguments can also come from a file or stdin:
+`--args @move.json`, `--args -`. A refusal says why: `unavailable` (no such action, or not now: see `reason`) or
+`invalid` (wrong arguments: the message names the param and its range).
+
+## Move the clock
+
+```sh
+pulse step 1 --session play --json
+pulse step 59 --session play --json
+```
+
+`step N` runs exactly N ticks and stays paused. Every reply carries `tick`, `revision` and `world_generation`.
+
+## See what changed
+
+```sh
+pulse observe --session play --json
+pulse observe --since g1.r60.e3 --session play --json
+pulse events --since g1.r60.e3 --limit 20 --session play --json
+```
+
+`observe` gives a `cursor`; pass it back as `--since` to get the `events` and the state `changes` (`path`, `from`,
+`to`) since then. Use the cursor a reply gave you, not the example above. `resync: true` means the cursor is too old
+(or from before a `reset`): read `pulse inspect state` again. `pulse inspect state --session play --json` gives
+everything, with its `digest`.
+
+## Wait for something
+
+```sh
+pulse wait --event cube.turned --max-ticks 600 --session play --json
+```
+
+In a paused session this advances the clock tick by tick until the event, at most `--max-ticks`; `status: timeout`
+(exit 5) if it never comes. Event names: `pulse describe events --session play --json`.
+
+## Evidence
+
+```sh
+pulse capture --session play --out artifacts/play.png --json
+```
+
+The real renderer draws the current frame. The reply has the same `tick` and `digest` as `inspect state` at that
+moment, and `visible`: each mesh drawn, with its bounds on the picture in pixels.
+
+## Several steps at once
+
+```sh
+pulse batch --session play --file checks/play.json --json
+```
+
+The file is a JSON list run in order, stopping at the first failure (`result.failed_at`):
+`[{"op":"step","count":59}, {"op":"input","action":"camera.orbit","args":{"yaw":15}}, {"op":"step"},
+{"op":"assert","path":"state.game.orbit.yaw","above":0.86}, {"op":"capture","out":"artifacts/a.png"}]`.
+An assert takes `path` (into `tick`, `revision`, `digest`, `paused` or `state...`) and one of `equals`,
+`not_equals`, `above`, `below`. A failed assert ends the batch with status `failed` (exit 1).
+
+## Retries
+
+Give a command `--request-id ID` when you might send it twice (a timeout, a lost reply). The same id with the same
+command returns the first reply and runs nothing again; the same id with another command is a `conflict`.
+
+## Finish
+
+```sh
+pulse session stop play --json
+```

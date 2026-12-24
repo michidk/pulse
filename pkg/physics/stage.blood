@@ -8,16 +8,16 @@ pub struct Stage<A> {
 }
 
 /// An application at tick 0. Close it with [[Stage.close]].
-pub fn Stage.new<A: pulse.App>(scene: pulse.Scene) -> Stage<A> needs { Engine } {
-    let sim: pulse.Sim<A> = pulse.Sim.new(scene)
+pub fn Stage.new<A: pulse.App>(scene: pulse.Scene, seed: Option<u64> = .None) -> Stage<A> needs { Engine } {
+    let sim: pulse.Sim<A> = pulse.Sim.new(scene, seed)
     let world = World.of(sim.app.bodies())
     Stage { sim, world }
 }
 
 /// Computes one tick, even when paused: the bodies move first, then the systems run and see where they are.
-pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}) needs { Engine } {
+pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}, actions: Vec<pulse.Action> = []) needs { Engine } {
     s.world.step()
-    s.sim.step(input, s.world.poses())
+    s.sim.step(input, s.world.poses(), actions)
 }
 
 /// Computes one tick unless paused.
@@ -33,6 +33,9 @@ pub fn Stage.reset<A: pulse.App>(mut s: Stage<A>) needs { Engine } {
 }
 
 pub fn Stage.close<A: pulse.App>(s: Stage<A>) needs { Engine } { s.world.close() }
+
+/// Where the physics engine has each body now, in the order of [[pulse.App.bodies]].
+pub fn Stage.poses<A: pulse.App>(s: Stage<A>) -> Vec<math.Mat4> needs { Engine } { s.world.poses() }
 
 /// The state after exactly `ticks` ticks. The first tick gets `first` as its input, the others none.
 pub fn Stage.at<A: pulse.App>(ticks: u64, scene: pulse.Scene, first: pulse.Input = pulse.Input {}) -> Stage<A> needs { Engine } {

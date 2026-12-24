@@ -42,7 +42,7 @@ namespace pulse.cli
 
 /// Runs an example by name. `asset` replaces the GLB file it loads.
 pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
-    let scene = try { read_scene(asset ?? asset_of(demo))? } catch { AssetError { message } => {
+    let scene = try { pulse.host.read_scene(asset ?? asset_of(demo))? } catch { pulse.host.AssetError { message } => {
         let r = Run.new(demo, o)
         r.error = .Some(message)
         return r
@@ -185,7 +185,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
             std.sys.Clock.sleep(std.time.millis(10))
             continue
         }
-        let frame = stage.sim.app.frame(aspect_of(surface.width(), surface.height()))
+        let frame = stage.sim.app.frame(pulse.host.aspect_of(surface.width(), surface.height()))
         renderer.prepare(gpu, frame)?
         let picture = try { surface.acquire(gpu)? } catch { why => {
             if why is .Lost {

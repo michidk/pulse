@@ -90,19 +90,39 @@ ok
 | `just web`, `just serve-web` | Builds the [web page](https://michidk.github.io/pulse/) into `build/site`: both WebAssembly modules, the page, shaders and assets; serves it on port 8000. |
 | `just test-web`, `just verify-web` | Runs every example in the page's modules in Bun; draws each through the page's WebGPU renderer (Deno, lavapipe) and checks it equals `pulse capture` pixel for pixel. |
 | `just assets`, `just validate-assets` | Writes the GLB fixtures again; checks them with the Khronos glTF Validator. Both run on the host. |
+| `just test-session` | Drives real sessions through `pulse` as an agent would, and runs every command the skills show. |
 | `just test`, `just check`, `just all` | Unit tests; type check and lint; everything a change must pass. |
 
-Every command takes `--json` and then prints one object with `schema_version`, `command` and `ok`. It exits 0 when it worked, 1 when the check or run failed, and 2 for a wrong command line. Results go to stdout and diagnostics to stderr.
+Every command takes `--json` and then prints one JSON object; `pulse --help` lists the commands, `pulse COMMAND --help` explains one and `pulse COMMAND --schema` gives its arguments as JSON. The tooling commands print `schema_version`, `command` and `ok`; session and discovery commands print a `status` and a `result` ([docs/agents.md](docs/agents.md)). Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal. Results go to stdout and diagnostics to stderr.
 
 ```console
 $ just capture triangle --json
 {"schema_version":1,"command":"capture","ok":true,"demo":"triangle","tick":0,"width":800,"height":600,"out":"triangle.png","draws":1,"systems":[],"validation":false,"adapter":{"name":"llvmpipe (LLVM 20.1.2, 256 bits)","backend":"vulkan","device_type":"cpu","driver":"llvmpipe","driver_info":"Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)","vendor_id":65541,"device_id":0},"error":null}
 ```
 
+### Drive a game from the command line
+
+`pulse` can also run a game in a named session and drive it with the game's own actions, one JSON result per call:
+what a coding agent or a test script needs to play, inspect and verify a game. [docs/agents.md](docs/agents.md) is the
+reference, and [`skills/`](skills) has the skills that teach an agent the workflow.
+
+```sh
+export PATH="$PWD/tools/bin:$PATH"
+pulse session start cube --name orbit --headless --paused --seed 17 --json
+pulse describe actions --session orbit --json
+pulse step 59 --session orbit --json
+pulse input camera.orbit --args '{"yaw":15}' --session orbit --json
+pulse step 1 --session orbit --json
+pulse capture --session orbit --out cube-60.png --json
+pulse inspect state --session orbit --json
+pulse session stop orbit --json
+```
+
 Or paste this prompt into your coding agent:
 
 ```text
-Clone https://github.com/michidk/pulse with its submodules, read AGENTS.md and run `just verify`.
+Clone https://github.com/michidk/pulse with its submodules, read AGENTS.md and run `just verify`. Then run
+`just build`, put tools/bin on PATH, and follow `pulse skills show pulse-explore`.
 ```
 
 Without `just`, the recipes are one line each in the [justfile](justfile): `tools/bl` runs any command in the container. On Linux x86-64 with Clang 16+ and a Vulkan driver installed, the same `blood` and `build/pulse` commands work without it.
@@ -137,6 +157,7 @@ Milliseconds, 120 frames after 10 of warmup, 800 × 600 off screen, seed 17. **T
 | `pulse.gpu` | [`pkg/gpu`](pkg/gpu) | The GPU adapter over bgpu: Vulkan adapter, targets, pipelines, passes, readback, window surfaces. No bgpu or Vulkan type in its drawing API. |
 | `pulse.platform` | [`pkg/platform`](pkg/platform) | The optional window and its input, on X11 or Wayland. |
 | `pulse.web`, `pulse.wasm` | [`pkg/web`](pkg/web), [`web`](web) | The web host: the examples, the glTF reader and the physics stage as a WebAssembly module, and the bytes it hands the page. [`site`](site) is the page, which draws those frames with WebGPU. |
+| `pulse.host` | [`pkg/host`](pkg/host) | Runs a game for the `pulse` command: the command registry, session hosts reached over a private Unix socket, the state and digest a session reports, and drawing a frame off screen. |
 | `pulse.cli` | [`pkg/cli`](pkg/cli) | The `pulse` command and the native host: the one place that provides the driver to the rest of the program. |
 | examples | [`examples`](examples) | One package per demo, depending on `pulse` alone. |
 

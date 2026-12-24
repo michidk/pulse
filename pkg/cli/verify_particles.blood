@@ -5,7 +5,7 @@ namespace pulse.cli
 /// the middle of the light is from left to right.
 priv struct Glow { lit: u64, warm: u64, cool: u64, middle_x: f64 }
 
-priv fn glow_of(shot: Shot) -> Glow {
+priv fn glow_of(shot: pulse.host.Shot) -> Glow {
     let g = Glow { lit: 0, warm: 0, cool: 0, middle_x: 0.0 }
     let (sum, weight): (u64, u64) = (0, 0)
     for y in 0..shot.height {
@@ -28,7 +28,7 @@ priv fn glow_of(shot: Shot) -> Glow {
 }
 
 /// The night must show both warm and cool light, and stay dark in its top corners.
-priv fn night_failures(shot: Shot) -> Vec<str> {
+priv fn night_failures(shot: pulse.host.Shot) -> Vec<str> {
     let out: Vec<str> = []
     let g = glow_of(shot)
     if g.lit < 3000 { out.push("only ${g.lit} pixels glow, not 3000 or more") }
@@ -41,7 +41,7 @@ priv fn night_failures(shot: Shot) -> Vec<str> {
     out
 }
 
-priv fn night(tick: u64, first: pulse.Input) -> Shot needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
+priv fn night(tick: u64, first: pulse.Input) -> pulse.host.Shot needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
 
 /// A frame with squares of the particle shader in front of a camera at z = 5, and maybe a cube before them.
 priv fn sprite_frame(squares: [(math.Vec3, f32, math.Vec3)], cube_at: Option<math.Vec3>, depth: bool) -> pulse.Frame {
@@ -61,8 +61,8 @@ priv const BLOCK: math.Vec3 = math.Vec3 { x: 0.3, y: 0.02, z: 0.02 }
 priv fn verify_sprites(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let name = "particles.blending"
     let block: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [BLOCK; 6])]
-    let one = try { shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
-    let two = try { shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST), (math.Vec3.ZERO, 2.0, SECOND_LIGHT)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let one = try { pulse.host.shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let two = try { pulse.host.shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST), (math.Vec3.ZERO, 2.0, SECOND_LIGHT)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let (a, b) = (one.at(200, 200), two.at(200, 200))
     let (want_a, want_b) = (srgb_of(FIRST), srgb_of(FIRST.add(SECOND_LIGHT)))
     let ok = near(a, want_a, 3) && near(b, want_b, 3) && one.draws == 1 && two.draws == 1
@@ -71,11 +71,11 @@ priv fn verify_sprites(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     // A cube one unit before a light that is wider than it: the cube keeps its color, and the light shows beside it.
     let name = "particles.depth"
     let light: Vec<(math.Vec3, f32, math.Vec3)> = [(math.Vec3.new(0.0, 0.0, -1.0), 4.0, SECOND_LIGHT)]
-    let hidden = try { shoot(block, [], sprite_frame(light, .Some(math.Vec3.new(0.0, 0.0, 1.0)), true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let hidden = try { pulse.host.shoot(block, [], sprite_frame(light, .Some(math.Vec3.new(0.0, 0.0, 1.0)), true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let (middle, beside) = (hidden.at(200, 200), hidden.at(200, 90))
     let want = srgb_of(BLOCK)
     v.add(name, near(middle, want, 2) && beside[2] > 60, "behind the cube the light adds nothing: the middle is (${middle[0]}, ${middle[1]}, ${middle[2]}), the cube's own (${want[0]}, ${want[1]}, ${want[2]}); beside the cube the light is (${beside[0]}, ${beside[1]}, ${beside[2]})", save(hidden, "$dir/particles-depth.png"))
-    let through = try { shoot(block, [], sprite_frame(light, .Some(math.Vec3.new(0.0, 0.0, 1.0)), false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.depth_negative_control", false, message) }
+    let through = try { pulse.host.shoot(block, [], sprite_frame(light, .Some(math.Vec3.new(0.0, 0.0, 1.0)), false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.depth_negative_control", false, message) }
     let lit = through.at(200, 200)
     v.add("particles.depth_negative_control", !near(lit, want, 2) && lit[2].to_u32() > middle[2].to_u32() + 40, "with the depth test off the light shines through the cube: the middle is (${lit[0]}, ${lit[1]}, ${lit[2]})", save(through, "$dir/particles-no-depth.png"))
 }
@@ -91,9 +91,9 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { Machine, std.sys.Fs, s
     v.add("particles.repeatable", again.pixels == shot.pixels, if again.pixels == shot.pixels { "the fixed seed gives the same pixels at tick 240 twice" } else { "tick 240 drawn twice gives different pixels" })
 
     let sim: pulse.Sim<particles.Show> = pulse.Sim.at(240)
-    let frame = sim.app.frame(aspect_of(800, 600))
+    let frame = sim.app.frame(pulse.host.aspect_of(800, 600))
     let _ = frame.draws.pop() catch { NotFound { .. } => return v.add("particles.negative_control", false, "the frame has no draws") }
-    let dark = try { shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.negative_control", false, message) }
+    let dark = try { pulse.host.shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.negative_control", false, message) }
     let caught = night_failures(dark)
     v.add("particles.negative_control", caught.len() == 3 && dark.draws == 3, if caught.len() == 3 { "with the instanced draw left out, nothing glows: ${caught[0]}" } else { "with the instanced draw left out, ${caught.len()} checks fail, not 3" }, save(dark, "$dir/particles-no-draw.png"))
 
@@ -104,10 +104,10 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { Machine, std.sys.Fs, s
         records.cloud.update(records.attractor, pulse.TICK_SECONDS)
         columns.cloud.update(columns.attractor, pulse.TICK_SECONDS)
     }
-    let (a, b) = (records.frame(aspect_of(800, 600)), columns.frame(aspect_of(800, 600)))
+    let (a, b) = (records.frame(pulse.host.aspect_of(800, 600)), columns.frame(pulse.host.aspect_of(800, 600)))
     let same_bytes = a.draws[3].instances is .Some(x) && b.draws[3].instances is .Some(y) && x.bytes == y.bytes && x.count == 10000
-    let pa = try { shoot(records.meshes(), [], a, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
-    let pb = try { shoot(columns.meshes(), [], b, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let pa = try { pulse.host.shoot(records.meshes(), [], a, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let pb = try { pulse.host.shoot(columns.meshes(), [], b, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let ok = records.cloud.checksum() == columns.cloud.checksum() && same_bytes && pa.pixels == pb.pixels && night_failures(pa).is_empty()
     v.add(name, ok, "after 120 ticks of 10000 particles, records and columns have the checksum ${records.cloud.checksum()} and ${columns.cloud.checksum()}, ${if same_bytes { "the same" } else { "different" }} instance bytes and ${if pa.pixels == pb.pixels { "the same" } else { "different" }} pixels")
 
@@ -125,9 +125,9 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { Machine, std.sys.Fs, s
     let ok = true
     for key in [1u8, 2, 3] {
         let sim: pulse.Sim<particles.Show> = pulse.Sim.at(60, pulse.Scene {}, pulse.Input { choice: .Some(key) })
-        let frame = sim.app.frame(aspect_of(800, 600))
+        let frame = sim.app.frame(pulse.host.aspect_of(800, 600))
         let count = if frame.draws[3].instances is .Some(batch) { batch.count.to_u64() } else { 0 }
-        let drawn = try { shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+        let drawn = try { pulse.host.shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
         if count != particles.PRESETS[key.to_u64() - 1] || drawn.draws != 4 || glow_of(drawn).lit < 1000 { ok = false }
         seen.push("key $key draws $count particles in ${drawn.draws} draws, ${glow_of(drawn).lit} pixels glow")
         let _ = save(drawn, "$dir/particles-preset$key.png")

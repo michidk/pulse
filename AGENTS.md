@@ -18,7 +18,8 @@ just bench --counts 1000,10000 --json
 just verify --json        # acceptance checks, on a virtual display
 just test-web             # the web page's modules in Bun: every example starts, steps and draws
 just verify-web           # the web renderer's pictures equal pulse capture's, pixel for pixel
-just all                  # check, test, verify, test-web and verify-web
+just test-session         # sessions through the pulse command, and every command the skills show
+just all                  # check, test, verify, test-web, verify-web and test-session
 ```
 
 `just` is one line per recipe over `tools/bl`; read the `justfile` if it is not installed. Run `build/pulse` from the
@@ -27,12 +28,17 @@ root of the repository: it reads shader files by path.
 Name `pkg` and `examples` (or a path under them) in `check`, `lint` and `test`. A bare command also covers `third_party/bgpu`, which is
 slow and not ours to fix.
 
+To drive a game rather than change the engine, put `tools/bin` on PATH and read `pulse skills show pulse-explore`;
+[docs/agents.md](docs/agents.md) is the reference.
+
 ## Rules
 
 - Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe`, the GPU services and `pulse.physics.Engine`.
 - An example implements `pulse.App` and depends on `pulse` and `math` alone. To add one, add its package under
   `examples/`, its name to `DEMOS`, `shoot_demo`, `systems_of` (and `asset_of` if it loads a GLB file) in
-  `pkg/cli/capture.blood` and to `run_demo` in `pkg/cli/run.blood`, its checks to `pkg/cli/verify*.blood` with a
+  `pkg/cli/capture.blood`, to `run_demo` in `pkg/cli/run.blood`, to `builtin_games` and `host_main` in
+  `pkg/cli/sessions.blood` and to `static_actions` in `pkg/cli/discover.blood`, list the actions it reads in
+  `App.actions`, its checks to `pkg/cli/verify*.blood` with a
   negative control, and its picture to `just screenshots` and the README.
 - An example with rigid bodies returns them from `App.bodies` and reads `step.poses`; it never depends on
   `pulse.physics`. The Rust side is `pkg/physics/native`: build it with `just native` (`tools/cargo`), never with a
@@ -46,6 +52,12 @@ slow and not ours to fix.
 - Never state a benchmark number without the adapter it ran on. `llvmpipe` is a CPU: its numbers are not GPU
   performance. If you change the particle arithmetic, change it in both `move_records` and `move_columns`.
 - `pulse.gltf` refuses what it does not read, with a message that says what to do. Do not make it guess.
+- Every `pulse` command is an entry of `pkg/host/registry.blood`, with an example that the tests parse. Do not parse
+  arguments anywhere else. A game's actions are not commands: they come from `pulse.App.actions` and go through
+  `pulse input`, so a new action needs no change to the CLI, the skills or the tests.
+- A session never moves time except by its clock, `step`, a bounded `wait` or `reset`; reading must not. A change to a
+  session command updates `docs/agents.md` and, if an agent would use it, the skill that shows it (`pulse skills check`
+  parses every command a skill shows).
 - Write `pub` or `priv` on every item. A method that another file of the same package calls stays bare.
 - Examples and gameplay code get no `ffi` and no capabilities.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.

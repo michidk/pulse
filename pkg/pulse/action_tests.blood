@@ -1,0 +1,37 @@
+namespace pulse
+
+priv fn orbit_spec() -> ActionSpec { input_actions_named(["camera.orbit"])[0].clone() }
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "checking fills in defaults and keeps the parameters in the spec's order" {
+    let args = try { orbit_spec().check(parsed("{\"pitch\":5}"))? } catch { BadArgs { message } => {
+        dbg(message)
+        std.json.Value.Null
+    } }
+    assert args.encode() == "{\"yaw\":0.0,\"pitch\":5}"
+}
+
+test "checking refuses unknown parameters, wrong kinds and values out of range" {
+    for bad in ["{\"degrees\":15}", "{\"yaw\":\"left\"}", "{\"yaw\":181}", "[1]"] {
+        let refused = try { orbit_spec().check(parsed(bad))?; false } catch { BadArgs { .. } => true }
+        assert refused
+    }
+    let choice = input_actions_named(["choice.select"])[0].clone()
+    let needs_n = try { choice.check(std.json.Value.Null)?; false } catch { BadArgs { message } => message.contains("needs 'n'") }
+    assert needs_n
+    let whole = try { choice.check(parsed("{\"n\":1.5}"))?; false } catch { BadArgs { .. } => true }
+    assert whole
+}
+
+test "engine actions turn into input: degrees become radians and turns add up" {
+    let spec = orbit_spec()
+    let i = Input {}
+    for text in ["{\"yaw\":90}", "{\"yaw\":90,\"pitch\":-45}"] {
+        let args = try { spec.check(parsed(text))? } catch { BadArgs { .. } => std.json.Value.Null }
+        i.apply(Action { name: "camera.orbit", args })
+    }
+    assert std.f32.abs(i.orbit.x - 3.1415927) < 0.0001
+    assert std.f32.abs(i.orbit.y + 0.7853982) < 0.0001
+    assert is_input_action("camera.orbit") && !is_input_action("sail.trim")
+}

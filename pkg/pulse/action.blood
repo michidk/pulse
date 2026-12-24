@@ -1,0 +1,179 @@
+/// Actions: what a person, a script or the `pulse` command asks a running game to do. Every one goes through the same
+/// path: it is checked against its [[ActionSpec]], queued, and applied at the start of the next tick in the order it
+/// came in. The engine's own actions turn into [[Input]]; a game's own actions reach its systems as [[Step.actions]].
+namespace pulse
+
+/// The kind of value a parameter takes.
+@derive(Copy, Eq, std.Json) pub enum ParamKind { Number, Integer, Bool, Text }
+
+/// One parameter of an action.
+@derive(std.Json) pub struct Param {
+    pub name: str
+    pub kind: ParamKind = .Number
+    pub help: str
+    /// What the number is measured in, such as "degrees", or "" for none.
+    pub unit: str = ""
+    /// The value it takes when it is left out. Without one, the parameter must be given.
+    pub default: Option<f64> = .None
+    /// The smallest and the largest value a number may have.
+    pub min: Option<f64> = .None
+    pub max: Option<f64> = .None
+}
+
+/// An action a game accepts. Its name has a namespace: `camera.orbit`, `sail.trim`.
+@derive(std.Json) pub struct ActionSpec {
+    pub name: str
+    /// Raised when a parameter changes meaning or goes away.
+    pub version: u32 = 1
+    pub purpose: str
+    pub params: Vec<Param> = []
+    /// What it changes, in a few words.
+    pub effects: str
+    /// Arguments that work, as JSON.
+    pub example: str = "{}"
+}
+
+/// An action that was checked and queued. `args` holds every parameter of its spec, defaults filled in.
+pub struct Action {
+    pub name: str
+    pub args: std.json.Value = std.json.Value.Null
+    /// Its place in the order actions came in, from 1.
+    pub seq: u64 = 0
+}
+
+/// A number argument. Checked actions always have their numbers; 0 for a name the spec does not have.
+pub fn Action.number(a: Action, name: str) -> f64 {
+    let .Some(v) = a.args.get_view(name) else { return 0.0 }
+    v.as_f64() ?? 0.0
+}
+
+pub fn Action.integer(a: Action, name: str) -> i64 {
+    let .Some(v) = a.args.get_view(name) else { return 0 }
+    v.as_i64() ?? 0
+}
+
+pub fn Action.flag(a: Action, name: str) -> bool {
+    let .Some(v) = a.args.get_view(name) else { return false }
+    v.as_bool() ?? false
+}
+
+pub fn Action.text(a: Action, name: str) -> str {
+    let .Some(v) = a.args.get_view(name) else { return "" }
+    v.as_str() ?? ""
+}
+
+/// Something that happened in a game, for `pulse events` and `pulse wait`. Its name has a namespace too.
+pub struct Event {
+    pub name: str
+    pub data: std.json.Value = std.json.Value.Null
+}
+
+/// Why arguments do not fit an action.
+pub struct BadArgs { pub message: str }
+
+/// Checks `args` (a JSON object, or null for none) against the spec and gives them back with every default filled in.
+pub fn ActionSpec.check(spec: ActionSpec, args: std.json.Value) -> std.json.Value fails { BadArgs } {
+    if !args.is_null() && !args.is_object() { fail BadArgs { message: "${spec.name} takes a JSON object of arguments" } }
+    if args.is_object() {
+        let std.json.Value.Object { keys, .. } = args else { return std.json.Value.Null }
+        for k in keys.view_of() {
+            let known = false
+            for p in spec.params { if p.name == k { known = true } }
+            if !known { fail BadArgs { message: "${spec.name} has no parameter '$k'; it has: ${spec.param_names()}" } }
+        }
+    }
+    let out = std.json.object()
+    for p in spec.params {
+        let value = std.json.Value.Null
+        if args.get_view(p.name) is .Some(v) {
+            value = v.to_owned()
+        } else {
+            let .Some(d) = p.default else { fail BadArgs { message: "${spec.name} needs '${p.name}': ${p.help}" } }
+            value = match p.kind {
+                .Bool => std.json.Value.Bool { value: d != 0.0 },
+                .Text => std.json.Value.Str { value: "" },
+                .Integer => std.json.Value.from_i64(d.to_i64()),
+                .Number => std.json.Value.from_f64(d),
+            }
+        }
+        match p.kind {
+            .Bool => if !value.is_bool() { fail BadArgs { message: "${spec.name}: '${p.name}' must be true or false" } },
+            .Text => if !value.is_str() { fail BadArgs { message: "${spec.name}: '${p.name}' must be a string" } },
+            .Integer | .Number => {
+                let .Some(n) = value.as_f64() else { fail BadArgs { message: "${spec.name}: '${p.name}' must be a number" } }
+                if p.kind == .Integer && n != std.f64.floor(n) { fail BadArgs { message: "${spec.name}: '${p.name}' must be a whole number" } }
+                if p.min is .Some(lo) && n < lo { fail BadArgs { message: "${spec.name}: '${p.name}' must be at least $lo${p.unit_suffix()}, not $n" } }
+                if p.max is .Some(hi) && n > hi { fail BadArgs { message: "${spec.name}: '${p.name}' must be at most $hi${p.unit_suffix()}, not $n" } }
+            }
+        }
+        out.push(p.name, value)
+    }
+    out.finish()
+}
+
+priv fn Param.unit_suffix(p: Param) -> str { if p.unit.is_empty() { "" } else { " ${p.unit}" } }
+
+priv fn ActionSpec.param_names(spec: ActionSpec) -> str {
+    if spec.params.is_empty() { return "none" }
+    let names: Vec<str> = []
+    for p in spec.params { names.push(p.name.clone()) }
+    std.text.join(names, ", ")
+}
+
+/// The actions the engine turns into [[Input]]. A game lists those it reads in [[App.actions]].
+pub fn input_actions() -> Vec<ActionSpec> {
+    [
+        ActionSpec {
+            name: "camera.orbit", purpose: "Turn the camera around what it looks at, for one tick.",
+            params: [
+                Param { name: "yaw", help: "how far to turn to the right; negative turns left", unit: "degrees", default: .Some(0.0), min: .Some(-180.0), max: .Some(180.0) },
+                Param { name: "pitch", help: "how far to turn up; negative turns down", unit: "degrees", default: .Some(0.0), min: .Some(-90.0), max: .Some(90.0) },
+            ],
+            effects: "the camera's yaw and pitch", example: "{\"yaw\":15}",
+        },
+        ActionSpec {
+            name: "light.turn", purpose: "Turn the far light, for one tick.",
+            params: [
+                Param { name: "yaw", help: "how far to turn it around the Y axis", unit: "degrees", default: .Some(0.0), min: .Some(-180.0), max: .Some(180.0) },
+                Param { name: "pitch", help: "how far to raise it", unit: "degrees", default: .Some(0.0), min: .Some(-90.0), max: .Some(90.0) },
+            ],
+            effects: "the direction of the light", example: "{\"yaw\":20,\"pitch\":5}",
+        },
+        ActionSpec {
+            name: "choice.select", purpose: "Press a number key: the game decides what it chooses.",
+            params: [Param { name: "n", kind: .Integer, help: "the key, 1 to 9", min: .Some(1.0), max: .Some(9.0) }],
+            effects: "whatever the game ties to that key", example: "{\"n\":2}",
+        },
+        ActionSpec {
+            name: "pointer.move", purpose: "Put the pointer at a place in the picture.",
+            params: [
+                Param { name: "x", help: "from the left edge (0) to the right edge (1)", min: .Some(0.0), max: .Some(1.0) },
+                Param { name: "y", help: "from the top edge (0) to the bottom edge (1)", min: .Some(0.0), max: .Some(1.0) },
+            ],
+            effects: "where the game sees the pointer", example: "{\"x\":0.25,\"y\":0.5}",
+        },
+    ]
+}
+
+/// Those of [[input_actions]] with these names, in that order.
+pub fn input_actions_named(names: [str]) -> Vec<ActionSpec> {
+    let out: Vec<ActionSpec> = []
+    for n in names { for s in input_actions() { if s.name == n { out.push(s.clone()) } } }
+    out
+}
+
+/// Whether the engine turns this action into [[Input]] rather than passing it to the game.
+pub fn is_input_action(name: str) -> bool { name == "camera.orbit" || name == "light.turn" || name == "choice.select" || name == "pointer.move" }
+
+priv const RADIANS_PER_DEGREE: f64 = 0.017453292519943295
+
+/// Adds an engine action to the input of a tick. Turns add up; the last choice and pointer win.
+pub fn Input.apply(mut i: Input, a: Action) {
+    match a.name {
+        "camera.orbit" => i.orbit = i.orbit.add(math.Vec2.new((a.number("yaw") * RADIANS_PER_DEGREE).to_f32(), (a.number("pitch") * RADIANS_PER_DEGREE).to_f32())),
+        "light.turn" => i.light = i.light.add(math.Vec2.new((a.number("yaw") * RADIANS_PER_DEGREE).to_f32(), (a.number("pitch") * RADIANS_PER_DEGREE).to_f32())),
+        "choice.select" => i.choice = .Some(a.integer("n").to_u8()),
+        "pointer.move" => i.pointer = .Some(math.Vec2.new(a.number("x").to_f32(), a.number("y").to_f32())),
+        _ => (),
+    }
+}

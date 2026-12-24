@@ -87,5 +87,9 @@ verify-web: build web
 serve-web: web
     python3 -m http.server -d build/site 8000
 
+# Drive real sessions through the pulse command as an agent would, and run every command the skills show (bun on the host).
+test-session: build
+    bun test tests/
+
 # Everything a change must pass.
-all: check test verify test-web verify-web
+all: check test verify test-web verify-web test-session

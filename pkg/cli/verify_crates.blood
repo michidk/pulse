@@ -13,7 +13,7 @@ priv fn row() -> Vec<pulse.Body> {
     out
 }
 
-priv fn row_camera() -> pulse.Camera { pulse.Camera.perspective(math.Vec3.new(0.0, 2.0, 14.0), math.Vec3.new(0.0, 2.0, 0.0), 0.7853982, aspect_of(800, 600)) }
+priv fn row_camera() -> pulse.Camera { pulse.Camera.perspective(math.Vec3.new(0.0, 2.0, 14.0), math.Vec3.new(0.0, 2.0, 0.0), 0.7853982, pulse.host.aspect_of(800, 600)) }
 
 /// The crates of the row, drawn unlit in their colors where `poses` has them. The ground is not drawn.
 priv fn row_frame(poses: [math.Mat4]) -> pulse.Frame {
@@ -24,7 +24,7 @@ priv fn row_frame(poses: [math.Mat4]) -> pulse.Frame {
 
 /// What is wrong with a picture of the row if the crates are where `poses` says: each must show its color at its
 /// middle.
-priv fn row_failures(shot: Shot, poses: [math.Mat4]) -> Vec<str> {
+priv fn row_failures(shot: pulse.host.Shot, poses: [math.Mat4]) -> Vec<str> {
     let out: Vec<str> = []
     for i in 0..5 {
         let .Some(p) = row_camera().project(poses[i + 1].transform_point3(math.Vec3.ZERO), shot.width, shot.height) else { continue }
@@ -45,10 +45,10 @@ priv fn verify_crates(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     let start = poses_at(row(), 0)
     let wrong: Vec<str> = []
     let resting = start.clone()
-    let last: Option<Shot> = .None
+    let last: Option<pulse.host.Shot> = .None
     for until in [0u64, 20, 240] {
         let poses = poses_at(row(), until)
-        let shot = try { shoot(meshes, [], row_frame(poses), 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+        let shot = try { pulse.host.shoot(meshes, [], row_frame(poses), 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
         for w in row_failures(shot, poses) { wrong.push("tick $until: $w") }
         resting = poses
         last = .Some(shot)

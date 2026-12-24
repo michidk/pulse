@@ -85,7 +85,7 @@ priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed
         let t0 = std.sys.Clock.now()
         pulse.App.update(mut app, "move", pulse.Step { tick: i + 1 })
         let t1 = std.sys.Clock.now()
-        let frame = app.frame(aspect_of(target.width, target.height))
+        let frame = app.frame(pulse.host.aspect_of(target.width, target.height))
         let t2 = std.sys.Clock.now()
         renderer.prepare(gpu, frame)?
         let t3 = std.sys.Clock.now()

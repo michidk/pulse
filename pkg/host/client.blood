@@ -1,0 +1,91 @@
+/// Where sessions live, and how the `pulse` command talks to one: a Unix socket in a directory only this user can
+/// enter, one JSON request and one JSON reply per connection. There is no network listener.
+namespace pulse.host
+
+/// The directory of this user's sessions: `$PULSE_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/pulse`, else `/tmp/pulse-$USER`.
+pub fn session_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("PULSE_RUNTIME_DIR") is .Some(d) { return d }
+    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(d) { return "$d/pulse" }
+    "/tmp/pulse-${std.sys.Env.var_non_empty("USER") ?? "user"}"
+}
+
+pub fn socket_path(name: str) -> str needs { std.sys.Env } { "${session_dir()}/$name.sock" }
+
+pub fn info_path(name: str) -> str needs { std.sys.Env } { "${session_dir()}/$name.json" }
+
+/// Letters, digits, '-' and '_', at most 40 of them.
+pub fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 40 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95) { return false }
+    }
+    true
+}
+
+/// Why a session cannot be reached or set up.
+pub struct Unreachable { pub message: str }
+
+/// Makes the session directory, readable and writable by this user alone, and refuses one that others can enter.
+pub fn ensure_session_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { Unreachable } {
+    let dir = session_dir()
+    if !(std.sys.Fs.exists(dir) ?? false) {
+        let parent = std.path.parent(dir) ?? "/"
+        std.sys.Fs.make_dir_all(parent) catch { _ => fail Unreachable { message: "cannot make $parent" } }
+        std.sys.Fs.create_dir_mode(dir, 448) catch { _ => fail Unreachable { message: "cannot make $dir" } }
+    }
+    let st = std.sys.Fs.stat(dir) catch { _ => fail Unreachable { message: "cannot read $dir" } }
+    // 0o077: anyone but the owner may read, write or enter it.
+    if st.mode.to_u64() & 63 != 0 { fail Unreachable { message: "$dir can be entered by other users; make it private (chmod 700) or set PULSE_RUNTIME_DIR" } }
+    dir
+}
+
+/// Sends one request to a session and gives back its reply, both one line of JSON.
+pub fn call(name: str, request: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { Unreachable } {
+    let path = socket_path(name)
+    let fd = std.sys.Unix.connect(path) catch { _ => fail Unreachable { message: "no session '$name' answers at $path; `pulse session list` shows those that do" } }
+    let sent = try { std.sys.Net.send(fd, std.bytes.of_str("$request\n"))?; std.sys.Net.shutdown_write(fd)? }
+    let reply = std.bytes.Bytes.new()
+    if sent is .Ok(_) {
+        loop {
+            let n = std.sys.Net.recv_upto(fd, mut reply, 1 << 20) ?? 0
+            if n == 0 { break }
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    if sent is .Err(_) { fail Unreachable { message: "session '$name' closed the connection" } }
+    let text = reply.to_str() catch { _ => fail Unreachable { message: "session '$name' replied with bytes that are not text" } }
+    if text.trim().is_empty() { fail Unreachable { message: "session '$name' closed the connection without replying" } }
+    text.trim()
+}
+
+/// What a session host writes beside its socket: its game and process, and the tokens that bind a client to a role.
+/// Only this user can read it, as the directory is private.
+@derive(std.Json) pub struct SessionInfo {
+    pub schema_version: u64
+    pub name: str
+    pub game: str
+    pub pid: i64
+    pub socket: str
+    pub developer_token: str
+    pub player_token: str
+}
+
+pub fn read_info(name: str) -> Option<SessionInfo> needs { std.sys.Env, std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text(info_path(name))
+    let .Some(text) = read else { return .None }
+    let decoded = try std.json.decode<SessionInfo>(text)
+    match decoded {
+        .Ok(info) => .Some(info),
+        .Err(_) => .None,
+    }
+}
+
+/// The names of the sessions that have a socket, answering or not.
+pub fn session_names() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = std.sys.Fs.list(session_dir()) ?? []
+    for e in entries { if e.name.ends_with(".sock") { out.push(e.name[0..e.name.len() - 5].clone()) } }
+    out.sort()
+    out
+}

@@ -168,10 +168,12 @@ pub fn attractor_at(pointer: math.Vec2) -> math.Vec3 { math.Vec3.new((pointer.x 
 pub struct Show {
     pub cloud: Cloud
     pub attractor: math.Vec3
+    /// What the cloud was made from; a number key makes a new one from it too.
+    pub seed: u64
 }
 
 /// A show of `count` particles from a seed, in a layout.
-pub fn Show.with(count: u64, seed: u64, layout: Layout) -> Show { Show { cloud: Cloud.seeded(count, seed, layout), attractor: math.Vec3.new(0.0, 1.0, 0.0) } }
+pub fn Show.with(count: u64, seed: u64, layout: Layout) -> Show { Show { cloud: Cloud.seeded(count, seed, layout), attractor: math.Vec3.new(0.0, 1.0, 0.0), seed } }
 
 /// The camera does not move: it looks down on the middle of the cloud from the front.
 pub fn camera(aspect: f32) -> pulse.Camera { pulse.Camera.perspective(math.Vec3.new(0.0, 4.6, 8.4), math.Vec3.new(0.0, 0.7, 0.0), 0.7853982, aspect) }
@@ -192,6 +194,15 @@ priv const NIGHT: [math.Vec3; 6] = [
 impl pulse.App for Show {
     fn asset() -> str { "" }
     fn new(_scene: pulse.Scene) -> Show { Show.with(COUNT, SEED, .Columns) }
+    fn seeded(_scene: pulse.Scene, seed: u64) -> Show { Show.with(COUNT, seed, .Columns) }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["choice.select", "pointer.move"]) }
+    fn state(a: Show) -> std.json.Value {
+        let s = std.json.object()
+        s.push("particles", std.json.Value.from_u64(a.cloud.len()))
+        s.push("seed", std.json.Value.from_u64(a.seed))
+        s.push("attractor", pulse.vec3_json(a.attractor))
+        s.finish()
+    }
     fn meshes(_a: Show) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, NIGHT)] }
     fn textures(_a: Show) -> Vec<pulse.Texture> { [] }
     fn bodies(_a: Show) -> Vec<pulse.Body> { [] }
@@ -199,7 +210,7 @@ impl pulse.App for Show {
     fn update(mut a: Show, system: str, step: pulse.Step) {
         match system {
             // A number key starts a cloud of another size again from the seed.
-            "preset" => if step.input.choice is .Some(n) && n >= 1 && n <= 3 { a.cloud = Cloud.seeded(PRESETS[n.to_u64() - 1], SEED, a.cloud.layout) },
+            "preset" => if step.input.choice is .Some(n) && n >= 1 && n <= 3 { a.cloud = Cloud.seeded(PRESETS[n.to_u64() - 1], a.seed, a.cloud.layout) },
             "attract" => if step.input.pointer is .Some(p) { a.attractor = attractor_at(p) },
             "move" => a.cloud.update(a.attractor, step.dt),
             _ => (),

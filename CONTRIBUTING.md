@@ -8,6 +8,7 @@ Read [docs/architecture.md](docs/architecture.md) first: it says which package m
 just test       # while editing; tools/bl blood test pkg/gpu runs only what reaches your change
 just check      # before you finish: type check and lint, both clean
 just verify     # the acceptance checks: pixels read back from Vulkan, validation, the window
+just test-session  # sessions driven through the pulse command, and the commands the skills show
 ```
 
 Blood's own guide ships with the compiler: `tools/bl blood guide`, and `blood guide packages|ffi|effects|testing`.
@@ -26,4 +27,6 @@ Blood's own guide ships with the compiler: `tools/bl blood guide`, and `blood gu
 - `pulse doctor`: report the Vulkan instance version and whether `VK_LAYER_KHRONOS_validation` is installed.
 - A test that feeds `Gpu.create_pipeline` a broken shader and checks the `file:line:column` in the error.
 - `pulse capture --list` to print the examples.
+- Give `crates` a `crates.push` action (a ball pushed by an impulse) and report its bodies through `pulse.App.state`.
+- `pulse describe actions --game NAME` for a game with a manifest, by asking its binary rather than starting a session.
 - Read the pixels of the window back in `triangle.window` (an X11 screenshot under Xvfb) and run the triangle probes on them.

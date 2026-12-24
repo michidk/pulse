@@ -1,0 +1,341 @@
+/// The `pulse` command's side of sessions: which games there are, starting a session host, and sending a session
+/// command to it. Nothing here knows any game's actions: those come from the game through its host.
+namespace pulse.cli
+
+/// A game a session can start.
+@derive(std.Json) pub struct Game {
+    pub name: str
+    pub purpose: str
+    /// "builtin", or the path of the manifest it comes from.
+    pub source: str
+    pub actions: Vec<str> = []
+    pub events: Vec<str> = []
+}
+
+priv fn game_of<A: pulse.App>(name: str, purpose: str) -> Game {
+    let actions: Vec<str> = []
+    for a in A.actions() { actions.push(a.name.clone()) }
+    Game { name: name.clone(), purpose: purpose.clone(), source: "builtin", actions, events: A.event_names() }
+}
+
+/// The examples, which this binary hosts itself.
+pub fn builtin_games() -> Vec<Game> {
+    [
+        game_of<triangle.Triangle>("triangle", "One colored triangle. Takes no input."),
+        game_of<cube.Cube>("cube", "A cube with a color on each face, turning, in front of a camera that orbits it."),
+        game_of<scene.Viewer>("scene", "A scene from a GLB file, lit by a far light; the camera and the light can turn."),
+        game_of<particles.Show>("particles", "A cloud of glowing particles pulled toward the pointer; number keys choose its size."),
+        game_of<crates.Pile>("crates", "Rigid bodies falling onto a ground, through the Rapier physics engine."),
+    ]
+}
+
+/// What a game outside this repository declares in `pulse-game.json`: how to start its host. `command` is relative
+/// to the manifest's directory; `pulse` adds `session host --game NAME --name SESSION ...` to it.
+@derive(std.Json) pub struct Manifest {
+    pub schema_version: u64
+    pub name: str
+    pub purpose: str
+    pub command: Vec<str>
+    pub actions: Vec<str> = []
+    pub events: Vec<str> = []
+}
+
+priv fn read_manifest(dir: str) -> Option<Manifest> needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text("$dir/pulse-game.json")
+    let .Some(text) = read else { return .None }
+    let decoded = try std.json.decode<Manifest>(text)
+    match decoded {
+        .Ok(m) => .Some(m),
+        .Err(_) => .None,
+    }
+}
+
+/// The examples, then the game in `project` (or in the working directory) if it has a manifest.
+pub fn all_games(project: Option<str>) -> Vec<Game> needs { std.sys.Fs } {
+    let out = builtin_games()
+    let dir = project ?? "."
+    if read_manifest(dir) is .Some(m) { out.push(Game { name: m.name.clone(), purpose: m.purpose.clone(), source: "$dir/pulse-game.json", actions: m.actions.clone(), events: m.events.clone() }) }
+    out
+}
+
+/// `pulse session host --game G --name N [--paused] [--seed N] [--width N] [--height N]`: what `session start` runs
+/// in the background. Not in the registry: no one types it.
+pub fn host_main(args: [str]) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+    let o = try { host_options(args)? } catch { pulse.host.Invalid { message } => {
+        std.sys.Stdio.eprintln("pulse session host: $message")
+        return 2
+    } }
+    // The examples come with this binary, so its sessions are for development.
+    o.privileged = true
+    match o.game {
+        "triangle" => pulse.host.serve<triangle.Triangle>(o),
+        "cube" => pulse.host.serve<cube.Cube>(o),
+        "scene" => pulse.host.serve<scene.Viewer>(o),
+        "particles" => pulse.host.serve<particles.Show>(o),
+        "crates" => pulse.host.serve<crates.Pile>(o),
+        _ => {
+            std.sys.Stdio.eprintln("pulse session host: no example is called '${o.game}'")
+            4
+        }
+    }
+}
+
+/// Reads the options of a session host. A game's own binary reads them the same way.
+pub fn host_options(args: [str]) -> pulse.host.Options fails { pulse.host.Invalid } {
+    let o = pulse.host.Options { game: "", name: "" }
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if word == "--paused" {
+            o.paused = true
+            continue
+        }
+        if word == "--headless" { continue }
+        if i >= args.len() { fail pulse.host.Invalid { message: "$word needs a value" } }
+        let value = args[i].clone()
+        i += 1
+        match word {
+            "--game" => o.game = value,
+            "--name" => o.name = value,
+            "--seed" => o.seed = .Some(std.num.parse_u64(value) catch { _ => fail pulse.host.Invalid { message: "--seed takes a number" } }),
+            "--width" => o.width = (std.num.parse_u64(value) catch { _ => fail pulse.host.Invalid { message: "--width takes a number" } }).to_u32(),
+            "--height" => o.height = (std.num.parse_u64(value) catch { _ => fail pulse.host.Invalid { message: "--height takes a number" } }).to_u32(),
+            _ => fail pulse.host.Invalid { message: "unexpected '$word'" },
+        }
+    }
+    if o.game.is_empty() || o.name.is_empty() { fail pulse.host.Invalid { message: "needs --game and --name" } }
+    o
+}
+
+/// A reply made here rather than by a session host, in the same shape.
+pub fn local_reply(command: str, status: str, result: std.json.Value, message: str = "", hint: str = "", session: Option<str> = .None, evidence: Vec<str> = []) -> str {
+    let o = std.json.object()
+    o.push("schema_version", std.json.Value.from_u64(pulse.host.SCHEMA_VERSION))
+    o.push("request_id", std.json.Value.Str { value: "" })
+    o.push("status", std.json.Value.Str { value: status.clone() })
+    o.push("command", std.json.Value.Str { value: command.clone() })
+    o.push("role", std.json.Value.Str { value: "local" })
+    o.push("session", match session { .Some(s) => std.json.Value.Str { value: s.clone() }, .None => std.json.Value.Null })
+    for k in ["game", "world_generation", "tick", "revision"] { o.push(k, std.json.Value.Null) }
+    let build = std.json.object()
+    build.push("pulse", std.json.Value.Str { value: pulse.host.VERSION })
+    build.push("schema", std.json.Value.from_u64(pulse.host.SCHEMA_VERSION))
+    o.push("build", build.finish())
+    let ev: Vec<std.json.Value> = []
+    for e in evidence { ev.push(std.json.Value.Str { value: e.clone() }) }
+    o.push("evidence", pulse.list_of(move ev))
+    o.push("result", result)
+    if status == "ok" {
+        o.push("error", std.json.Value.Null)
+    } else {
+        let e = std.json.object()
+        e.push("message", std.json.Value.Str { value: message.clone() })
+        e.push("hint", std.json.Value.Str { value: hint.clone() })
+        o.push("error", e.finish())
+    }
+    o.finish().encode()
+}
+
+/// Prints a reply: as it is with --json, else in a line or two. Gives the exit code of its status.
+pub fn finish(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
+    let parsed = try std.json.Value.parse(reply)
+    let .Ok(v) = parsed else {
+        std.sys.Stdio.eprintln("pulse: the reply is not JSON: $reply")
+        return 6
+    }
+    let status = pulse.host.field(v, "status").as_str() ?? "internal"
+    if json {
+        print(reply)
+    } else {
+        let tick = pulse.host.field(v, "tick")
+        let head = "$status ${pulse.host.field(v, "command").as_str() ?? ""}${if tick.is_null() { "" } else { " at tick ${tick.encode()}, revision ${pulse.host.field(v, "revision").encode()}" }}"
+        print(head)
+        let result = pulse.host.field(v, "result")
+        if !result.is_null() { print(result.encode()) }
+    }
+    if status != "ok" {
+        let e = pulse.host.field(v, "error")
+        std.sys.Stdio.eprintln("pulse: ${pulse.host.field(e, "message").as_str() ?? status}")
+        let hint = pulse.host.field(e, "hint").as_str() ?? ""
+        if !hint.is_empty() { std.sys.Stdio.eprintln("hint: $hint") }
+    }
+    pulse.host.exit_code(status)
+}
+
+/// An absolute path for one given on the command line, since the session host may run elsewhere.
+priv fn absolute(path: str) -> str needs { std.sys.Fs } {
+    if std.path.is_abs(path) { return path.clone() }
+    let cwd = std.sys.Fs.resolve(".") ?? ""
+    if cwd.is_empty() { return path.clone() }
+    std.path.join(cwd, path)
+}
+
+/// Reads JSON from a file (@FILE or a plain path) or from stdin (-).
+priv fn read_json(spec: str) -> std.json.Value needs { std.sys.Fs, std.sys.Stdio } fails { pulse.host.Invalid } {
+    let text = if spec == "-" {
+        let b = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 {}
+        b.to_str() catch { _ => fail pulse.host.Invalid { message: "stdin is not text" } }
+    } else {
+        let path = if spec.starts_with("@") { spec[1..spec.len()].clone() } else { spec.clone() }
+        std.sys.Fs.read_text(path) catch { _ => fail pulse.host.Invalid { message: "cannot read $path" } }
+    }
+    std.json.Value.parse(text) catch { b => fail pulse.host.Invalid { message: "not JSON: ${b.format()}" } }
+}
+
+/// Sends a parsed session command to its session and prints the reply.
+pub fn session_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
+    let json = p.flag("json")
+    let name = p.text("session") ?? (std.sys.Env.var_non_empty("PULSE_SESSION") ?? "")
+    let op = p.spec.name.clone()
+    if name.is_empty() { return finish(local_reply(op, "invalid", std.json.Value.Null, "$op needs --session NAME (or PULSE_SESSION)", "pulse session list"), json) }
+    if !pulse.host.valid_name(name) { return finish(local_reply(op, "invalid", std.json.Value.Null, "'$name' is not a session name"), json) }
+    let args = std.json.object()
+    let out: Option<str> = .None
+    let std.json.Value.Object { keys, values } = p.args else { return 6 }
+    for i in 0..keys.len() {
+        let k = keys.get(i)
+        if k == "session" || k == "request-id" || k == "role" || k == "json" { continue }
+        let v = values.get(i)
+        if op == "input" && k == "args" && v.is_str() {
+            let read = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => return finish(local_reply(op, "invalid", std.json.Value.Null, "--args: $message", "", .Some(name)), json) }
+            args.push(k, read)
+            continue
+        }
+        if op == "batch" && k == "file" {
+            let ops = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => return finish(local_reply(op, "invalid", std.json.Value.Null, "--file: $message", "", .Some(name)), json) }
+            args.push("file", v)
+            args.push("ops", ops)
+            continue
+        }
+        if k == "out" {
+            let path = absolute(v.as_str() ?? "")
+            out = .Some(path.clone())
+            if op == "inspect state" { continue }
+            args.push(k, std.json.Value.Str { value: path })
+            continue
+        }
+        args.push(k, v)
+    }
+    if op == "capture" && out.is_none() { args.push("out", std.json.Value.Str { value: absolute("$name.png") }) }
+    let role = p.text("role") ?? "developer"
+    let token = match pulse.host.read_info(name) {
+        .Some(info) => if role == "developer" { info.developer_token.clone() } else if role == "player" { info.player_token.clone() } else { "" },
+        .None => "",
+    }
+    let request = std.json.object()
+    request.push("v", std.json.Value.from_u64(1))
+    request.push("id", std.json.Value.Str { value: p.text("request-id") ?? "" })
+    request.push("op", std.json.Value.Str { value: op.clone() })
+    request.push("args", args.finish())
+    request.push("token", std.json.Value.Str { value: token })
+    let reply = try { pulse.host.call(name, request.finish().encode())? } catch { pulse.host.Unreachable { message } => return finish(local_reply(op, "unavailable", std.json.Value.Null, message, "pulse session list", .Some(name)), json) }
+    if op == "inspect state" && out is .Some(path) {
+        let parsed = try std.json.Value.parse(reply)
+        if parsed is .Ok(v) && pulse.host.field(v, "status").as_str() == .Some("ok") {
+            let written = try std.sys.Fs.write(path, std.bytes.of_str(pulse.host.field(pulse.host.field(v, "result"), "state").encode()))
+            if written is .Err(_) { return finish(local_reply(op, "invalid", std.json.Value.Null, "cannot write $path", "", .Some(name)), json) }
+            return finish(with_evidence(reply, path), json)
+        }
+    }
+    finish(reply, json)
+}
+
+/// The reply with one more evidence path.
+priv fn with_evidence(reply: str, path: str) -> str {
+    let parsed = try std.json.Value.parse(reply)
+    let .Ok(v) = parsed else { return reply.clone() }
+    let o = std.json.object()
+    let std.json.Value.Object { keys, values } = v else { return reply.clone() }
+    for i in 0..keys.len() {
+        if keys.get(i) != "evidence" {
+            o.push(keys.get(i).clone(), values.get(i).clone())
+            continue
+        }
+        let items: Vec<std.json.Value> = [std.json.Value.Str { value: path.clone() }]
+        let old = values.get(i)
+        for j in 0..old.len() { items.push(pulse.host.item(old, j)) }
+        o.push("evidence", pulse.list_of(move items))
+    }
+    o.finish().encode()
+}
+
+/// `pulse session start`: runs a session host in the background and waits until it answers.
+pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let json = p.flag("json")
+    let game = p.text("game") ?? ""
+    let name = p.text("name") ?? ""
+    let op = "session start"
+    if !pulse.host.valid_name(name) { return finish(local_reply(op, "invalid", std.json.Value.Null, "'$name' is not a session name: letters, digits, '-' and '_', at most 40"), json) }
+    if p.flag("visible") { return finish(local_reply(op, "unavailable", std.json.Value.Null, "visible sessions are not built yet: a session draws only when asked to capture", "leave out --visible; `pulse run GAME` shows a window without a session"), json) }
+    let dir = try { pulse.host.ensure_session_dir()? } catch { pulse.host.Unreachable { message } => return finish(local_reply(op, "unavailable", std.json.Value.Null, message), json) }
+    let ping = try pulse.host.call(name, "{\"op\":\"session status\",\"args\":{}}")
+    if ping is .Ok(_) { return finish(local_reply(op, "conflict", std.json.Value.Null, "a session named '$name' is already running", "pulse session stop $name, or choose another --name", .Some(name)), json) }
+    let program = "/proc/self/exe"
+    let args: Vec<str> = []
+    // The examples read their shaders and assets by paths from the root of the checkout.
+    let cwd = pulse_root()
+    let builtin = false
+    for g in builtin_games() { if g.name == game { builtin = true } }
+    if !builtin {
+        let project = p.text("project") ?? "."
+        let .Some(m) = read_manifest(project) else {
+            let names: Vec<str> = []
+            for g in builtin_games() { names.push(g.name.clone()) }
+            return finish(local_reply(op, "unavailable", std.json.Value.Null, "no game '$game': there is ${std.text.join(names, ", ")}, and no pulse-game.json in $project", "pulse games list --json"), json)
+        }
+        if m.name != game || m.command.is_empty() { return finish(local_reply(op, "unavailable", std.json.Value.Null, "$project/pulse-game.json is for '${m.name}', not '$game'"), json) }
+        cwd = absolute(project)
+        program = if std.path.is_abs(m.command[0]) { m.command[0].clone() } else { std.path.join(cwd, m.command[0]) }
+        for i in 1..m.command.len() { args.push(m.command[i].clone()) }
+    }
+    for a in ["session", "host", "--game", game.clone(), "--name", name.clone(), "--width", "${p.integer("width") ?? 800}", "--height", "${p.integer("height") ?? 600}"] { args.push(a.clone()) }
+    if p.flag("paused") { args.push("--paused") }
+    if p.integer("seed") is .Some(seed) {
+        args.push("--seed")
+        args.push("$seed")
+    }
+    let log = "$dir/$name.log"
+    let cmd = std.sys.Command { program: program.clone(), args, cwd, stdout: .Null, stderr: .Null, timeout_ns: 0 }
+    let spawned = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone() }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true })
+    match move spawned {
+        .Ok(child) => match child.detach() {
+            .Ok(_) => (),
+            .Err(std.sys.IoDetachError { child, .. }) => {
+                let reaped: Option<std.sys.Exit> = try child.close_exit()
+                return finish(local_reply(op, "internal", std.json.Value.Null, "cannot detach the session host${if reaped.is_none() { ", nor stop it" } else { "" }}"), json)
+            }
+        },
+        .Err(_) => return finish(local_reply(op, "unavailable", std.json.Value.Null, "cannot run $program"), json),
+    }
+    // Up to ten seconds: loading a GLB file takes a moment.
+    for _ in 0..200 {
+        std.sys.Clock.sleep(std.time.millis(50))
+        let token = match pulse.host.read_info(name) { .Some(info) => info.developer_token.clone(), .None => "" }
+        if token.is_empty() { continue }
+        let reply = try pulse.host.call(name, "{\"v\":1,\"op\":\"session status\",\"args\":{},\"token\":\"$token\"}")
+        if reply is .Ok(text) { return finish(text.replace("\"command\":\"session status\"", "\"command\":\"session start\""), json) }
+    }
+    let tail = std.sys.Fs.read_text(log) ?? ""
+    finish(local_reply(op, "timeout", std.json.Value.Null, "the session host did not answer within 10 s: ${tail.trim()}", "see $log", .Some(name)), json)
+}
+
+/// `pulse session list`: the sessions that answer, and stale sockets that do not.
+pub fn session_list(json: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
+    let sessions: Vec<std.json.Value> = []
+    for name in pulse.host.session_names() {
+        let o = std.json.object()
+        o.push("name", std.json.Value.Str { value: name.clone() })
+        let reply = try pulse.host.call(name, "{\"v\":1,\"op\":\"session status\",\"args\":{}}")
+        let answer = match reply { .Ok(text) => std.json.Value.parse(text) ?? std.json.Value.Null, .Err(_) => std.json.Value.Null }
+        o.push("answering", std.json.Value.Bool { value: !answer.is_null() })
+        for k in ["game", "tick", "revision"] { o.push(k, pulse.host.field(answer, k)) }
+        o.push("paused", pulse.host.field(pulse.host.field(answer, "result"), "paused"))
+        sessions.push(o.finish())
+    }
+    let r = std.json.object()
+    r.push("dir", std.json.Value.Str { value: pulse.host.session_dir() })
+    r.push("sessions", pulse.list_of(move sessions))
+    finish(local_reply("session list", "ok", r.finish()), json)
+}

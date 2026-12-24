@@ -1,0 +1,684 @@
+/// A session host: one running game that `pulse` commands attach to. It owns the clock. Every action, from a person
+/// or a script or the command line, is checked against the game's own specs, queued, and applied at the start of the
+/// next tick in the order it came, through the same systems a window run uses. Reading the state, capturing and
+/// attaching never move time.
+namespace pulse.host
+
+/// Nanoseconds a tick takes when the clock runs: 60 ticks a second.
+pub const TICK_NS: u64 = 16_666_667
+/// How many events, replies and state snapshots a session keeps for cursors and retries.
+pub const KEEP_EVENTS: u64 = 4096
+pub const KEEP_REPLIES: u64 = 256
+pub const KEEP_SNAPSHOTS: u64 = 32
+
+pub struct Options {
+    pub game: str
+    pub name: str
+    pub paused: bool = false
+    pub seed: Option<u64> = .None
+    pub width: u32 = 800
+    pub height: u32 = 600
+    /// Whether a client may be bound to the developer role (the clock, reset, stop). Off unless the build is for
+    /// development: a game's distribution build leaves it off.
+    pub privileged: bool = false
+}
+
+priv struct Logged {
+    seq: u64
+    tick: u64
+    generation: u64
+    name: str
+    data: std.json.Value
+}
+
+priv struct Reply {
+    id: str
+    /// The operation and its arguments: the same id with other ones is a conflict.
+    key: str
+    text: str
+}
+
+priv struct Snapshot {
+    generation: u64
+    revision: u64
+    state: std.json.Value
+}
+
+/// What one operation came to.
+pub struct Outcome {
+    pub status: str = "ok"
+    pub result: std.json.Value = std.json.Value.Null
+    pub message: str = ""
+    pub hint: str = ""
+    pub evidence: Vec<str> = []
+}
+
+priv fn done(move result: std.json.Value) -> Outcome { Outcome { result } }
+
+priv fn refused(status: str, message: str, hint: str = "") -> Outcome { Outcome { status: status.clone(), message: message.clone(), hint: hint.clone() } }
+
+pub struct Session<A> {
+    pub stage: pulse.physics.Stage<A>
+    pub o: Options
+    /// Goes up with every change to the world: each tick, each reset.
+    pub revision: u64 = 0
+    /// Goes up with each reset: references and cursors from before no longer match.
+    pub generation: u64 = 1
+    priv seq: u64 = 0
+    priv queue: Vec<pulse.Action> = []
+    priv events: Vec<Logged> = []
+    priv event_seq: u64 = 0
+    priv snapshots: Vec<Snapshot> = []
+    priv replies: Vec<Reply> = []
+    /// Every action applied, as {tick, seq, action, args}: what a replay needs besides the seed.
+    priv applied: Vec<std.json.Value> = []
+    priv stopping: bool = false
+    priv developer_token: str = ""
+    priv player_token: str = ""
+    priv pid: i64 = 0
+    priv next_tick_ns: u64 = 0
+}
+
+priv fn text_of(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+priv fn u(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+
+/// A session of game `A` at tick 0, not yet listening. Tests drive one directly with [[Session.request]].
+pub fn Session.new<A: pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
+    let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene, o.seed)
+    stage.sim.paused = o.paused
+    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged } }
+    s.log("session.started", std.json.Value.Null)
+    s
+}
+
+pub fn Session.close<A: pulse.App>(s: Session<A>) needs { pulse.physics.Engine } { s.stage.close() }
+
+pub fn Session.aspect<A>(s: Session<A>) -> f32 { aspect_of(s.o.width, s.o.height) }
+
+priv fn Session.log<A>(mut s: Session<A>, name: str, data: std.json.Value) {
+    s.event_seq += 1
+    s.events.push(Logged { seq: s.event_seq, tick: s.stage.sim.tick, generation: s.generation, name: name.clone(), data: data.clone() })
+    if s.events.len() > KEEP_EVENTS { s.events.drop_front(1) }
+}
+
+/// The oldest event a cursor can still ask after.
+priv fn Session.oldest_kept<A>(s: Session<A>) -> u64 { if s.events.is_empty() { s.event_seq } else { s.events[0].seq - 1 } }
+
+/// `g<generation>.r<revision>.e<event>`: names a moment of the session for `observe`, `events` and `wait`.
+pub fn Session.cursor<A>(s: Session<A>) -> str { "g${s.generation}.r${s.revision}.e${s.event_seq}" }
+
+priv struct Cursor { generation: u64, revision: u64, event: u64 }
+
+priv fn read_cursor(text: str) -> Option<Cursor> {
+    let parts = text.split(".")
+    if parts.len() != 3 || !parts[0].starts_with("g") || !parts[1].starts_with("r") || !parts[2].starts_with("e") { return .None }
+    let g: Option<u64> = try std.num.parse_u64(parts[0][1..parts[0].len()].clone())
+    let r: Option<u64> = try std.num.parse_u64(parts[1][1..parts[1].len()].clone())
+    let e: Option<u64> = try std.num.parse_u64(parts[2][1..parts[2].len()].clone())
+    let (.Some(generation), .Some(revision), .Some(event)) = (g, r, e) else { return .None }
+    .Some(Cursor { generation, revision, event })
+}
+
+/// Computes one tick: the queued actions apply in the order they came, then every system runs once, then the game's
+/// events are logged.
+pub fn Session.tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
+    let actions = std.mem.take(mut s.queue)
+    let input = pulse.Input {}
+    let own: Vec<pulse.Action> = []
+    for a in actions { if pulse.is_input_action(a.name) { input.apply(a) } else { own.push(a.clone()) } }
+    s.stage.step(input, own)
+    s.revision += 1
+    for a in actions {
+        let d = std.json.object()
+        d.push("seq", u(a.seq))
+        d.push("action", text_of(a.name))
+        d.push("args", a.args)
+        let record = d.finish()
+        s.log("input.applied", record.clone())
+        let r = std.json.object()
+        r.push("tick", u(s.stage.sim.tick))
+        r.push("seq", u(a.seq))
+        r.push("action", text_of(a.name))
+        r.push("args", a.args)
+        s.applied.push(r.finish())
+    }
+    for e in s.stage.sim.app.take_events() { s.log(e.name, e.data) }
+}
+
+/// The world's state and its digest, as one snapshot.
+pub fn Session.state<A: pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } { world_state(s.stage, s.aspect()) }
+
+priv fn Session.remember<A>(mut s: Session<A>, state: std.json.Value) {
+    for k in s.snapshots { if k.generation == s.generation && k.revision == s.revision { return } }
+    s.snapshots.push(Snapshot { generation: s.generation, revision: s.revision, state: state.clone() })
+    if s.snapshots.len() > KEEP_SNAPSHOTS { s.snapshots.drop_front(1) }
+}
+
+priv fn Session.status<A: pulse.App>(s: Session<A>, role: Role) -> std.json.Value {
+    let o = std.json.object()
+    o.push("game", text_of(s.o.game))
+    o.push("name", text_of(s.o.name))
+    o.push("pid", std.json.Value.from_i64(s.pid))
+    o.push("visible", std.json.Value.Bool { value: false })
+    o.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
+    o.push("seed", match s.o.seed { .Some(n) => u(n), .None => std.json.Value.Null })
+    o.push("width", u(s.o.width.to_u64()))
+    o.push("height", u(s.o.height.to_u64()))
+    o.push("ticks_per_second", u(60))
+    let queued: Vec<std.json.Value> = []
+    for a in s.queue { queued.push(text_of(a.name)) }
+    o.push("queued", pulse.list_of(move queued))
+    o.push("bound_role", text_of(role_name(role)))
+    o.push("privileged", std.json.Value.Bool { value: s.o.privileged })
+    o.push("cursor", text_of(s.cursor()))
+    o.finish()
+}
+
+priv fn Session.events_after<A>(s: Session<A>, after: u64, name: str, limit: u64) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for e in s.events {
+        if e.seq <= after || (!name.is_empty() && e.name != name) { continue }
+        if out.len() >= limit { break }
+        let o = std.json.object()
+        o.push("seq", u(e.seq))
+        o.push("tick", u(e.tick))
+        o.push("world_generation", u(e.generation))
+        o.push("name", text_of(e.name))
+        o.push("data", e.data)
+        out.push(o.finish())
+    }
+    out
+}
+
+/// The actions of the game, each with whether it can be taken now and why not.
+pub fn Session.describe_actions<A: pulse.App>(s: Session<A>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for spec in A.actions() { out.push(action_entry(spec, s.stage.sim.app.unavailable(spec.name))) }
+    pulse.list_of(move out)
+}
+
+/// An action spec as JSON, with whether it can be taken now.
+pub fn action_entry(spec: pulse.ActionSpec, why_not: Option<str>) -> std.json.Value {
+    let parsed = try std.json.Value.parse(std.json.encode(spec))
+    let o = std.json.object()
+    let base = match parsed { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+    for k in ["name", "version", "purpose", "params", "effects", "example"] { o.push(k, field(base, k)) }
+    o.push("source", text_of(if pulse.is_input_action(spec.name) { "engine" } else { "game" }))
+    o.push("available", std.json.Value.Bool { value: why_not.is_none() })
+    o.push("reason", match why_not { .Some(r) => text_of(r), .None => std.json.Value.Null })
+    o.finish()
+}
+
+/// Runs one operation for a client bound to `role`. `op` is a command of the registry; its arguments are checked
+/// here again, since a request may come from anywhere this user runs code.
+pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Value, role: Role) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+    let .Some(spec) = command(op) else { return refused("invalid", "no operation '$op'") }
+    if spec.runs == .Local { return refused("invalid", "'$op' runs in the pulse command, not in a session") }
+    if !allows(role, spec.role) {
+        return refused("unavailable", "'$op' needs the ${role_name(spec.role)} role; this client is bound as ${role_name(role)}", if s.o.privileged { "ask for it with --role ${role_name(spec.role)}" } else { "this build does not grant the developer role" })
+    }
+    let args = try { spec.check(given)? } catch { Invalid { message } => return refused("invalid", message, "pulse $op --help") }
+    let p = Parsed { spec, args }
+    match op {
+        "session status" | "session attach" => done(s.status(role)),
+        "session stop" => {
+            s.stopping = true
+            s.queue.clear()
+            s.log("session.stopped", std.json.Value.Null)
+            let o = std.json.object()
+            o.push("stopped", std.json.Value.Bool { value: true })
+            done(o.finish())
+        }
+        "pause" | "resume" => {
+            s.stage.sim.paused = op == "pause"
+            s.next_tick_ns = 0
+            s.log(if op == "pause" { "session.paused" } else { "session.resumed" }, std.json.Value.Null)
+            let o = std.json.object()
+            o.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
+            done(o.finish())
+        }
+        "step" => {
+            let n = p.integer("count") ?? 1
+            let from = s.stage.sim.tick
+            if !s.stage.sim.paused {
+                s.stage.sim.paused = true
+                s.log("session.paused", std.json.Value.Null)
+            }
+            for _ in 0..n { s.tick() }
+            let o = std.json.object()
+            o.push("from", u(from))
+            o.push("to", u(s.stage.sim.tick))
+            done(o.finish())
+        }
+        "reset" => {
+            s.stage.reset()
+            s.generation += 1
+            s.revision += 1
+            s.queue.clear()
+            s.applied.clear()
+            s.log("session.reset", std.json.Value.Null)
+            let o = std.json.object()
+            o.push("world_generation", u(s.generation))
+            done(o.finish())
+        }
+        "input" => s.queue_action(p.text("action") ?? "", field(p.args, "args")),
+        "observe" => s.observe(p.text("since")),
+        "inspect state" => {
+            let state = s.state()
+            let o = std.json.object()
+            o.push("digest", text_of(digest(state)))
+            o.push("state", state)
+            o.push("coverage", coverage(s.stage))
+            o.push("applied", pulse.list_of(s.applied.clone()))
+            done(o.finish())
+        }
+        "events" => {
+            let since = p.text("since") ?? ""
+            let after: u64 = 0
+            let resync = false
+            if !since.is_empty() {
+                let .Some(c) = read_cursor(since) else { return refused("invalid", "'$since' is not a cursor", "cursors look like g1.r60.e12") }
+                after = c.event
+                if after < s.oldest_kept() { resync = true }
+            }
+            let limit = p.integer("limit") ?? 100
+            let found = s.events_after(after, "", limit + 1)
+            let more = found.len() > limit
+            if more { found.truncate(limit) }
+            let last = if found.is_empty() { after } else { field(found[found.len() - 1], "seq").as_u64() ?? after }
+            let o = std.json.object()
+            o.push("events", pulse.list_of(move found))
+            o.push("more", std.json.Value.Bool { value: more })
+            o.push("resync", std.json.Value.Bool { value: resync })
+            o.push("cursor", text_of("g${s.generation}.r${s.revision}.e${if more { last } else { s.event_seq }}"))
+            done(o.finish())
+        }
+        "wait" => s.wait(p, role),
+        "describe" => {
+            let topic = p.text("topic") ?? "overview"
+            match topic {
+                "actions" => done(s.describe_actions()),
+                "state" => {
+                    let o = std.json.object()
+                    o.push("coverage", coverage(s.stage))
+                    let systems: Vec<std.json.Value> = []
+                    for name in A.systems() { systems.push(text_of(name)) }
+                    o.push("schedule", pulse.list_of(move systems))
+                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step and after queued actions are applied; what each reads and writes is not declared by the game"))
+                    done(o.finish())
+                }
+                "events" => {
+                    let names: Vec<str> = []
+                    for e in s.events { if !names.contains(e.name) { names.push(e.name.clone()) } }
+                    let list: Vec<std.json.Value> = []
+                    for n in names { list.push(text_of(n)) }
+                    let o = std.json.object()
+                    o.push("seen", pulse.list_of(move list))
+                    o.push("engine", pulse.list_of([text_of("session.started"), text_of("session.paused"), text_of("session.resumed"), text_of("session.reset"), text_of("session.stopped"), text_of("input.queued"), text_of("input.applied")]))
+                    done(o.finish())
+                }
+                _ => refused("invalid", "a session describes actions, state and events; '$topic' is described without --session"),
+            }
+        }
+        "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
+        "batch" => s.batch(field(p.args, "ops"), role),
+        _ => refused("invalid", "'$op' is not something a session does"),
+    }
+}
+
+priv fn Session.queue_action<A: pulse.App>(mut s: Session<A>, name: str, given: std.json.Value) -> Outcome {
+    let found: Option<pulse.ActionSpec> = .None
+    let names: Vec<str> = []
+    for spec in A.actions() {
+        names.push(spec.name.clone())
+        if spec.name == name { found = .Some(spec.clone()) }
+    }
+    let .Some(spec) = found else {
+        return refused("unavailable", "${s.o.game} has no action '$name'; it has: ${if names.is_empty() { "none" } else { std.text.join(names, ", ") }}", "pulse describe actions --session ${s.o.name}")
+    }
+    if s.stage.sim.app.unavailable(name) is .Some(why) { return refused("unavailable", "$name cannot be taken now: $why") }
+    let args = try { spec.check(given)? } catch { pulse.BadArgs { message } => return refused("invalid", message, "example: ${spec.example}") }
+    s.seq += 1
+    s.queue.push(pulse.Action { name: name.clone(), args: args.clone(), seq: s.seq })
+    let d = std.json.object()
+    d.push("seq", u(s.seq))
+    d.push("action", text_of(name))
+    s.log("input.queued", d.finish())
+    let o = std.json.object()
+    o.push("action", text_of(name))
+    o.push("seq", u(s.seq))
+    o.push("args", args)
+    o.push("applies_at_tick", u(s.stage.sim.tick + 1))
+    done(o.finish())
+}
+
+priv fn Session.observe<A: pulse.App>(mut s: Session<A>, since: Option<str>) -> Outcome needs { pulse.physics.Engine } {
+    let state = s.state()
+    let o = std.json.object()
+    o.push("cursor", text_of(s.cursor()))
+    o.push("tick", u(s.stage.sim.tick))
+    o.push("revision", u(s.revision))
+    o.push("digest", text_of(digest(state)))
+    o.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
+    let queued: Vec<std.json.Value> = []
+    for a in s.queue { queued.push(text_of(a.name)) }
+    o.push("queued", pulse.list_of(move queued))
+    let resync = false
+    let events: Vec<std.json.Value> = []
+    let changes: Vec<std.json.Value> = []
+    if since is .Some(text) {
+        let .Some(c) = read_cursor(text) else { return refused("invalid", "'$text' is not a cursor", "cursors look like g1.r60.e12") }
+        if c.event < s.oldest_kept() { resync = true } else { events = s.events_after(c.event, "", KEEP_EVENTS) }
+        let before: Option<std.json.Value> = .None
+        // A cursor from before a reset names another world: its state cannot be compared with this one.
+        if c.generation == s.generation { for k in s.snapshots { if k.generation == c.generation && k.revision == c.revision { before = .Some(k.state.clone()) } } }
+        match before {
+            .Some(old) => diff(old, state, "", mut changes, 200),
+            .None => resync = true,
+        }
+    }
+    o.push("events", pulse.list_of(move events))
+    o.push("changes", pulse.list_of(move changes))
+    o.push("resync", std.json.Value.Bool { value: resync })
+    s.remember(state)
+    done(o.finish())
+}
+
+priv fn Session.wait<A: pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> Outcome needs { pulse.physics.Engine, std.sys.Clock } {
+    let name = p.text("event") ?? ""
+    let after = s.event_seq
+    if p.text("since") is .Some(text) {
+        let .Some(c) = read_cursor(text) else { return refused("invalid", "'$text' is not a cursor") }
+        after = c.event
+    }
+    let max_ticks = p.integer("max-ticks") ?? 600
+    let timeout_ns = (p.integer("timeout-ms") ?? 5000) * 1_000_000
+    if s.stage.sim.paused && !allows(role, .Developer) { return refused("unavailable", "waiting in a paused session advances its clock, which needs the developer role") }
+    let start = std.sys.Clock.now()
+    let ticks: u64 = 0
+    loop {
+        let found = s.events_after(after, name, 1)
+        if !found.is_empty() {
+            let o = std.json.object()
+            o.push("found", std.json.Value.Bool { value: true })
+            o.push("event", found[0].clone())
+            o.push("ticks", u(ticks))
+            return done(o.finish())
+        }
+        let elapsed = std.sys.Clock.now() - start
+        if ticks >= max_ticks || elapsed >= timeout_ns {
+            let o = std.json.object()
+            o.push("found", std.json.Value.Bool { value: false })
+            o.push("ticks", u(ticks))
+            return Outcome { status: "timeout", result: o.finish(), message: "no '$name' event within $ticks ticks", hint: "raise --max-ticks or --timeout-ms" }
+        }
+        // shortcut: a wait in a running session holds the host until it ends, so other clients wait too.
+        if !s.stage.sim.paused { std.sys.Clock.sleep(std.time.nanos(TICK_NS)) }
+        s.tick()
+        ticks += 1
+    }
+}
+
+priv fn Session.capture<A: pulse.App>(mut s: Session<A>, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+    let state = s.state()
+    let meshes = s.stage.sim.app.meshes()
+    let frame = s.stage.sim.app.frame(s.aspect())
+    let shot = try { shoot(meshes, s.stage.sim.app.textures(), frame, s.o.width, s.o.height)? } catch { pulse.gpu.Error { message, .. } => return refused("unavailable", "cannot draw: $message", "pulse doctor") }
+    if shot.write_png(out) is .Some(why) { return refused("invalid", why) }
+    let o = std.json.object()
+    o.push("out", text_of(out))
+    o.push("tick", u(s.stage.sim.tick))
+    o.push("revision", u(s.revision))
+    o.push("digest", text_of(digest(state)))
+    o.push("width", u(s.o.width.to_u64()))
+    o.push("height", u(s.o.height.to_u64()))
+    o.push("draws", u(shot.draws.to_u64()))
+    o.push("visible", visible(meshes, s.stage.sim.app.frame(s.aspect()), s.o.width, s.o.height))
+    s.remember(state)
+    Outcome { result: o.finish(), evidence: [out.clone()] }
+}
+
+/// Runs a list of operations in order and stops at the first that does not end `ok`. Each is `{"op": NAME, ...its
+/// arguments}`, or `{"op": "assert", "path": P, "equals"|"not_equals"|"above"|"below": V}` over
+/// `{tick, revision, world_generation, digest, paused, state}`.
+priv fn Session.batch<A: pulse.App>(mut s: Session<A>, ops: std.json.Value, role: Role) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+    if !ops.is_array() { return refused("invalid", "a batch is a JSON list of operations") }
+    let results: Vec<std.json.Value> = []
+    let evidence: Vec<str> = []
+    for i in 0..ops.len() {
+        let op = item(ops, i)
+        let name = field(op, "op").as_str() ?? ""
+        let outcome = if name == "assert" { s.assert_op(op) } else if name == "batch" || name.starts_with("session ") { refused("invalid", "a batch cannot hold '$name'") } else {
+            let args = std.json.object()
+            if op.is_object() {
+                let std.json.Value.Object { keys, values } = op else { return refused("invalid", "operation ${i} is not an object") }
+                for k in 0..keys.len() { if keys.get(k) != "op" { args.push(keys.get(k).clone(), values.get(k).clone()) } }
+            }
+            s.run(name, args.finish(), role)
+        }
+        let r = std.json.object()
+        r.push("op", text_of(name))
+        r.push("status", text_of(outcome.status))
+        r.push("result", outcome.result)
+        if !outcome.message.is_empty() { r.push("message", text_of(outcome.message)) }
+        results.push(r.finish())
+        for e in outcome.evidence { evidence.push(e.clone()) }
+        if outcome.status != "ok" {
+            let o = std.json.object()
+            o.push("results", pulse.list_of(move results))
+            o.push("completed", u(i))
+            o.push("failed_at", u(i))
+            return Outcome { status: outcome.status.clone(), result: o.finish(), message: "operation $i ($name): ${outcome.message}", hint: outcome.hint.clone(), evidence }
+        }
+    }
+    let o = std.json.object()
+    o.push("completed", u(ops.len()))
+    o.push("failed_at", std.json.Value.Null)
+    o.push("results", pulse.list_of(move results))
+    Outcome { result: o.finish(), evidence }
+}
+
+priv fn Session.assert_op<A: pulse.App>(mut s: Session<A>, op: std.json.Value) -> Outcome needs { pulse.physics.Engine } {
+    let path = field(op, "path").as_str() ?? ""
+    if path.is_empty() { return refused("invalid", "an assert needs a path, such as tick or state.game.orbit.yaw") }
+    let state = s.state()
+    let whole = std.json.object()
+    whole.push("tick", u(s.stage.sim.tick))
+    whole.push("revision", u(s.revision))
+    whole.push("world_generation", u(s.generation))
+    whole.push("digest", text_of(digest(state)))
+    whole.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
+    whole.push("state", state)
+    let actual = at_path(whole.finish(), path)
+    let held = true
+    let wanted = ""
+    for (k, v) in [("equals", field(op, "equals")), ("not_equals", field(op, "not_equals")), ("above", field(op, "above")), ("below", field(op, "below"))] {
+        if v.is_null() && op.get_view(k).is_none() { continue }
+        wanted = "$k ${v.encode()}"
+        held = match k {
+            "equals" => canonical(actual).encode() == canonical(v).encode(),
+            "not_equals" => canonical(actual).encode() != canonical(v).encode(),
+            "above" => (actual.as_f64() ?? -1.0e308) > (v.as_f64() ?? 1.0e308),
+            _ => (actual.as_f64() ?? 1.0e308) < (v.as_f64() ?? -1.0e308),
+        }
+    }
+    if wanted.is_empty() { return refused("invalid", "an assert needs one of equals, not_equals, above, below") }
+    let o = std.json.object()
+    o.push("path", text_of(path))
+    o.push("actual", actual)
+    o.push("held", std.json.Value.Bool { value: held })
+    if held { return done(o.finish()) }
+    Outcome { status: "failed", result: o.finish(), message: "$path is ${actual.encode()}, which does not hold: $wanted" }
+}
+
+/// Handles one request line and gives the reply line. A request id seen before with the same operation gives the same
+/// reply again without running anything.
+pub fn Session.request<A: pulse.App>(mut s: Session<A>, line: str) -> str needs { Machine, std.sys.Fs, std.sys.Clock } {
+    let parsed = try std.json.Value.parse(line)
+    let .Ok(req) = parsed else { return s.envelope("", "", .Observer, refused("invalid", "the request is not JSON")) }
+    let id = field(req, "id").as_str() ?? ""
+    let op = field(req, "op").as_str() ?? ""
+    let args = field(req, "args")
+    let token = field(req, "token").as_str() ?? ""
+    let role: Role = if !token.is_empty() && token == s.developer_token { if s.o.privileged { .Developer } else { .Player } } else if !token.is_empty() && token == s.player_token { .Player } else { .Observer }
+    let key = "$op ${canonical(args).encode()}"
+    if !id.is_empty() {
+        for r in s.replies {
+            if r.id != id { continue }
+            if r.key == key { return r.text.clone() }
+            return s.envelope(id, op, role, refused("conflict", "request id '$id' was already used for another request", "use a new --request-id"))
+        }
+    }
+    let outcome = s.run(op, args, role)
+    let text = s.envelope(id, op, role, outcome)
+    if !id.is_empty() {
+        s.replies.push(Reply { id: id.clone(), key, text: text.clone() })
+        if s.replies.len() > KEEP_REPLIES { s.replies.drop_front(1) }
+    }
+    text
+}
+
+/// The one shape every reply has.
+priv fn Session.envelope<A: pulse.App>(s: Session<A>, id: str, op: str, role: Role, outcome: Outcome) -> str {
+    let o = std.json.object()
+    o.push("schema_version", u(SCHEMA_VERSION))
+    o.push("request_id", text_of(id))
+    o.push("status", text_of(outcome.status))
+    o.push("command", text_of(op))
+    o.push("role", text_of(role_name(role)))
+    o.push("session", text_of(s.o.name))
+    o.push("game", text_of(s.o.game))
+    o.push("world_generation", u(s.generation))
+    o.push("tick", u(s.stage.sim.tick))
+    o.push("revision", u(s.revision))
+    let build = std.json.object()
+    build.push("pulse", text_of(VERSION))
+    build.push("schema", u(SCHEMA_VERSION))
+    build.push("privileged", std.json.Value.Bool { value: s.o.privileged })
+    o.push("build", build.finish())
+    let evidence: Vec<std.json.Value> = []
+    for e in outcome.evidence { evidence.push(text_of(e)) }
+    o.push("evidence", pulse.list_of(move evidence))
+    o.push("result", outcome.result)
+    if outcome.status == "ok" {
+        o.push("error", std.json.Value.Null)
+    } else {
+        let e = std.json.object()
+        e.push("message", text_of(outcome.message))
+        e.push("hint", text_of(outcome.hint))
+        o.push("error", e.finish())
+    }
+    o.finish().encode()
+}
+
+/// Serves a session until it is stopped: listens on its socket, ticks while it runs, answers one request per
+/// connection. Gives the exit code of the host process.
+pub fn serve<A: pulse.App>(o: Options) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+    if !valid_name(o.name) { return fail_with("'${o.name}' is not a session name") }
+    let _dir = try { ensure_session_dir()? } catch { Unreachable { message } => return fail_with(message) }
+    let path = socket_path(o.name)
+    if std.sys.Fs.exists(path) ?? false {
+        let probe = try std.sys.Unix.connect(path)
+        match move probe {
+            .Ok(fd) => {
+                std.sys.Net.close_quiet(move fd)
+                std.sys.Stdio.eprintln("pulse session host: a session named '${o.name}' is already running")
+                return 3
+            }
+            .Err(_) => std.sys.Fs.remove(path) ?? (),
+        }
+    }
+    let scene = try { read_scene(A.asset())? } catch { AssetError { message } => return fail_with(message) }
+    let s: Session<A> = Session.new(o, scene)
+    // A socket pair's peer is this process: its uid is the one every client must have, and its pid is ours.
+    let (me, other) = try { std.sys.Unix.pair()? } catch { std.sys.IoError { .. } => { s.close(); return fail_with("cannot make a socket pair") } }
+    let self_peer = try std.sys.Unix.peer(me)
+    std.sys.Net.close_quiet(move me)
+    std.sys.Net.close_quiet(move other)
+    let .Ok(peer) = self_peer else { s.close(); return fail_with("cannot read this process's credentials") }
+    let uid = peer.uid()
+    s.pid = (peer.pid() ?? 0).to_i64()
+    s.developer_token = token()
+    s.player_token = token()
+    let listener = try { std.sys.Unix.listen(path, 16)? } catch { std.sys.IoError { .. } => { s.close(); return fail_with("cannot listen at $path") } }
+    let info = SessionInfo { schema_version: SCHEMA_VERSION, name: o.name.clone(), game: o.game.clone(), pid: s.pid, socket: path.clone(), developer_token: s.developer_token.clone(), player_token: s.player_token.clone() }
+    std.sys.Fs.write(info_path(o.name), std.bytes.of_str(std.json.encode(info))) ?? ()
+    let code = s.listen(listener, uid)
+    std.sys.Net.close_quiet(move listener)
+    std.sys.Fs.remove(path) ?? ()
+    std.sys.Fs.remove(info_path(o.name)) ?? ()
+    s.close()
+    code
+}
+
+priv fn fail_with(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("pulse session host: $message")
+    6
+}
+
+priv fn token() -> str needs { std.sys.Random } { std.text.to_hex(std.sys.Random.bytes(16) ?? []) }
+
+priv fn Session.listen<A: pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let poller = try { std.sys.Poll.open()? } catch { std.sys.IoError { .. } => return 6 }
+    let registered = try std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+    if registered is .Err(_) { return 6 }
+    let ready: Vec<std.sys.PollEvent> = []
+    while !s.stopping {
+        let now = std.sys.Clock.now()
+        if !s.stage.sim.paused && s.next_tick_ns == 0 { s.next_tick_ns = now + TICK_NS }
+        let timeout: Option<u64> = if s.stage.sim.paused { .None } else if s.next_tick_ns > now { .Some(s.next_tick_ns - now) } else { .Some(0) }
+        ready.clear()
+        let n = std.sys.Poll.wait(mut poller, mut ready, timeout) ?? 0
+        if n > 0 {
+            let accepted = try std.sys.Unix.accept(listener)
+            match move accepted {
+                .Ok(conn) => s.serve_connection(move conn, uid),
+                .Err(_) => (),
+            }
+        }
+        if !s.stage.sim.paused {
+            let at = std.sys.Clock.now()
+            let caught: u64 = 0
+            while at >= s.next_tick_ns && caught < 5 {
+                s.tick()
+                s.next_tick_ns += TICK_NS
+                caught += 1
+            }
+            // Behind by more than five ticks: drop them rather than run ever faster.
+            if at >= s.next_tick_ns { s.next_tick_ns = at + TICK_NS }
+        }
+    }
+    0
+}
+
+/// Reads one request (at most 1 MiB, within two seconds), answers it and closes the connection. A peer of another
+/// user is refused before anything is read.
+priv fn Session.serve_connection<A: pulse.App>(mut s: Session<A>, move conn: std.os.Fd, uid: u32) needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let peer = try std.sys.Unix.peer(conn)
+    let same = match peer { .Ok(p) => p.uid() == uid, .Err(_) => false }
+    if !same {
+        std.sys.Net.close_quiet(move conn)
+        return
+    }
+    let buf = std.bytes.Bytes.new()
+    let waiting = try std.sys.Poll.open()
+    if waiting is .Ok(w) {
+        let poller = w
+        let ok = try std.sys.Poll.register_fd(mut poller, conn.borrow(), std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))
+        let ready: Vec<std.sys.PollEvent> = []
+        let start = std.sys.Clock.now()
+        while ok is .Ok(_) && buf.len() < (1 << 20) && std.sys.Clock.now() - start < 2_000_000_000 {
+            ready.clear()
+            let n = std.sys.Poll.wait(mut poller, mut ready, .Some(100_000_000)) ?? 0
+            if n == 0 { continue }
+            let got = std.sys.Net.recv_upto(conn, mut buf, 65536) ?? 0
+            if got == 0 || buf.view_of()[buf.len() - 1] == 10 { break }
+        }
+        std.sys.Poll.close(mut poller) ?? ()
+    }
+    let line = buf.to_str() ?? ""
+    let reply = s.request(line.trim())
+    std.sys.Net.send(conn, std.bytes.of_str("$reply\n")) ?? ()
+    std.sys.Net.close_quiet(move conn)
+}

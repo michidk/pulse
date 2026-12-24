@@ -1,0 +1,67 @@
+namespace pulse.host
+
+/// The example of a command, split into words the way a shell would for these simple lines.
+priv fn words_of(example: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in example.split(" ") { if !w.is_empty() { out.push(w.replace("'", "")) } }
+    out
+}
+
+test "every command's example parses, as the command it belongs to" {
+    let names: Vec<str> = []
+    for c in commands() {
+        assert !names.contains(c.name)
+        names.push(c.name.clone())
+        let w = words_of(c.example)
+        assert w[0] == "pulse"
+        let p = try { parse(w[1..w.len()])? } catch { Invalid { message } => {
+            dbg("${c.name}: $message")
+            return assert false
+        } }
+        assert p.spec.name == c.name && !p.help
+    }
+}
+
+test "arguments are typed, defaulted and range checked" {
+    let p = try { parse(["capture", "triangle", "--width", "640", "--out=t.png", "--json"])? } catch { Invalid { .. } => return assert false }
+    assert p.text("example") == .Some("triangle") && p.integer("width") == .Some(640) && p.integer("height") == .Some(600)
+    assert p.flag("json") && p.text("out") == .Some("t.png")
+    let step = try { parse(["step", "59", "--session", "orbit"])? } catch { Invalid { .. } => return assert false }
+    assert step.integer("count") == .Some(59) && step.text("role") == .Some("developer")
+    let bad: Vec<Vec<str>> = [["capture", "triangle", "--width", "0"], ["capture", "triangle", "--width"], ["capture", "a", "b"], ["capture", "triangle", "--nope"], ["step", "1.5"], ["step", "0"], ["nonsense"], ["input", "--session", "x"], ["describe", "everything"]]
+    for line in bad {
+        let refused = try { parse(line)?; false } catch { Invalid { .. } => true }
+        assert refused
+    }
+}
+
+test "a session host checks requests against the same table" {
+    let spec = command("step") ?? return assert false
+    let ok = try { spec.check(std.json.Value.parse("{\"count\":3}") ?? std.json.Value.Null)? } catch { Invalid { .. } => return assert false }
+    assert field(ok, "count").as_u64() == .Some(3)
+    for bad in ["{\"count\":-1}", "{\"count\":\"x\"}", "{\"cuont\":1}", "[]"] {
+        let refused = try { spec.check(std.json.Value.parse(bad) ?? std.json.Value.Null)?; false } catch { Invalid { .. } => true }
+        assert refused
+    }
+}
+
+test "help and roles come from the table" {
+    let spec = command("input") ?? return assert false
+    let h = spec.help()
+    assert h.contains("usage: pulse input ACTION") && h.contains("role: player") && h.contains("example: pulse input camera.orbit")
+    assert overview_help().contains("session start")
+    assert allows(.Developer, .Player) && !allows(.Observer, .Player)
+    assert exit_code("ok") == 0 && exit_code("invalid") == 2 && exit_code("timeout") == 5 && exit_code("weird") == 6
+}
+
+test "states are compared in canonical order and changes are found by path" {
+    let a = std.json.Value.parse("{\"b\":1,\"a\":{\"y\":[1,2],\"x\":true}}") ?? std.json.Value.Null
+    let b = std.json.Value.parse("{\"a\":{\"x\":true,\"y\":[1,2]},\"b\":1}") ?? std.json.Value.Null
+    assert digest(a) == digest(b) && canonical(a).encode() == "{\"a\":{\"x\":true,\"y\":[1,2]},\"b\":1}"
+    let c = std.json.Value.parse("{\"b\":2,\"a\":{\"y\":[1,3],\"x\":true}}") ?? std.json.Value.Null
+    let changes: Vec<std.json.Value> = []
+    diff(a, c, "", mut changes, 10)
+    assert changes.len() == 2
+    assert field(changes[0], "path").as_str() == .Some("b") && field(changes[1], "path").as_str() == .Some("a.y[1]")
+    assert at_path(c, "a.y[1]").as_u64() == .Some(3) && at_path(c, "a.z").is_null()
+}

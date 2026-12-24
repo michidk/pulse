@@ -1,0 +1,113 @@
+# Driving games from the command line
+
+`pulse` can start a game in a named **session**, drive it with the game's own **actions**, move its clock by exact
+ticks, read its **state** and capture what it draws: all from separate command-line calls, with one JSON result each.
+It is made for coding agents and test scripts. It needs no network, no model credentials and no service: a session
+is a background process of this user, reached through a Unix socket in a private directory.
+
+The skills in [`skills/`](../skills) teach an agent the workflow (`pulse skills list`). This page is the reference.
+
+## The walkthrough
+
+```sh
+export PATH="$PWD/tools/bin:$PATH"     # the pulse command; `just build` first
+pulse session start cube --name orbit --headless --paused --seed 17 --json
+pulse describe actions --session orbit --json
+pulse step 59 --session orbit --json
+pulse input camera.orbit --args '{"yaw":15}' --session orbit --json
+pulse observe --session orbit --json          # tick 59, camera.orbit queued
+pulse step 1 --session orbit --json
+pulse capture --session orbit --out artifacts/cube-60.png --json
+pulse inspect state --session orbit --json    # tick 60, the same digest as the capture
+pulse session stop orbit --json
+```
+
+`tests/session.test.js` runs exactly this, then runs it again in a second session and checks that the digest is the
+same (a replay), and against a third session without the action to check that the camera really turned by 15
+degrees. `just test-session` runs it.
+
+`tools/bin/pulse` runs `build/pulse` directly where it can. Where it cannot (no Vulkan driver on the host, as in the
+dev container setup), it runs it in a long-lived container, `pulse-dev-<uid>`, so that a session outlives the call
+that started it; `tools/bin/pulse --stop-container` removes that container and its sessions.
+
+## The model
+
+- **One running game per session, one clock.** A session host runs the game's normal systems at 60 ticks a second,
+  or not at all when paused. `step N` runs exactly N ticks and stays paused. Reading (`describe`, `session status`,
+  `observe`, `events`, `inspect state`, `capture`) never moves time.
+- **Actions.** Each game lists the actions it accepts in `pulse.App.actions`: a namespaced name, typed params with
+  units, ranges and defaults, what it changes, and a working example. `pulse input NAME --args JSON` checks the
+  arguments against that spec in the host and queues the action. Queued actions apply at the start of the next tick
+  in the order they were queued. The engine's own actions (`camera.orbit`, `light.turn`, `choice.select`,
+  `pointer.move`) become the tick's `pulse.Input`; a game's own actions reach its systems as `step.actions`. An
+  action can exist but be unavailable now (`pulse.App.unavailable`), with a reason.
+- **State.** `inspect state` gives the clock, the seed, what the frame shows (camera, light, every draw), where the
+  physics engine has each body, and what the game reports through `pulse.App.state`. The `coverage` part says where
+  each part comes from; a game that reports nothing is marked opaque, not hidden. The `digest` is the SHA-256 of the
+  canonical JSON (keys sorted): equal digests mean equal states.
+- **Cursors.** `observe`, `events` and `session status` give a cursor, `g<world generation>.r<revision>.e<event>`.
+  `observe --since CURSOR` gives the events and the state changes (`path`, `from`, `to`) since then. A session keeps
+  the last 32 observed states and 4096 events; an older cursor, or one from before a `reset`, answers `resync: true`.
+- **Events.** The engine logs `session.*`, `input.queued` and `input.applied`; a game adds its own through
+  `pulse.App.take_events` and names them in `pulse.App.event_names`. `wait --event NAME` in a paused session is an
+  explicit, bounded advance: it steps until the event, at most `--max-ticks`.
+- **Roles.** The host binds each request to a role with a token from its private session file: observer (reads),
+  player (also acts and waits in a running game), developer (also owns the clock, resets and stops). `--role` asks
+  for one. A game's distribution build does not grant developer (`pulse.host.Options.privileged`).
+- **Retries.** A request with `--request-id` is answered once: the same id with the same command returns the first
+  reply without running it again, so a step or an action whose reply was lost can be sent again safely. The same id
+  with another command is a conflict.
+- **Batches.** `pulse batch --file F` runs a JSON list of `step`, `input`, `observe`, `capture` and `assert`
+  operations in one request, in order, and stops at the first that fails.
+
+## Results and exit codes
+
+Every result is one JSON object: `schema_version`, `request_id`, `status`, `command`, `role`, `session`, `game`,
+`world_generation`, `tick`, `revision`, `build`, `evidence` (files written), `result` and `error` (`message`, `hint`).
+
+| Status | Exit | Meaning |
+|---|---|---|
+| `ok` | 0 | Done. |
+| `failed` | 1 | A check or an assertion did not hold. |
+| `invalid` | 2 | The request is wrong: an unknown option, an argument out of range, a bad cursor. |
+| `conflict` | 3 | The session is not in the state the request expects: the name is taken, a request id was reused. |
+| `unavailable` | 4 | No such session, game or action, the action cannot be taken now, or the role does not allow it. |
+| `timeout` | 5 | A wait ended without its event. |
+| `internal` | 6 | A bug in pulse. |
+
+## One registry
+
+Every command is an entry of the table in [`pkg/host/registry.blood`](../pkg/host/registry.blood): its name,
+version, purpose, arguments (kind, default, range, unit, choices), result, errors, role, side effects and an example.
+`pulse --help`, `pulse COMMAND --help`, `pulse COMMAND --schema`, the parser and the checks a session host makes on
+every request all come from it, and a unit test parses every example. A game's actions are not in it: they come from
+the game, so adding one needs no change to the command, the skills or the tests.
+
+## Adding an action to a game
+
+```blood
+impl pulse.App for Boat {
+    // ...the rest of the game...
+    fn actions() -> Vec<pulse.ActionSpec> {
+        let all = pulse.input_actions_named(["camera.orbit"])
+        all.push(pulse.ActionSpec {
+            name: "sail.trim", purpose: "Pull the sail in or let it out.",
+            params: [pulse.Param { name: "amount", help: "how far, from let out (0) to pulled in (1)", min: .Some(0.0), max: .Some(1.0) }],
+            effects: "the sail's angle, and so the boat's speed", example: "{\"amount\":0.5}",
+        })
+        all
+    }
+    fn unavailable(b: Boat, action: str) -> Option<str> { if action == "sail.trim" && b.anchored { .Some("the boat is at anchor") } else { .None } }
+    fn update(mut b: Boat, system: str, step: pulse.Step) {
+        if system == "sail" { for a in step.actions { if a.name == "sail.trim" { b.trim = a.number("amount") } } }
+    }
+}
+```
+
+The host has already checked `amount` against its range when the system sees it.
+
+## What is not built yet
+
+`pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
+sessions, physical and mapped input layers and a UI tree, edits, saved recordings and replay files, pixel picking,
+profiling, and a game's state beyond what it reports.

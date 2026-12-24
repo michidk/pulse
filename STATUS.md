@@ -1,6 +1,6 @@
 # Status
 
-Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the commit that contains this file.
+Last verified 2026-12-24 in the `tools/docker` container on Linux x86-64, at the commit that contains this file.
 
 ## Milestones
 
@@ -12,6 +12,8 @@ Last verified 2026-12-23 in the `tools/docker` container on Linux x86-64, at the
 | M4 particles | done, with the gaps listed below | `just capture particles --tick 240`, `just run particles`, `just bench` |
 | Physics (Rapier) | done, with the gaps listed below | `just capture crates --tick 45`, `just run crates` |
 | Web page (WebAssembly, WebGPU) | done, with the gaps listed below | `just web`, `just serve-web`; published at https://michidk.github.io/pulse/ |
+| CLI control and agent skills, step 1 | done: registry, discovery, sessions, input, step, state, cursors, waits, batches, retries, roles, two skills | `just test-session`; [docs/agents.md](docs/agents.md) |
+| CLI control, steps 2 to 4 | partly: see "Not verified" | |
 
 ## Pins
 
@@ -70,7 +72,11 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | Web: every example runs in the page's modules | `just test-web` (Bun, no GPU) | pass: 7 of 7; all five examples start, step 30 ticks, make frames that parse and reset; the crates move through the Rapier module the same way twice; a file that is not GLB is refused with the reader's message |
 | Web: the page draws what the desktop draws | `just verify-web` (Deno 2.9.10 WebGPU on llvmpipe) | pass: triangle (tick 0), cube (60), scene (0), particles (240) and crates (45) each have 0 of 480,000 pixels unlike `pulse capture`; no validation error; the negative control (crates at tick 45 against tick 0) differs in 84,813 pixels |
 | Web: the byte layout | `just test` (`pkg/web`) | pass |
-| Unit tests | `just test` | 43 of 43 pass |
+| CLI: one registry for help, schemas, parsing and the host's checks | `just test` (`pkg/host/registry_tests.blood`) | pass: every command's example parses as its own command; arguments are typed, defaulted and range checked; the host refuses the same wrong requests |
+| CLI: the walkthrough on the cube, and its replay | `just test-session` (`tests/session.test.js`) | pass: observe reports 59 with `camera.orbit` queued; capture and inspect both report 60 with one digest; the camera's yaw is 15 degrees more than in the same run without the action; a second session with the same seed and actions has the same digest |
+| CLI: retries, refusals, cursors, waits, batches | `just test-session` | pass: a step and an action retried with their request id run once and give the same reply, another command under the same id is a conflict (exit 3); unknown actions (4), arguments out of range or unknown (2), a missing session (4), a role that may not (4) and a taken name (3) change nothing; reading as an observer never moves time; cursors give changes and events, a stale one or one from before a reset resyncs; a paused wait finds the cube's first turn at tick 419 and times out (5) after 10 more; a batch stops at a failed assert (1) |
+| CLI: the skills | `just test-session` (`tests/skills.test.js`) | pass: every `pulse` command shown in `pulse-explore` and `pulse-play` runs and succeeds in order; `pulse skills check` reports a command that does not parse and a wrong name; `pulse skills export` previews, applies, and keeps a file someone edited (exit 3) |
+| Unit tests | `just test` | 50 of 50 pass |
 | Acceptance checks | `just verify` | 43 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
 
@@ -139,6 +145,14 @@ What these numbers are, and are not:
   showed the page's fallback (the desktop screenshot and a message). Chrome compiles WGSL with Tint, not with naga as
   Deno and bgpu do, so a shader Tint refuses would only show there. Keys, dragging and the pointer were not tried.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
+- **CLI control, not built yet** (`pulse describe --json` lists these under `unsupported`): visible sessions; physical
+  input (keys, mouse, gamepad), mapped press/release/hold and a UI tree; held controls released on disconnect; edits
+  with preview and undo; saved recordings, restore, forks and replay files with divergence localization; a scenario
+  runner; pixel picking; profiling with instrumentation on and off; an external game project; the debug, test,
+  profile and extend skills. A window run still turns keys straight into `pulse.Input` rather than into actions.
+- **A wait in a running session** holds the host until it ends, so other clients wait for it too.
+- **Agent trials.** No agent other than the one that wrote it has used the CLI and the skills yet; only the scripted
+  tests above have run.
 
 ## Known issues
 

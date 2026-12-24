@@ -1,0 +1,18 @@
+/// `pulse.host`: runs a game for the `pulse` command. The command registry, sessions that later commands attach to over
+/// a private Unix socket, the state a session reports, and drawing a frame off screen. A game's own binary links it to
+/// be driven the same way as the examples (see `examples/external`).
+Package {
+    name: "pulse.host"
+    src: "."
+    deps: [
+        Dep { name: "pulse" }
+        Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "pulse.render", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "pulse.physics", allow_ffi: true }
+        Dep { name: "pulse.gltf" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random]
+    ffi: Ffi {}
+}

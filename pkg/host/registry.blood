@@ -1,0 +1,515 @@
+/// The commands of `pulse`, as data. Help, `--schema`, parsing and the checks a session host makes all come from this
+/// one table, so a command is described once. A game's own actions are not here: they come from the game
+/// ([[pulse.App.actions]]) and go through the one generic `input` command.
+namespace pulse.host
+
+/// Raised when a field of a result changes meaning or goes away. Adding a field does not raise it.
+pub const SCHEMA_VERSION: u64 = 1
+pub const VERSION: str = "0.1.0"
+
+@derive(Copy, Eq, std.Json) pub enum ArgKind { Flag, Integer, Number, Text, Json }
+
+/// Who may run a command. Each role may do what the ones before it may.
+@derive(Copy, Eq, std.Json) pub enum Role { Observer, Player, Developer }
+
+/// Where a command runs: in the `pulse` process, in a session's host, or in a session's host when `--session` is given.
+@derive(Copy, Eq, std.Json) pub enum Runs { Local, Session, Either }
+
+@derive(std.Json) pub struct ArgSpec {
+    pub name: str
+    pub kind: ArgKind = .Text
+    pub help: str
+    /// Given by place rather than as `--name VALUE`.
+    pub positional: bool = false
+    pub required: bool = false
+    /// What it is when left out, written as on the command line.
+    pub default: Option<str> = .None
+    pub min: Option<f64> = .None
+    pub max: Option<f64> = .None
+    pub unit: str = ""
+    /// The only values it takes, when there is such a list.
+    pub choices: Vec<str> = []
+}
+
+@derive(std.Json) pub struct CommandSpec {
+    /// One or two words: `step`, `session start`.
+    pub name: str
+    pub version: u32 = 1
+    /// The group it is listed under: discovery, session, input, state, evidence, tooling, skills.
+    pub topic: str
+    pub purpose: str
+    pub args: Vec<ArgSpec> = []
+    /// What `result` holds when it succeeds.
+    pub result: str
+    /// The statuses it can end with besides `ok`.
+    pub errors: Vec<str> = []
+    pub role: Role = .Observer
+    /// What it changes; "none" when it only reads.
+    pub effects: str = "none"
+    /// A command line that works; the tests run every one of them through the parser.
+    pub example: str
+    pub runs: Runs = .Local
+}
+
+priv fn flag(name: str, help: str) -> ArgSpec { ArgSpec { name: name.clone(), kind: .Flag, help: help.clone() } }
+
+priv fn count(name: str, help: str, default: str, max: f64, unit: str = "") -> ArgSpec {
+    ArgSpec { name: name.clone(), kind: .Integer, help: help.clone(), default: .Some(default.clone()), min: .Some(0.0), max: .Some(max), unit: unit.clone() }
+}
+
+priv fn text(name: str, help: str) -> ArgSpec { ArgSpec { name: name.clone(), help: help.clone() } }
+
+priv fn named_session() -> ArgSpec { ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true } }
+
+priv fn demo_arg() -> ArgSpec { ArgSpec { name: "example", help: "an example: triangle, cube, scene, particles or crates", positional: true, required: true } }
+
+/// The statuses and their exit codes.
+pub fn exit_code(status: str) -> u8 {
+    match status {
+        "ok" => 0,
+        "failed" => 1,
+        "invalid" => 2,
+        "conflict" => 3,
+        "unavailable" => 4,
+        "timeout" => 5,
+        _ => 6,
+    }
+}
+
+pub const STATUSES: str = "ok (0), failed (1: a check or assertion did not hold), invalid (2: the request is wrong), conflict (3: the session is not in the state the request expects), unavailable (4: no such session, game or action, or it cannot be taken now), timeout (5), internal (6)"
+
+/// Every command, in the order `pulse --help` lists them.
+pub fn commands() -> Vec<CommandSpec> {
+    let all: Vec<CommandSpec> = [
+        CommandSpec {
+            name: "describe", topic: "discovery",
+            purpose: "Say what pulse can do: a short overview, or one topic in full.",
+            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
+            result: "for overview: commands, topics, games, skills, exit codes and what is not supported; for a topic: its entries",
+            errors: ["invalid", "unavailable"], example: "pulse describe actions --game cube --json", runs: .Either,
+        },
+        CommandSpec {
+            name: "doctor", topic: "discovery", purpose: "Say whether this machine can draw: the Vulkan adapter, its driver and the displays.",
+            result: "ok, adapter, error, x11_display, wayland_display", errors: ["failed"], example: "pulse doctor --json",
+        },
+        CommandSpec {
+            name: "games list", topic: "discovery", purpose: "List the games a session can start: the examples, and any game whose manifest is in --project.",
+            args: [text("project", "a directory with a pulse-game.json manifest")],
+            result: "games: name, purpose, source (builtin or the manifest), actions", errors: ["invalid"], example: "pulse games list --json",
+        },
+        CommandSpec {
+            name: "session start", topic: "session", purpose: "Start a game in a named session that later commands attach to.",
+            args: [
+                ArgSpec { name: "game", help: "a name from `pulse games list`", positional: true, required: true },
+                ArgSpec { name: "name", help: "the session's name: letters, digits, '-' and '_'", required: true },
+                flag("headless", "draw only when asked to capture; no window (the default)"),
+                flag("visible", "show a window as well"),
+                flag("paused", "start paused at tick 0: time moves only by `step` or a bounded `wait`"),
+                ArgSpec { name: "seed", kind: .Integer, help: "what a game that uses chance starts from; without one, the game's own", min: .Some(0.0) },
+                ArgSpec { name: "width", kind: .Integer, help: "the picture's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
+                ArgSpec { name: "height", kind: .Integer, help: "the picture's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
+                text("project", "a directory with a pulse-game.json manifest, for a game that is not an example"),
+            ],
+            result: "the session's status", errors: ["invalid", "conflict", "unavailable", "timeout"], role: .Developer,
+            effects: "starts a background process that serves the session", example: "pulse session start cube --name orbit --headless --paused --seed 17 --json",
+        },
+        CommandSpec {
+            name: "session list", topic: "session", purpose: "List the sessions of this user that answer.",
+            result: "sessions: name, game, pid, tick, paused", example: "pulse session list --json",
+        },
+        CommandSpec {
+            name: "session status", topic: "session", purpose: "Say where a session is: its game, tick, revision, whether it is paused, what is queued.",
+            args: [named_session()],
+            result: "game, name, pid, visible, paused, seed, width, height, queued, bound_role, cursor", errors: ["unavailable"],
+            example: "pulse session status --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "session attach", topic: "session", purpose: "Check that a running session answers, and with which role this client is bound. Never moves time.",
+            args: [named_session()],
+            result: "the session's status", errors: ["unavailable"], example: "pulse session attach orbit --role observer --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "session stop", topic: "session", purpose: "Stop a session: release every held control, then end its process.",
+            args: [named_session()],
+            result: "stopped", errors: ["unavailable"], role: .Developer, effects: "ends the session", example: "pulse session stop orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "pause", topic: "session", purpose: "Stop the clock. Queued input waits for the next tick.",
+            result: "paused", errors: ["unavailable"], role: .Developer, effects: "the clock", example: "pulse pause --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "resume", topic: "session", purpose: "Start the clock again: 60 ticks a second.",
+            result: "paused", errors: ["unavailable"], role: .Developer, effects: "the clock", example: "pulse resume --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "step", topic: "session", purpose: "Run exactly N ticks, then stay paused. Pauses a running session first.",
+            args: [ArgSpec { name: "count", kind: .Integer, help: "how many ticks", positional: true, default: .Some("1"), min: .Some(1.0), max: .Some(100000.0), unit: "ticks" }],
+            result: "from, to: the tick before and after", errors: ["invalid", "unavailable"], role: .Developer,
+            effects: "advances the clock and applies queued input", example: "pulse step 59 --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "reset", topic: "session", purpose: "Start the game again from tick 0 with the same seed. The world generation goes up, so older entity references and cursors no longer match.",
+            result: "world_generation", errors: ["unavailable"], role: .Developer, effects: "the whole world; drops queued input", example: "pulse reset --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "input", topic: "input", purpose: "Queue an action of the game for the next tick: see `pulse describe actions`.",
+            args: [
+                ArgSpec { name: "action", help: "the action's name, such as camera.orbit", positional: true, required: true },
+                ArgSpec { name: "args", kind: .Json, help: "its arguments as a JSON object, @FILE for a file, or - for stdin", default: .Some("{}") },
+            ],
+            result: "action, seq, args (with defaults filled in), applies_at_tick", errors: ["invalid", "unavailable"], role: .Player,
+            effects: "queues input", example: "pulse input camera.orbit --args '{\"yaw\":15}' --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "observe", topic: "state", purpose: "Where the session is now, and what changed since a cursor: events and state changes. Never moves time.",
+            args: [text("since", "a cursor from an earlier result")],
+            result: "cursor, tick, revision, digest, paused, queued, events, changes, resync (true when the cursor is too old: read `inspect state` again)",
+            errors: ["invalid", "unavailable"], example: "pulse observe --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "inspect state", topic: "state", purpose: "The whole logical state, its digest, and which parts of it are covered. Never moves time.",
+            args: [text("out", "also write the state to this JSON file")],
+            result: "digest, state, coverage", errors: ["unavailable"], example: "pulse inspect state --session orbit --out artifacts/world.json --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "events", topic: "state", purpose: "The events since a cursor, oldest first. Reading them never moves time.",
+            args: [text("since", "a cursor from an earlier result; without one, from the oldest kept"), count("limit", "at most this many", "100", 1000.0)],
+            result: "events (seq, tick, name, data), cursor, more, resync", errors: ["invalid", "unavailable"],
+            example: "pulse events --session orbit --limit 20 --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "wait", topic: "state", purpose: "Wait for an event. In a paused session this is an explicit, bounded advance of the clock; in a running one it waits for time to pass.",
+            args: [
+                ArgSpec { name: "event", help: "the event's name", required: true },
+                text("since", "count only events after this cursor; without one, events from now on"),
+                count("max-ticks", "give up after this many ticks", "600", 100000.0, "ticks"),
+                count("timeout-ms", "give up after this long", "5000", 600000.0, "milliseconds"),
+            ],
+            result: "found, event, ticks: how many ticks passed", errors: ["invalid", "unavailable", "timeout"], role: .Player,
+            effects: "in a paused session, advances the clock (needs developer)", example: "pulse wait --session orbit --event cube.turned --max-ticks 600 --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "batch", topic: "input", purpose: "Run a JSON list of operations in order in one request: step, input, assert, capture, observe. Stops at the first that fails.",
+            args: [ArgSpec { name: "file", help: "the JSON file, or - for stdin", required: true }, ArgSpec { name: "ops", kind: .Json, help: "the operations themselves; the pulse command reads them from --file" }],
+            result: "results, completed, failed_at", errors: ["invalid", "failed", "unavailable"], role: .Player,
+            effects: "those of its operations", example: "pulse batch --session orbit --file checks/orbit.json --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "capture", topic: "evidence", purpose: "Draw a frame with the real renderer and write it as a PNG: a session's current frame, or an example at a tick.",
+            args: [
+                ArgSpec { name: "example", help: "without --session: an example: triangle, cube, scene, particles or crates", positional: true },
+                text("out", "the PNG to write"),
+                ArgSpec { name: "width", kind: .Integer, help: "without --session: the picture's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
+                ArgSpec { name: "height", kind: .Integer, help: "without --session: the picture's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
+                count("tick", "without --session: the tick to draw", "0", 1000000.0, "ticks"),
+                text("asset", "without --session: a GLB file in place of the example's"),
+                text("orbit", "without --session: YAW,PITCH radians to turn the camera on the first tick"),
+                text("light", "without --session: YAW,PITCH radians to turn the light on the first tick"),
+                text("pointer", "without --session: X,Y (0 to 1 from the top left) for the first tick"),
+                ArgSpec { name: "preset", kind: .Integer, help: "without --session: a number key for the first tick", min: .Some(1.0), max: .Some(9.0) },
+                flag("validation", "turn on bgpu's checks and the Vulkan validation layers"),
+            ],
+            result: "out, tick, draws, digest and visible (each drawn mesh with its projected bounds) for a session", errors: ["failed", "invalid", "unavailable"],
+            effects: "writes the PNG", example: "pulse capture --session orbit --out artifacts/cube-60.png --json", runs: .Either,
+        },
+        CommandSpec {
+            name: "run", topic: "tooling", purpose: "Show an example in a window (needs a display).",
+            args: [demo_arg(), ArgSpec { name: "width", kind: .Integer, help: "the window's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, ArgSpec { name: "height", kind: .Integer, help: "the window's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, count("frames", "stop after this many frames; 0 runs until closed", "0", 100000000.0), text("asset", "a GLB file in place of the example's"), flag("validation", "turn on the validation layers")],
+            result: "frames, ticks, resizes", errors: ["failed"], effects: "opens a window", example: "pulse run cube --frames 30 --json",
+        },
+        CommandSpec {
+            name: "inspect scene", topic: "tooling", purpose: "Say what a GLB file holds once Pulse has read it.",
+            args: [ArgSpec { name: "asset", help: "the GLB file", required: true }],
+            result: "meshes, textures, nodes", errors: ["failed"], example: "pulse inspect scene --asset assets/demo.glb --json",
+        },
+        CommandSpec {
+            name: "bench", topic: "tooling", purpose: "Time the particle example in both memory layouts.",
+            args: [ArgSpec { name: "example", help: "only 'particles'", positional: true, required: true, choices: ["particles"] }, text("counts", "particle counts, with commas between them"), count("seed", "what the clouds are made from", "17", 1000000000.0), count("frames", "frames to time; 0 means 120", "0", 10000.0), text("out", "a directory for the results")],
+            result: "runs", errors: ["failed"], effects: "writes results to --out", example: "pulse bench particles --counts 1000,10000 --json",
+        },
+        CommandSpec {
+            name: "verify", topic: "tooling", purpose: "Run the acceptance checks.",
+            args: [text("out", "a directory for the pictures")], result: "checks, skipped", errors: ["failed"], effects: "writes pictures to --out", example: "pulse verify --json",
+        },
+        CommandSpec {
+            name: "skills list", topic: "skills", purpose: "List the agent skills that ship with pulse.",
+            result: "skills: name, description, path", errors: ["unavailable"], example: "pulse skills list --json",
+        },
+        CommandSpec {
+            name: "skills show", topic: "skills", purpose: "Print one skill.",
+            args: [ArgSpec { name: "skill", help: "its name", positional: true, required: true }],
+            result: "name, description, text", errors: ["unavailable"], example: "pulse skills show pulse-play --json",
+        },
+        CommandSpec {
+            name: "skills export", topic: "skills", purpose: "Copy the skills into a project. Shows what would change unless --apply is given; never overwrites a file someone edited.",
+            args: [ArgSpec { name: "dest", help: "the directory to put them in", default: .Some("./skills") }, flag("apply", "write the files")],
+            result: "files: path, action (create, update, keep, conflict)", errors: ["conflict", "unavailable"], effects: "with --apply, writes files", example: "pulse skills export --dest ./skills --json",
+        },
+        CommandSpec {
+            name: "skills check", topic: "skills", purpose: "Check every skill: its front matter, and that each `pulse` command in it parses.",
+            result: "skills, problems", errors: ["failed"], example: "pulse skills check --json",
+        },
+    ]
+    for i in 0..all.len() {
+        let runs = all[i].runs
+        if runs != .Local {
+            if all[i].arg("session").is_none() { all[i].args.push(ArgSpec { name: "session", help: if runs == .Session { "the session's name; $$PULSE_SESSION when left out" } else { "a session's name: run in that session" } }) }
+            all[i].args.push(text("request-id", "makes a retry safe: the same id gives the same reply and runs once"))
+            all[i].args.push(ArgSpec { name: "role", help: "the role to ask the session for", default: .Some("developer"), choices: ["observer", "player", "developer"] })
+        }
+        all[i].args.push(flag("json", "print one JSON result"))
+    }
+    all
+}
+
+/// The command of this name.
+pub fn command(name: str) -> Option<CommandSpec> {
+    for c in commands() { if c.name == name { return .Some(c.clone()) } }
+    .None
+}
+
+/// A request that cannot be understood.
+pub struct Invalid { pub message: str }
+
+/// A command line, taken apart: the command and its arguments as a JSON object, every default filled in.
+pub struct Parsed {
+    pub spec: CommandSpec
+    pub args: std.json.Value
+    /// `--help` or `--schema` was asked for in place of running it.
+    pub help: bool = false
+    pub schema: bool = false
+}
+
+pub fn Parsed.text(p: Parsed, name: str) -> Option<str> {
+    let .Some(v) = p.args.get_view(name) else { return .None }
+    v.as_str()
+}
+
+pub fn Parsed.integer(p: Parsed, name: str) -> Option<u64> {
+    let .Some(v) = p.args.get_view(name) else { return .None }
+    v.as_u64()
+}
+
+pub fn Parsed.flag(p: Parsed, name: str) -> bool {
+    let .Some(v) = p.args.get_view(name) else { return false }
+    v.as_bool() ?? false
+}
+
+/// Finds the command the words name and reads its arguments.
+pub fn parse(words: [str]) -> Parsed fails { Invalid } {
+    if words.len() == 0 { fail Invalid { message: "no command; `pulse --help` lists them" } }
+    let spec = command(if words.len() > 1 { "${words[0]} ${words[1]}" } else { "" })
+    let rest: u64 = 2
+    if spec.is_none() {
+        spec = command(words[0])
+        rest = 1
+    }
+    let .Some(cmd) = spec else {
+        let near: Vec<str> = []
+        for c in commands() { if c.name.starts_with(words[0]) { near.push(c.name.clone()) } }
+        fail Invalid { message: "no command '${words[0]}'${if near.is_empty() { "" } else { "; did you mean: ${std.text.join(near, ", ")}" }}; `pulse --help` lists them" }
+    }
+    let given = std.json.object()
+    let places: Vec<str> = []
+    for a in cmd.args { if a.positional { places.push(a.name.clone()) } }
+    let place: u64 = 0
+    let help = false
+    let schema = false
+    let i = rest
+    while i < words.len() {
+        let word = words[i].clone()
+        i += 1
+        if word == "--help" || word == "-h" {
+            help = true
+            continue
+        }
+        if word == "--schema" && cmd.name != "describe" {
+            schema = true
+            continue
+        }
+        if word.starts_with("--") {
+            let name = word[2..word.len()].clone()
+            let inline: Option<str> = .None
+            let eq = try name.find("=")
+            if eq is .Ok(at) {
+                inline = .Some(name[at + 1..name.len()].clone())
+                name = name[0..at].clone()
+            }
+            let .Some(arg) = cmd.arg(name) else { fail Invalid { message: "${cmd.name} has no option --$name; `pulse ${cmd.name} --help` lists them" } }
+            if arg.kind == .Flag {
+                given.push(name, std.json.Value.Bool { value: true })
+                continue
+            }
+            let value = match inline {
+                .Some(v) => v,
+                .None => {
+                    if i >= words.len() { fail Invalid { message: "--$name needs a value: ${arg.help}" } }
+                    i += 1
+                    words[i - 1].clone()
+                }
+            }
+            given.push(name, arg.read(value)?)
+            continue
+        }
+        if place >= places.len() { fail Invalid { message: "unexpected '$word'; `pulse ${cmd.name} --help` says what it takes" } }
+        let .Some(arg) = cmd.arg(places[place]) else { fail Invalid { message: "unexpected '$word'" } }
+        place += 1
+        given.push(arg.name, arg.read(word)?)
+    }
+    if help || schema { return Parsed { spec: cmd, args: std.json.Value.Null, help, schema } }
+    let args = cmd.check(given.finish())?
+    Parsed { spec: cmd, args }
+}
+
+pub fn CommandSpec.arg(c: CommandSpec, name: str) -> Option<ArgSpec> {
+    for a in c.args { if a.name == name { return .Some(a.clone()) } }
+    .None
+}
+
+/// A word from the command line as the value this argument takes. JSON stays text when it names a file (@FILE) or
+/// stdin (-): the client reads those before it sends the request.
+pub fn ArgSpec.read(a: ArgSpec, word: str) -> std.json.Value fails { Invalid } {
+    match a.kind {
+        .Flag => std.json.Value.Bool { value: word != "false" },
+        .Text => std.json.Value.Str { value: word.clone() },
+        .Json => {
+            if word == "-" || word.starts_with("@") { return std.json.Value.Str { value: word.clone() } }
+            std.json.Value.parse(word) catch { b => fail Invalid { message: "--${a.name} is not JSON: ${b.format()}" } }
+        }
+        .Integer => {
+            let n = std.num.parse_i64(word) catch { _ => fail Invalid { message: "${a.label()} takes a whole number, not '$word'" } }
+            std.json.Value.from_i64(n)
+        }
+        .Number => {
+            let n = std.num.parse_f64(word) catch { _ => fail Invalid { message: "${a.label()} takes a number, not '$word'" } }
+            std.json.Value.from_f64(n)
+        }
+    }
+}
+
+priv fn ArgSpec.label(a: ArgSpec) -> str { if a.positional { std.text.upper(a.name) } else { "--${a.name}" } }
+
+/// Checks arguments given as a JSON object (from the command line or from a request) and fills in the defaults. A
+/// session host runs this on every request it gets.
+pub fn CommandSpec.check(c: CommandSpec, given: std.json.Value) -> std.json.Value fails { Invalid } {
+    if !given.is_null() && !given.is_object() { fail Invalid { message: "the arguments of ${c.name} must be a JSON object" } }
+    if given.is_object() {
+        let std.json.Value.Object { keys, .. } = given else { return std.json.Value.Null }
+        for k in keys.view_of() { if c.arg(k).is_none() { fail Invalid { message: "${c.name} has no argument '$k'" } } }
+    }
+    let out = std.json.object()
+    for a in c.args {
+        let value = std.json.Value.Null
+        if given.get_view(a.name) is .Some(v) {
+            value = v.to_owned()
+        } else if a.default is .Some(d) {
+            value = a.read(d)?
+        } else if a.required {
+            fail Invalid { message: "${c.name} needs ${a.label()}: ${a.help}" }
+        } else {
+            continue
+        }
+        match a.kind {
+            .Flag => if !value.is_bool() { fail Invalid { message: "${a.label()} is true or false" } },
+            .Text => {
+                let .Some(s) = value.as_str() else { fail Invalid { message: "${a.label()} is text" } }
+                if !a.choices.is_empty() && !a.choices.contains(s) { fail Invalid { message: "${a.label()} is one of ${std.text.join(a.choices, ", ")}, not '$s'" } }
+            }
+            .Json => (),
+            .Integer | .Number => {
+                let .Some(n) = value.as_f64() else { fail Invalid { message: "${a.label()} takes a number" } }
+                if a.kind == .Integer && n != std.f64.floor(n) { fail Invalid { message: "${a.label()} takes a whole number" } }
+                if a.min is .Some(lo) && n < lo { fail Invalid { message: "${a.label()} must be at least ${number(lo)}" } }
+                if a.max is .Some(hi) && n > hi { fail Invalid { message: "${a.label()} must be at most ${number(hi)}" } }
+            }
+        }
+        out.push(a.name, value)
+    }
+    out.finish()
+}
+
+/// `pulse COMMAND --help`.
+pub fn CommandSpec.help(c: CommandSpec) -> str {
+    let usage = "usage: pulse ${c.name}"
+    for a in c.args {
+        let shown = if a.positional { std.text.upper(a.name) } else if a.kind == .Flag { "--${a.name}" } else { "--${a.name} ${a.metavar()}" }
+        usage.push(if a.required { " $shown" } else { " [$shown]" })
+    }
+    let out = "pulse ${c.name}: ${c.purpose}\n\n$usage\n\narguments:\n"
+    for a in c.args {
+        let left = if a.positional { std.text.upper(a.name) } else if a.kind == .Flag { "--${a.name}" } else { "--${a.name} ${a.metavar()}" }
+        let notes: Vec<str> = []
+        if a.kind == .Integer || a.kind == .Number {
+            let range = if a.min is .Some(lo) && a.max is .Some(hi) { "${number(lo)} to ${number(hi)}" } else if a.min is .Some(lo) { "at least ${number(lo)}" } else { "" }
+            if !range.is_empty() { notes.push(range) }
+        }
+        if !a.unit.is_empty() { notes.push(a.unit.clone()) }
+        if !a.choices.is_empty() { notes.push("one of ${std.text.join(a.choices, ", ")}") }
+        if a.default is .Some(d) { notes.push("default $d") }
+        if a.required { notes.push("required") }
+        out.push("  ${pad(left, 22)} ${a.help}${if notes.is_empty() { "" } else { " (${std.text.join(notes, "; ")})" }}\n")
+    }
+    out.push("\nresult: ${c.result}\n")
+    if !c.errors.is_empty() { out.push("errors: ${std.text.join(c.errors, ", ")}\n") }
+    out.push("role: ${role_name(c.role)}; changes: ${c.effects}\n")
+    out.push("example: ${c.example}")
+    out
+}
+
+priv fn ArgSpec.metavar(a: ArgSpec) -> str {
+    match a.kind {
+        .Integer => "N",
+        .Number => "X",
+        .Json => "JSON",
+        _ => std.text.upper(a.name).replace("-", "_"),
+    }
+}
+
+pub fn role_name(r: Role) -> str {
+    match r {
+        .Observer => "observer",
+        .Player => "player",
+        .Developer => "developer",
+    }
+}
+
+pub fn role_of(name: str) -> Option<Role> {
+    match name {
+        "observer" => .Some(.Observer),
+        "player" => .Some(.Player),
+        "developer" => .Some(.Developer),
+        _ => .None,
+    }
+}
+
+/// Whether a client bound to `has` may do what needs `needs`.
+pub fn allows(has: Role, needs: Role) -> bool { role_rank(has) >= role_rank(needs) }
+
+priv fn role_rank(r: Role) -> u8 {
+    match r {
+        .Observer => 0,
+        .Player => 1,
+        .Developer => 2,
+    }
+}
+
+/// `pulse --help`: every command with its purpose, by topic.
+pub fn overview_help() -> str {
+    let out = "pulse ${VERSION}: run, drive and inspect Pulse games from the command line.\n\nusage: pulse COMMAND [ARGS] [--json]   (pulse COMMAND --help for one command, --schema for its JSON form)\n"
+    for topic in ["discovery", "session", "input", "state", "evidence", "skills", "tooling"] {
+        out.push("\n$topic:\n")
+        for c in commands() { if c.topic == topic { out.push("  ${pad(c.name, 16)} ${c.purpose}\n") } }
+    }
+    out.push("\nstatuses and exit codes: $STATUSES\nstart here: pulse describe --json, then pulse skills show pulse-explore")
+    out
+}
+
+/// `s` with spaces after it up to `width` characters.
+priv fn pad(s: str, width: u64) -> str {
+    let out = s.clone()
+    while out.len() < width { out.push(" ") }
+    out
+}
+
+/// A number as a person writes it: 100000, not 100000.0.
+pub fn number(x: f64) -> str { if x == std.f64.floor(x) && std.f64.abs(x) < 1.0e15 { "${x.to_i64()}" } else { "$x" } }

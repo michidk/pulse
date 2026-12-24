@@ -16,6 +16,7 @@ impl pulse.App for Triangle {
     fn textures(_a: Triangle) -> Vec<pulse.Texture> { [] }
     fn bodies(_a: Triangle) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { [] }
+    fn actions() -> Vec<pulse.ActionSpec> { [] }
     fn update(mut a: Triangle, system: str, step: pulse.Step) {}
     fn frame(a: Triangle, aspect: f32) -> pulse.Frame {
         pulse.Frame { clear: BACKGROUND, draws: [pulse.Draw { material: pulse.Material { shader: SHADER, depth: false, cull_back: false }, vertices: 3 }] }

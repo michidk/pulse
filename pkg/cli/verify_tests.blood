@@ -1,9 +1,9 @@
 namespace pulse.cli
 
-priv fn solid(r: u8, g: u8, b: u8) -> Shot {
+priv fn solid(r: u8, g: u8, b: u8) -> pulse.host.Shot {
     let pixels: Vec<u8> = []
     for _ in 0..16 { for c in [r, g, b, 255] { pixels.push(c) } }
-    Shot { width: 4, height: 4, pixels, draws: 0, adapter: pulse.gpu.AdapterReport { name: "", backend: "vulkan", device_type: "cpu", driver: "", driver_info: "", vendor_id: 0, device_id: 0 } }
+    pulse.host.Shot { width: 4, height: 4, pixels, draws: 0, adapter: pulse.gpu.AdapterReport { name: "", backend: "vulkan", device_type: "cpu", driver: "", driver_info: "", vendor_id: 0, device_id: 0 } }
 }
 
 test "a probe holds inside its range and says what it saw outside it" {
@@ -22,16 +22,6 @@ test "validation errors and warnings are found in what a run wrote" {
     assert layer_was_loaded(quiet) && validation_messages(quiet).is_empty()
     assert !layer_was_loaded("LAYER:   /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json\n")
     assert validation_messages("ERROR VALIDATION [VUID-x (0x1)]\n\tbad\nWARN VALIDATION [y (0x2)]\n").len() == 2
-}
-
-test "the command line is taken apart, and mistakes are refused" {
-    let a = Args.parse(["capture", "triangle", "--width", "640", "--out", "t.png", "--json"]) catch { Usage { .. } => return assert false }
-    assert a.demo == "triangle" && a.width == 640 && a.height == 600 && a.json && a.out == .Some("t.png")
-    let bad: Vec<Vec<str>> = [["capture"], ["capture", "triangle", "--width", "0"], ["capture", "triangle", "--width"], ["capture", "a", "b"], ["capture", "triangle", "--nope"]]
-    for line in bad {
-        let refused = try { Args.parse(line)?.command.is_empty() } catch { Usage { .. } => true }
-        assert refused
-    }
 }
 
 test "linear light is encoded as sRGB" {
