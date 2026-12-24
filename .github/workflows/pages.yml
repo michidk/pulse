@@ -47,6 +47,9 @@ jobs:
       - name: Install just
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends just
 
+      - name: Fetch dependencies
+        run: tools/bl blood pkg fetch
+
       - name: Build the page
         run: sh tools/web
 
