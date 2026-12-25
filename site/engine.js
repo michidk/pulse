@@ -13,6 +13,11 @@ export const ASSETS = { scene: 'assets/demo.glb' }
 export const NONE = 0xffffffff
 export const FLAG = { DEPTH: 1, DEPTH_WRITE: 2, CULL_BACK: 4, MIRRORED: 8 }
 export const BLEND = ['opaque', 'alpha', 'additive']
+/// The fragment function of each step of post processing, by its number in a frame.
+export const POST_ENTRY = ['fs_down', 'fs_up', 'fs_finish']
+/// Where a step of post processing reads or writes: the HDR picture, else bloom picture `i` as `i + 1`, or the target.
+export const POST_HDR = 0
+export const POST_TARGET = 0xffffffff
 
 /// Instantiates both modules. `fetchBytes(path)` returns the bytes of a file of the site.
 export async function loadEngine(fetchBytes) {
@@ -41,15 +46,18 @@ export async function loadEngine(fetchBytes) {
   }
   pulse = (await WebAssembly.instantiate(await fetchBytes('pulse.wasm'), { env })).instance.exports
   if (typeof pulse.__wasm_call_ctors === 'function') pulse.__wasm_call_ctors()
-  // What goes after the text of every shader file, as on the desktop: see `pulse.shader_source`.
-  const n = pulse.pulse_web_prelude(0, 0) >>> 0
-  const ptr = pulse.blood_alloc(n, 16) >>> 0
-  let prelude
-  try {
-    pulse.pulse_web_prelude(ptr, n)
-    prelude = decoder.decode(new Uint8Array(pulse.memory.buffer, ptr, n))
-  } finally { pulse.blood_free(ptr, n) }
-  return { pulse, physics, prelude }
+  // An export that copies text out says how long it is when given no room.
+  const text = (copy) => {
+    const n = copy(0, 0) >>> 0
+    const ptr = pulse.blood_alloc(n, 16) >>> 0
+    try {
+      copy(ptr, n)
+      return decoder.decode(new Uint8Array(pulse.memory.buffer, ptr, n))
+    } finally { pulse.blood_free(ptr, n) }
+  }
+  // What goes after the text of every shader file, as on the desktop (`pulse.shader_source`), and the shader of post
+  // processing (`pulse.POST_SHADER`).
+  return { pulse, physics, prelude: text(pulse.pulse_web_prelude), postShader: text(pulse.pulse_web_post_shader) }
 }
 
 /// Says where Blood stopped, after a trap.
@@ -91,7 +99,8 @@ export class Demo {
   }
 
   assets() { return parseAssets(this.read(this.e.pulse_web_assets(this.handle) >>> 0)) }
-  frame(aspect) { return parseFrame(this.read(this.e.pulse_web_frame(this.handle, aspect) >>> 0)) }
+  /// What to draw on a picture of `width` by `height` pixels.
+  frame(width, height) { return parseFrame(this.read(this.e.pulse_web_frame(this.handle, width, height) >>> 0)) }
   tick() { return Number(this.e.pulse_web_tick(this.handle)) }
   reset() { this.e.pulse_web_reset(this.handle) }
 
@@ -151,5 +160,9 @@ export function parseFrame(bytes) {
       uniform: r.run(), instanceBytes: r.run(),
     })
   }
-  return { clear, draws }
+  const levels = []
+  for (let n = r.u32(); n > 0; n--) levels.push([r.u32(), r.u32()])
+  const steps = []
+  for (let n = r.u32(); n > 0; n--) steps.push({ entry: POST_ENTRY[r.u32()], source: r.u32(), second: r.u32(), dest: r.u32(), uniform: r.run() })
+  return { clear, draws, post: { levels, steps } }
 }

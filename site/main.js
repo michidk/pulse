@@ -110,7 +110,7 @@ async function select(name) {
     const demo = new Demo(state.engine, DEMOS.indexOf(name), asset)
     state.renderer.upload(demo.assets())
     // Drawn only once its shaders are compiled; the frame loop runs while this waits.
-    await state.renderer.prepare(demo.frame(1))
+    await state.renderer.prepare(demo.frame(1, 1))
     if (state.name !== name) { demo.close(); return }
     state.demo = demo
     state.failed = false
@@ -196,7 +196,7 @@ function frame(now) {
       state.owed -= TICK_MS
     }
     resize()
-    const picture = demo.frame(canvas.width / canvas.height)
+    const picture = demo.frame(canvas.width, canvas.height)
     state.renderer.draw(picture)
     measure(now, performance.now() - began, picture.draws.length, demo.tick())
   } catch (err) {
@@ -270,7 +270,7 @@ async function start() {
   device.addEventListener('uncapturederror', (e) => fail(Error(e.error.message)))
   try {
     state.engine = await loadEngine(fetchBytes)
-    state.renderer = new Renderer(device, canvas, fetchText, state.engine.prelude)
+    state.renderer = new Renderer(device, canvas, fetchText, state.engine)
   } catch (err) {
     fail(err)
     return

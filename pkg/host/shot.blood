@@ -42,10 +42,10 @@ pub fn shoot_all(meshes: [pulse.Mesh], textures: [pulse.Texture], frames: [pulse
     renderer.upload(gpu, meshes, textures)?
     let shots: Vec<Shot> = []
     for frame in frames {
-        renderer.prepare(gpu, frame)?
+        renderer.prepare(gpu, frame, width, height)?
         let pass = gpu.begin(target, pulse.render.clear_of(frame))
         renderer.record(mut pass)
-        let draws = pass.draws
+        let draws = renderer.draws()
         pass.submit(gpu)
         let pixels = gpu.read_pixels(target)?
         shots.push(Shot { width, height, pixels, draws, adapter: gpu.report() })

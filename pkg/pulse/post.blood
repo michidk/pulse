@@ -1,0 +1,189 @@
+/// Post processing, in the order Bevy runs it: the draws go to an HDR picture, bloom spreads its brightest light,
+/// and tone mapping brings it into the range a screen shows. A frame without it draws straight to the target.
+namespace pulse
+
+/// How a frame is finished after its draws. The default does nothing, and the draws go straight to the target.
+@derive(Copy, Eq) pub struct Post {
+    pub bloom: Option<Bloom> = .None
+    pub tonemapping: Tonemapping = .Clamp
+}
+
+/// Whether the frame is drawn in HDR and finished by post processing at all.
+pub fn Post.is_on(p: Post) -> bool { p.bloom.is_some() || !(p.tonemapping is .Clamp) }
+
+/// How colors brighter than 1 are brought into the range a screen shows.
+@derive(Copy, Eq) pub enum Tonemapping {
+    /// Cut off at 1, as without post processing.
+    Clamp,
+    /// x / (1 + x) on each channel: soft, and never quite white.
+    Reinhard,
+    /// Narkowicz's fit of the ACES filmic curve: more contrast, and very bright light goes to white.
+    AcesFitted,
+}
+
+/// A glow around bright light: the picture blurred over ever larger distances and mixed back in.
+@derive(Copy, Eq) pub struct Bloom {
+    /// How much of the finished picture is the blurred light, from 0 to 1.
+    pub intensity: f32 = 0.15
+    /// Only light brighter than this blooms, in linear light. 0 lets all of it bloom.
+    pub threshold: f32 = 0.0
+}
+
+/// How many bytes the uniform of a post processing step takes: see `PostPass` in [[SHADER_PRELUDE]].
+pub const POST_SIZE: u64 = 32
+
+/// At most this many ever smaller pictures for bloom, each half the size of the one before.
+pub const BLOOM_LEVELS: u64 = 6
+
+/// What a post processing step reads and writes: the HDR picture, one of the bloom pictures, or the target.
+pub const POST_HDR: u32 = 0
+pub const POST_TARGET: u32 = 0xFFFF_FFFF
+
+/// Which function of [[POST_SHADER]] a step runs.
+@derive(Copy, Eq) pub enum PostEntry {
+    /// Halves a picture with a 13-tap filter; the first step also leaves out light below the threshold.
+    Down,
+    /// Blurs a picture with a 3 x 3 tent and adds it to the one twice its size.
+    Up,
+    /// Mixes the bloom in, tone maps, and writes the target.
+    Finish,
+}
+
+pub fn PostEntry.function(e: PostEntry) -> str { match e { .Down => "fs_down", .Up => "fs_up", .Finish => "fs_finish" } }
+
+/// One fullscreen draw of post processing.
+pub struct PostStep {
+    pub entry: PostEntry
+    /// What it reads: [[POST_HDR]], or bloom picture `i` as `i + 1`.
+    pub source: u32
+    /// What [[PostEntry.Finish]] reads the bloom from; the same as `source` for the other steps.
+    pub second: u32
+    /// What it writes: bloom picture `i` as `i + 1`, or [[POST_TARGET]].
+    pub dest: u32
+    pub uniform: Vec<u8>
+}
+
+/// The pictures and steps that finish a frame of one size. Empty when post processing is off.
+pub struct PostPlan {
+    /// The width and height of each bloom picture, largest first.
+    pub levels: Vec<(u32, u32)>
+    pub steps: Vec<PostStep>
+}
+
+/// What `PostPass` holds, in its order: the texel of the picture read, the threshold, the bloom, whether this is the
+/// first step down, the tone mapping and the number of bloom pictures.
+priv fn post_bytes(width: u32, height: u32, threshold: f32, bloom: f32, first: bool, tonemapping: Tonemapping, levels: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(POST_SIZE)
+    for f in [1.0 / width.to_f32(), 1.0 / height.to_f32(), threshold, bloom] { out.push_u32_le(f.to_bits()) }
+    out.push_u32_le(if first { 1 } else { 0 })
+    out.push_u32_le(match tonemapping { .Clamp => 0, .Reinhard => 1, .AcesFitted => 2 })
+    out.push_u32_le(levels.to_f32().to_bits())
+    out.push_u32_le(0)
+    out
+}
+
+/// The steps that finish a frame of `width` by `height` pixels: down through the bloom pictures, up again adding
+/// each to the next larger, then the finish, which mixes the largest one in.
+pub fn post_plan(p: Post, width: u32, height: u32) -> PostPlan {
+    let plan = PostPlan { levels: [], steps: [] }
+    if !p.is_on() || width == 0 || height == 0 { return plan }
+    let threshold: f32 = 0.0
+    let bloom: f32 = 0.0
+    if p.bloom is .Some(b) {
+        threshold = std.num.max(b.threshold, 0.0)
+        bloom = std.num.clamp(b.intensity, 0.0, 1.0)
+        let (w, h) = (width / 2, height / 2)
+        while w >= 2 && h >= 2 && plan.levels.len() < BLOOM_LEVELS {
+            plan.levels.push((w, h))
+            w = w / 2
+            h = h / 2
+        }
+    }
+    let n = plan.levels.len()
+    if n == 0 { bloom = 0.0 }
+    for i in 0..n {
+        let (from_w, from_h) = if i == 0 { (width, height) } else { plan.levels[i - 1] }
+        let from = i.to_u32()
+        plan.steps.push(PostStep { entry: .Down, source: from, second: from, dest: from + 1, uniform: post_bytes(from_w, from_h, threshold, bloom, i == 0, p.tonemapping, n) })
+    }
+    for k in 1..n {
+        let i = n - k
+        let (from_w, from_h) = plan.levels[i]
+        let from = (i + 1).to_u32()
+        plan.steps.push(PostStep { entry: .Up, source: from, second: from, dest: from - 1, uniform: post_bytes(from_w, from_h, threshold, bloom, false, p.tonemapping, n) })
+    }
+    let second = if n > 0 { 1 } else { POST_HDR }
+    plan.steps.push(PostStep { entry: .Finish, source: POST_HDR, second, dest: POST_TARGET, uniform: post_bytes(width, height, threshold, bloom, false, p.tonemapping, std.num.max(n, 1)) })
+    plan
+}
+
+/// The steps of post processing, one fragment function each, over a triangle that covers the picture. With
+/// [[SHADER_PRELUDE]] after it, as every shader has.
+pub const POST_SHADER: str = """
+// Post processing: see pulse.post_plan. Every step draws one triangle that covers the picture.
+@group(0) @binding(0) var<uniform> post: PostPass;
+@group(0) @binding(1) var post_sampler: sampler;
+@group(0) @binding(2) var source: texture_2d<f32>;
+@group(0) @binding(3) var bloom: texture_2d<f32>;
+
+struct PostCorner {
+    @builtin(position) position: vec4<f32>,
+    // From 0 at the top left to 1 at the bottom right of the picture.
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> PostCorner {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    var corner: PostCorner;
+    corner.position = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    corner.uv = uv;
+    return corner;
+}
+
+fn at(uv: vec2<f32>, x: f32, y: f32) -> vec3<f32> {
+    return textureSampleLevel(source, post_sampler, uv + post.texel * vec2(x, y), 0.0).rgb;
+}
+
+// Call of Duty's 13 taps: a box of four around the middle, weighted most, and four boxes that overlap it.
+@fragment
+fn fs_down(corner: PostCorner) -> @location(0) vec4<f32> {
+    let uv = corner.uv;
+    let middle = at(uv, -1.0, 1.0) + at(uv, 1.0, 1.0) + at(uv, -1.0, -1.0) + at(uv, 1.0, -1.0);
+    let sides = at(uv, 0.0, 2.0) + at(uv, -2.0, 0.0) + at(uv, 2.0, 0.0) + at(uv, 0.0, -2.0);
+    let corners = at(uv, -2.0, 2.0) + at(uv, 2.0, 2.0) + at(uv, -2.0, -2.0) + at(uv, 2.0, -2.0);
+    var color = at(uv, 0.0, 0.0) * 0.125 + middle * 0.125 + sides * 0.0625 + corners * 0.03125;
+    if post.first != 0u {
+        // Only what is brighter than the threshold blooms, by as much as it is brighter.
+        let bright = max(color.r, max(color.g, color.b));
+        color = color * (max(bright - post.threshold, 0.0) / max(bright, 0.0001));
+    }
+    return vec4(color, 1.0);
+}
+
+@fragment
+fn fs_up(corner: PostCorner) -> @location(0) vec4<f32> {
+    let uv = corner.uv;
+    let edges = at(uv, 0.0, 1.0) + at(uv, -1.0, 0.0) + at(uv, 1.0, 0.0) + at(uv, 0.0, -1.0);
+    let corners = at(uv, -1.0, 1.0) + at(uv, 1.0, 1.0) + at(uv, -1.0, -1.0) + at(uv, 1.0, -1.0);
+    return vec4((at(uv, 0.0, 0.0) * 4.0 + edges * 2.0 + corners) / 16.0, 1.0);
+}
+
+fn aces_fitted(x: vec3<f32>) -> vec3<f32> {
+    return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+}
+
+@fragment
+fn fs_finish(corner: PostCorner) -> @location(0) vec4<f32> {
+    var color = textureSampleLevel(source, post_sampler, corner.uv, 0.0).rgb;
+    // The largest bloom picture holds every level added up, so it is divided by their number.
+    let glow = textureSampleLevel(bloom, post_sampler, corner.uv, 0.0).rgb / post.levels;
+    color = mix(color, glow, post.bloom);
+    if post.tonemapping == 1u {
+        color = color / (1.0 + color);
+    } else if post.tonemapping == 2u {
+        color = aces_fitted(color);
+    }
+    return vec4(clamp(color, vec3(0.0), vec3(1.0)), 1.0);
+}
+"""

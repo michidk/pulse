@@ -152,8 +152,8 @@ C, FFI rights and a build step to a package that needs none of them for this sub
 ### Shading
 
 `examples/scene/scene.wgsl` is simple on purpose: the base color (texture times factor) times the ambient light plus
-the far light scaled by how squarely it hits the surface. There are no highlights, no metal or roughness, no shadows
-and no tone mapping. Base color textures are sRGB encoded and sampled into linear light; lighting is computed in
+the far light scaled by how squarely it hits the surface. There are no highlights, no metal or roughness and no
+shadows, and no tone mapping unless the frame asks for it (see "Post processing"). Base color textures are sRGB encoded and sampled into linear light; lighting is computed in
 linear light; the target encodes the result again. Every texture repeats and is smoothed between pixels, without
 mipmaps. Normals go to the world by the inverse transpose, so uneven scale keeps them square to the surface.
 `pulse verify` computes the same sum on the CPU for four points of a textured sign and compares it to the pixels.
@@ -169,6 +169,31 @@ tested against depth when the material says so but never writes it, so it must c
 hide it. The particle example adds light, for which the order among the particles does not matter. `pulse verify`
 checks both on pixels: two lights in one place read back as their sum in linear light, and a cube in front of a light
 keeps exactly its own color until the depth test is turned off.
+
+## Post processing
+
+A frame may finish its picture with `pulse.Post`, in the order Bevy uses: the draws go to an HDR picture
+(`Rgba16Float`, so light can be brighter than 1), bloom spreads its brightest light, and tone mapping brings it into
+the range a screen shows. The default `Post {}` does none of it, and the draws go straight to the target as before.
+
+- **Blood plans every step.** `pulse.post_plan` turns the settings and the size of the picture into the bloom
+  pictures (each half the size of the one before, at most six) and the steps: down through them with Call of Duty's
+  13-tap filter (the first step also leaves out light below the threshold), up again adding each, blurred by a 3 × 3
+  tent, to the next larger, and the finish, which mixes the largest in, tone maps and writes the target. Each step's
+  uniform is `PostPass` in the prelude. The desktop renderer and the page run the same plan, so the page holds no
+  post processing logic of its own: `pulse.web.frame_bytes` carries the plan, and `pulse_web_post_shader` the shader.
+- **Bloom keeps the light it spreads.** The largest bloom picture holds every level added up, so the finish divides
+  it by their number and mixes it in by the intensity, as Bevy's energy-conserving mode does.
+- **Tone mapping** is `Clamp` (cut off at 1), `Reinhard` (x / (1 + x)) or `AcesFitted` (Narkowicz's fit).
+- **Where it runs.** `Renderer.prepare` draws the frame on the HDR picture and runs the bloom; `Renderer.record` then
+  draws only the finish, in the caller's pass on the target. The pictures are made again when the size changes, so a
+  resized window keeps working.
+- **What `pulse verify` checks.** Through the HDR picture with nothing else on, no channel moves by more than 1;
+  a light of (3, 1, 0.25) reads as the clamped, Reinhard and ACES values computed on the CPU; and with bloom, light
+  reaches a pixel outside the dot that stays black without it, or with a bloom of intensity 0.
+
+The particle example uses bloom and the ACES curve, so where the particles crowd their light goes to white instead of
+being cut off per channel.
 
 ## Benchmark
 

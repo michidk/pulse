@@ -93,6 +93,7 @@ pub fn verify(dir: str) -> Verify needs { Machine, pulse.platform.System, std.sy
     verify_validation("scene", dir, mut v)
     verify_window("scene", mut v)
     verify_particles(dir, mut v)
+    verify_post(dir, mut v)
     verify_validation("particles", dir, mut v)
     verify_window("particles", mut v)
     verify_crates(dir, mut v)

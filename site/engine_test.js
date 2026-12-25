@@ -18,7 +18,7 @@ for (const [index, name] of DEMOS.entries()) {
     const { meshes, textures } = demo.assets()
     for (let i = 0; i < 30; i++) demo.step({ orbit: [0.01, 0] })
     expect(demo.tick()).toBe(30)
-    const frame = demo.frame(4 / 3)
+    const frame = demo.frame(800, 600)
     expect(frame.draws.length).toBeGreaterThan(0)
     for (const d of frame.draws) {
       expect(d.shader.endsWith('.wgsl')).toBe(true)
@@ -35,9 +35,9 @@ for (const [index, name] of DEMOS.entries()) {
 test('the crates fall and are knocked over through the Rapier module, the same way twice', () => {
   const run = () => {
     const demo = new Demo(engine, DEMOS.indexOf('crates'))
-    const start = demo.frame(1).draws.map((d) => new Float32Array(d.uniform.slice().buffer, 64, 16)[13])
+    const start = demo.frame(1, 1).draws.map((d) => new Float32Array(d.uniform.slice().buffer, 64, 16)[13])
     for (let i = 0; i < 150; i++) demo.step()
-    const later = demo.frame(1).draws.map((d) => new Float32Array(d.uniform.slice().buffer, 64, 16)[13])
+    const later = demo.frame(1, 1).draws.map((d) => new Float32Array(d.uniform.slice().buffer, 64, 16)[13])
     demo.close()
     return { start, later }
   }

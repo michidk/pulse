@@ -70,6 +70,8 @@ pub fn Gpu.check(g: Gpu) fails { Error } {
 
 /// 8-bit RGBA, sRGB encoded: what off-screen targets use. Shaders write linear color.
 pub const Format.RGBA8_SRGB: Format = Format { raw: .Rgba8UnormSrgb }
+/// 16-bit float RGBA, linear: what [[Canvas]] pictures use, so light can be brighter than 1.
+pub const Format.RGBA16_FLOAT: Format = Format { raw: .Rgba16Float }
 
 /// A picture to draw on, off screen.
 @derive(Copy) pub struct Target {
@@ -95,6 +97,31 @@ priv const DEPTH_FORMAT: bgpu_types.TextureFormat = .Depth32Float
 
 fn Gpu.create_depth(g: Gpu, width: u32, height: u32) -> bgpu.Texture needs { Host } {
     g.device.create_texture(label: "pulse depth", size: .{ width, height, depth_or_array_layers: 1 }, format: DEPTH_FORMAT, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+}
+
+/// A picture that passes draw on and later passes read, in [[Format.RGBA16_FLOAT]]. Free it with
+/// [[Gpu.free_canvas]].
+@derive(Copy) pub struct Canvas {
+    priv texture: bgpu.Texture
+    priv view: bgpu.TextureView
+    /// Only for a canvas that draws are depth tested on.
+    priv depth: Option<bgpu.Texture>
+    pub width: u32
+    pub height: u32
+}
+
+/// A canvas of `width` by `height` pixels, with a depth buffer if `depth`.
+pub fn Gpu.create_canvas(g: Gpu, width: u32, height: u32, depth: bool) -> Canvas needs { Host } {
+    let texture = g.device.create_texture(
+        label: "pulse canvas", size: .{ width, height, depth_or_array_layers: 1 }, format: Format.RGBA16_FLOAT.raw,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
+    )
+    Canvas { texture, view: g.device.create_view(texture), depth: if depth { .Some(g.create_depth(width, height)) } else { .None }, width, height }
+}
+
+pub fn Gpu.free_canvas(g: Gpu, c: Canvas) needs { Host } {
+    g.device.destroy(c.texture)
+    if c.depth is .Some(d) { g.device.destroy(d) }
 }
 
 /// What one field of a vertex is.
@@ -123,9 +150,14 @@ pub struct PipelineOptions {
     pub cull_back: bool = true
     /// The front of a triangle is the side that shows it clockwise: for meshes drawn mirrored.
     pub front_cw: bool = false
+    /// The fragment stage.
+    pub fragment: str = "fs_main"
+    /// Whether the passes it draws in have a depth buffer: all do but those on a [[Canvas]] without one.
+    pub depth_buffer: bool = true
 }
 
-/// A shader with a vertex stage `vs_main` and a fragment stage `fs_main`, ready to draw on targets of one format.
+/// A shader with a vertex stage `vs_main` and a fragment stage (`fs_main` unless the options name another), ready to
+/// draw on targets of one format.
 @derive(Copy) pub struct Pipeline { priv raw: bgpu.RenderPipeline }
 
 /// Compiles WGSL. `name` is what diagnostics call the source, usually its path.
@@ -159,9 +191,9 @@ pub fn Gpu.create_pipeline(g: Gpu, name: str, wgsl: str, format: Format, options
     }
     let raw = g.device.create_render_pipeline(
         label: name.clone(), vertex: .{ module: module, entry_point: "vs_main", buffers },
-        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format.raw, blend: blend })] }),
+        fragment: .Some(.{ module: module, entry_point: options.fragment.clone(), targets: [.Some(.{ format: format.raw, blend: blend })] }),
         primitive: .{ front_face: if options.front_cw { .Cw } else { .Ccw }, cull_mode: if options.cull_back { .Some(bgpu_types.Face.Back) } else { .None } },
-        depth_stencil: .Some(depth_stencil),
+        depth_stencil: if options.depth_buffer { .Some(depth_stencil) } else { .None },
     )
     try { g.check()? } catch { Error { message, .. } => fail Error { kind: .Shader, message: "$name: $message" } }
     Pipeline { raw }
@@ -239,6 +271,17 @@ pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64, texture: Option
     Uniform { buffer, group }
 }
 
+/// A uniform of `size` bytes for a pipeline that reads canvases: the uniform at binding 0, a sampler that is smooth
+/// between pixels and stops at the edges at binding 1, and the canvases from binding 2 on.
+pub fn Gpu.create_canvas_uniform(g: Gpu, pipeline: Pipeline, size: u64, canvases: [Canvas]) -> Uniform needs { Host } {
+    let buffer = g.device.create_buffer(label: "pulse post uniform", size: size, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let sampler = g.device.create_sampler(.{ label: "pulse post sampler", mag_filter: .Linear, min_filter: .Linear })
+    let entries: Vec<bgpu.BindGroupEntry> = [.{ binding: 0, resource: buffer.as_entire_binding() }, .{ binding: 1, resource: .Sampler(sampler) }]
+    for c in canvases { entries.push(.{ binding: (entries.len()).to_u32(), resource: .TextureView(c.view) }) }
+    let group = g.device.create_bind_group(layout: g.device.get_bind_group_layout(pipeline.raw, 0), entries: entries)
+    Uniform { buffer, group }
+}
+
 /// Replaces what a uniform holds, before the pass that reads it is submitted.
 pub fn Gpu.write_uniform(g: Gpu, u: Uniform, bytes: [u8]) needs { Host } { g.device.write_buffer(u.buffer, 0, bytes) }
 
@@ -254,15 +297,21 @@ pub linear struct Pass {
 /// Starts a pass that first fills the target with `clear`: linear red, green, blue and alpha. A `timed` pass is
 /// measured on the GPU, for [[Gpu.pass_ns]].
 pub fn Gpu.begin(g: Gpu, target: Target, clear: [f64; 4], timed: bool = false) -> Pass needs { Host } {
-    g.begin_on(g.device.create_view(target.texture), g.device.create_view(target.depth), clear, timed)
+    g.begin_on(g.device.create_view(target.texture), .Some(g.device.create_view(target.depth)), .Some(clear), timed)
 }
 
-fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, depth: bgpu.TextureView, clear: [f64; 4], timed: bool = false) -> Pass needs { Host } {
+/// Starts a pass on a canvas, filled first with `clear`, or keeping what it holds without one.
+pub fn Gpu.begin_canvas(g: Gpu, c: Canvas, clear: Option<[f64; 4]>) -> Pass needs { Host } {
+    g.begin_on(c.view, if c.depth is .Some(d) { .Some(g.device.create_view(d)) } else { .None }, clear)
+}
+
+fn Gpu.begin_on(g: Gpu, on: bgpu.TextureView, depth: Option<bgpu.TextureView>, clear: Option<[f64; 4]>, timed: bool = false) -> Pass needs { Host } {
     let encoder = g.device.create_command_encoder()
+    let load: bgpu_types.LoadOp<bgpu_types.Color> = if clear is .Some(c) { .Clear(.{ r: c[0], g: c[1], b: c[2], a: c[3] }) } else { .Load }
     let pass = encoder.begin_render_pass(
-        color_attachments: [.Some(.{ view: on, ops: .{ load: .Clear(.{ r: clear[0], g: clear[1], b: clear[2], a: clear[3] }) } })],
+        color_attachments: [.Some(.{ view: on, ops: .{ load } })],
         // Cleared to the far plane. Nothing reads the depth afterwards.
-        depth_stencil_attachment: .Some(.{ view: depth, depth_ops: .Some(.{ load: .Clear(1.0), store: .Discard }) }),
+        depth_stencil_attachment: if depth is .Some(d) { .Some(.{ view: d, depth_ops: .Some(.{ load: .Clear(1.0), store: .Discard }) }) } else { .None },
         timestamp_writes: if timed && g.clock is .Some(c) { .Some(.{ query_set: c.set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }) } else { .None },
     )
     Pass { encoder, pass, draws: 0, timed }

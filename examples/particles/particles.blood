@@ -6,6 +6,8 @@ pub const SPRITE_SHADER: str = "examples/particles/particles.wgsl"
 /// The unlit shader of the cube example draws the ground and the pillars.
 pub const SOLID_SHADER: str = "examples/cube/cube.wgsl"
 pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.003, g: 0.004, b: 0.012 }
+/// How the night is finished: bloom, then the ACES curve.
+pub const POST: pulse.Post = pulse.Post { bloom: .Some(pulse.Bloom { intensity: 0.15 }), tonemapping: .AcesFitted }
 
 /// The seed and the count a reset goes back to.
 pub const SEED: u64 = 17
@@ -257,7 +259,8 @@ impl pulse.App for Show {
         }
     }
     fn frame(a: Show, aspect: f32) -> pulse.Frame {
-        let frame = pulse.Frame { clear: BACKGROUND, camera: camera(aspect) }
+        // Drawn in HDR: where the particles crowd, their light glows and goes to white instead of being cut off.
+        let frame = pulse.Frame { clear: BACKGROUND, camera: camera(aspect), post: POST }
         for (size, place) in SOLIDS {
             frame.draws.push(pulse.Draw { material: pulse.Material { shader: SOLID_SHADER }, mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(place).mul(math.Mat4.from_scale(size)) })
         }

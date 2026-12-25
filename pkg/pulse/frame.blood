@@ -121,6 +121,8 @@ pub struct Frame {
     pub light: Light = Light {}
     /// Drawn in this order. With depth on, the order does not change the picture.
     pub draws: Vec<Draw> = []
+    /// How the picture is finished after the draws: none by default.
+    pub post: Post = Post {}
 }
 
 /// How many bytes the uniform of a mesh takes: three matrices and four vectors.
@@ -156,9 +158,10 @@ pub fn sprite_bytes(camera: Camera) -> Vec<u8> {
     out
 }
 
-/// The WGSL every shader gets: the uniforms [[object_bytes]] and [[sprite_bytes]] write, as the structs `Object` and
-/// `Sprites`. It goes after the shader's own text, because WGSL lets a declaration follow its use; so a shader names
-/// them without declaring them, and the line numbers in its errors stay those of its file.
+/// The WGSL every shader gets: the uniforms [[object_bytes]], [[sprite_bytes]] and [[post_plan]] write, as the
+/// structs `Object`, `Sprites` and `PostPass`. It goes after the shader's own text, because WGSL lets a declaration
+/// follow its use; so a shader names them without declaring them, and the line numbers in its errors stay those of
+/// its file.
 pub const SHADER_PRELUDE: str = """
 // Added by Pulse: pulse.SHADER_PRELUDE.
 struct Object {
@@ -176,6 +179,18 @@ struct Sprites {
     // The directions that are right and up in the picture, in the world.
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
+}
+// The uniform of a step of post processing, as pulse.post_plan writes it.
+struct PostPass {
+    // One texel of the picture the step reads.
+    texel: vec2<f32>,
+    threshold: f32,
+    bloom: f32,
+    first: u32,
+    // 0 cut off at 1, 1 Reinhard, 2 ACES fitted.
+    tonemapping: u32,
+    levels: f32,
+    unused: f32,
 }
 """
 

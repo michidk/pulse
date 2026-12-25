@@ -20,7 +20,7 @@ priv fn layout(m: bnaga.Module, name: str) -> (u32, Vec<u32>) {
     (0, [])
 }
 
-test "the prelude's structs lie where object_bytes and sprite_bytes write" {
+test "the prelude's structs lie where object_bytes, sprite_bytes and post_plan write" {
     let .Ok(m) = compiled("prelude", "") else { return assert false }
     // Three matrices, then four vectors; one matrix, then two vectors.
     assert layout(m, "Object") == (pulse.OBJECT_SIZE.to_u32(), [0, 64, 128, 192, 208, 224, 240])
@@ -28,6 +28,17 @@ test "the prelude's structs lie where object_bytes and sprite_bytes write" {
     let d = pulse.Draw { material: pulse.Material { shader: "s.wgsl" } }
     assert pulse.object_bytes(math.Mat4.IDENTITY, d, pulse.Light {}).len() == pulse.OBJECT_SIZE
     assert pulse.sprite_bytes(pulse.Camera {}).len() == pulse.SPRITES_SIZE
+    // The texel, then six numbers of four bytes.
+    assert layout(m, "PostPass") == (pulse.POST_SIZE.to_u32(), [0, 8, 12, 16, 20, 24, 28])
+    for s in pulse.post_plan(pulse.Post { bloom: .Some(pulse.Bloom {}) }, 64, 64).steps { assert s.uniform.len() == pulse.POST_SIZE }
+}
+
+test "the shader of post processing compiles, with a fragment function for each step" {
+    let got = compiled("post processing", pulse.POST_SHADER)
+    if got is .Err(why) { return assert why == "" }
+    let .Ok(m) = got else { return assert false }
+    let names: Vec<str> = [e.name.clone() for e in m.entry_points]
+    for want in ["vs_main", pulse.PostEntry.Down.function(), pulse.PostEntry.Up.function(), pulse.PostEntry.Finish.function()] { assert names.contains(want) }
 }
 
 test "every shader of the examples and of harbor compiles with the prelude" {

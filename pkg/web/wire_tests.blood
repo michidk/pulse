@@ -4,19 +4,19 @@ priv fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() <
 
 test "a frame starts with its magic, its draw count and its clear color, and pads text to four bytes" {
     let frame = pulse.Frame { clear: pulse.Color { r: 0.5 }, draws: [pulse.Draw { material: pulse.Material { shader: "a.wgsl", blend: .Additive, depth: false }, vertices: 3 }] }
-    let b = frame_bytes(frame)
+    let b = frame_bytes(frame, 4, 4)
     assert u32_at(b, 0) == FRAME_MAGIC && u32_at(b, 4) == 1 && std.f32.from_bits(u32_at(b, 8)) == 0.5
     // The path takes 4 + 8 bytes, then the flags.
     assert u32_at(b, 24) == 6 && u32_at(b, 36) == CULL_BACK | (2 << BLEND_SHIFT)
     assert u32_at(b, 40) == NONE && u32_at(b, 44) == NONE && u32_at(b, 48) == 3 && u32_at(b, 52) == 0
-    // No uniform and no instances: two empty runs, and nothing after them.
-    assert u32_at(b, 56) == 0 && u32_at(b, 60) == 0 && b.len() == 64
+    // No uniform and no instances: two empty runs; then no bloom pictures and no steps of post processing.
+    assert u32_at(b, 56) == 0 && u32_at(b, 60) == 0 && u32_at(b, 64) == 0 && u32_at(b, 68) == 0 && b.len() == 72
 }
 
 test "a mesh draw carries the uniform the desktop renderer writes" {
     let d = pulse.Draw { material: pulse.Material { shader: "s.wgsl", texture: .Some(pulse.TextureId { index: 2 }) }, mesh: .Some(pulse.MeshId { index: 1 }) }
     let frame = pulse.Frame { draws: [d.clone()] }
-    let b = frame_bytes(frame)
+    let b = frame_bytes(frame, 4, 4)
     assert u32_at(b, 40) == 1 && u32_at(b, 44) == 2 && u32_at(b, 56) == pulse.OBJECT_SIZE.to_u32()
     assert b[60..60 + pulse.OBJECT_SIZE] == pulse.object_bytes(frame.camera.clip_from_world(), d, frame.light)
 }
@@ -33,6 +33,20 @@ test "assets hold each mesh's vertices and indices, and each texture's pixels" {
 
 test "a batch of no instances is left out" {
     let none = pulse.Draw { material: pulse.Material { shader: "p.wgsl" }, vertices: 6, instances: .Some(pulse.Instances.sized(0)) }
-    let b = frame_bytes(pulse.Frame { draws: [none] })
-    assert u32_at(b, 4) == 0 && b.len() == 24
+    let b = frame_bytes(pulse.Frame { draws: [none] }, 4, 4)
+    assert u32_at(b, 4) == 0 && b.len() == 32
+}
+
+test "a frame with post processing carries its bloom pictures and steps after the draws" {
+    let post = pulse.Post { bloom: .Some(pulse.Bloom {}), tonemapping: .AcesFitted }
+    let b = frame_bytes(pulse.Frame { post }, 16, 8)
+    let plan = pulse.post_plan(post, 16, 8)
+    // 16 x 8 halves to 8 x 4 and 4 x 2: two pictures, two steps down, one up and the finish.
+    assert plan.levels == [(8, 4), (4, 2)] && plan.steps.len() == 4
+    assert u32_at(b, 4) == 0 && u32_at(b, 24) == 2 && u32_at(b, 28) == 8 && u32_at(b, 32) == 4 && u32_at(b, 44) == 4
+    // The first step goes down from the HDR picture to the first bloom picture.
+    assert u32_at(b, 48) == 0 && u32_at(b, 52) == pulse.POST_HDR && u32_at(b, 60) == 1 && u32_at(b, 64) == pulse.POST_SIZE.to_u32()
+    assert b[68..68 + pulse.POST_SIZE] == plan.steps[0].uniform
+    let last = b.len() - 4 - 4 * 4 - pulse.POST_SIZE
+    assert u32_at(b, last) == 2 && u32_at(b, last + 4) == pulse.POST_HDR && u32_at(b, last + 8) == 1 && u32_at(b, last + 12) == pulse.POST_TARGET
 }

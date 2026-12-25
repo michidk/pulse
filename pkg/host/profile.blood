@@ -61,7 +61,7 @@ priv fn Session.measure<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64,
         let (t1, a1) = (std.perf.now_ns(), std.perf.heap_allocs())
         let frame = s.stage.sim.app.frame(s.aspect())
         let t2 = std.perf.now_ns()
-        renderer.prepare(gpu, frame)?
+        renderer.prepare(gpu, frame, target.width, target.height)?
         let t3 = std.perf.now_ns()
         let pass = gpu.begin(target, pulse.render.clear_of(frame), true)
         renderer.record(mut pass)

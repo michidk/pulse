@@ -1,7 +1,10 @@
 // Draws the frames of pkg/web/wire.blood with WebGPU: the same WGSL files, vertex layouts, blending and depth rules
-// as pkg/render and pkg/gpu on the desktop. The uniforms arrive ready-made from Blood.
+// as pkg/render and pkg/gpu on the desktop. The uniforms, and the steps of post processing, arrive ready-made from
+// Blood.
 
-import { FLAG, NONE } from './engine.js'
+import { FLAG, NONE, POST_HDR, POST_TARGET } from './engine.js'
+
+const HDR = 'rgba16float'
 
 const VERTEX = {
   arrayStride: 44,
@@ -41,12 +44,16 @@ export async function openGpu() {
 }
 
 export class Renderer {
-  /// `fetchText(path)` reads a shader of the site, and `prelude` goes after it (the engine's `prelude`).
-  constructor(device, canvas, fetchText, prelude) {
+  /// `fetchText(path)` reads a shader of the site; the engine's `prelude` goes after it, and its `postShader` does
+  /// the post processing.
+  constructor(device, canvas, fetchText, engine) {
     this.device = device
     this.canvas = canvas
     this.fetchText = fetchText
-    this.prelude = prelude
+    this.prelude = engine.prelude
+    this.postShader = engine.postShader
+    this.postModule = null
+    this.post = null
     this.context = canvas.getContext('webgpu')
     // The picture is written in sRGB, as on the desktop: shaders work in linear light and the target encodes.
     const base = navigator.gpu.getPreferredCanvasFormat()
@@ -94,10 +101,16 @@ export class Renderer {
       if (errors.length) throw Error(errors.map((m) => `${d.shader}:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
       this.shaders.set(d.shader, module)
     }
+    if (frame.post.steps.length && !this.postModule) {
+      const module = this.device.createShaderModule({ label: 'pulse post processing', code: this.postShader })
+      const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
+      if (errors.length) throw Error(errors.map((m) => `post processing:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
+      this.postModule = module
+    }
   }
 
-  pipeline(d) {
-    const key = `${d.shader}|${d.flags}|${d.mesh !== NONE}|${d.instances > 0}`
+  pipeline(d, format) {
+    const key = `${d.shader}|${d.flags}|${d.mesh !== NONE}|${d.instances > 0}|${format}`
     let p = this.pipelines.get(key)
     if (p) return p
     const module = this.shaders.get(d.shader)
@@ -106,7 +119,7 @@ export class Renderer {
       label: key,
       layout: 'auto',
       vertex: { module, entryPoint: 'vs_main', buffers: d.instances ? [INSTANCE] : d.mesh !== NONE ? [VERTEX] : [] },
-      fragment: { module, entryPoint: 'fs_main', targets: [{ format: this.format, blend: BLENDS[d.blend] }] },
+      fragment: { module, entryPoint: 'fs_main', targets: [{ format, blend: BLENDS[d.blend] }] },
       primitive: {
         topology: 'triangle-list', frontFace: d.flags & FLAG.MIRRORED ? 'cw' : 'ccw', cullMode: d.flags & FLAG.CULL_BACK ? 'back' : 'none',
       },
@@ -142,22 +155,92 @@ export class Renderer {
     return s
   }
 
+  /// The pipeline of a step of post processing: on the HDR format, but the finish on the target's.
+  postPipeline(entry) {
+    const key = `post|${entry}`
+    let p = this.pipelines.get(key)
+    if (p) return p
+    p = this.device.createRenderPipeline({
+      label: key,
+      layout: 'auto',
+      vertex: { module: this.postModule, entryPoint: 'vs_main' },
+      fragment: {
+        module: this.postModule, entryPoint: entry,
+        targets: [{ format: entry === 'fs_finish' ? this.format : HDR, blend: entry === 'fs_up' ? BLENDS.additive : undefined }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    })
+    this.pipelines.set(key, p)
+    return p
+  }
+
+  /// The HDR picture, its depth, the bloom pictures, and a uniform and bind group for each step, made again when the
+  /// size or the plan changes.
+  postKit(post, width, height) {
+    const key = `${width}x${height}|${post.levels.length}`
+    if (this.post?.key === key) return this.post
+    if (this.post) for (const t of [this.post.hdr, this.post.depth, ...this.post.levels]) t.destroy()
+    const picture = ([w, h]) => this.device.createTexture({
+      size: [w, h], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    })
+    const hdr = picture([width, height])
+    const levels = post.levels.map(picture)
+    const depth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT })
+    const at = (i) => (i === POST_HDR ? hdr : levels[i - 1]).createView()
+    const sampler = this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+    const steps = post.steps.map((s) => {
+      const uniform = this.device.createBuffer({ size: s.uniform.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+      const entries = [{ binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: sampler }, { binding: 2, resource: at(s.source) }]
+      if (s.entry === 'fs_finish') entries.push({ binding: 3, resource: at(s.second) })
+      const group = this.device.createBindGroup({ layout: this.postPipeline(s.entry).getBindGroupLayout(0), entries })
+      return { uniform, group, view: s.dest === POST_TARGET ? null : at(s.dest) }
+    })
+    this.post = { key, hdr, depth, levels, steps, hdrView: hdr.createView() }
+    return this.post
+  }
+
   draw(frame) {
     const { width, height } = this.canvas
-    if (!this.depth || this.depth.width !== width || this.depth.height !== height) {
-      this.depth?.destroy()
-      this.depth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT })
-    }
+    const target = this.context.getCurrentTexture().createView({ format: this.format })
     const encoder = this.device.createCommandEncoder()
     const [r, g, b, a] = frame.clear
+    const clearValue = { r, g, b, a }
+    if (!frame.post.steps.length) {
+      if (!this.depth || this.depth.width !== width || this.depth.height !== height) {
+        this.depth?.destroy()
+        this.depth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT })
+      }
+      this.drawScene(encoder, frame, target, this.depth, this.format, clearValue)
+    } else {
+      // As pkg/render does it: the draws on the HDR picture, then each step, the finish on the target.
+      const kit = this.postKit(frame.post, width, height)
+      this.drawScene(encoder, frame, kit.hdrView, kit.depth, HDR, clearValue)
+      frame.post.steps.forEach((s, i) => {
+        const k = kit.steps[i]
+        this.device.queue.writeBuffer(k.uniform, 0, s.uniform)
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [{
+            view: k.view ?? target, storeOp: 'store',
+            // A step down fills its picture; a step up adds to what the step down left there.
+            loadOp: s.entry === 'fs_up' ? 'load' : 'clear', clearValue: { r: 0, g: 0, b: 0, a: 1 },
+          }],
+        })
+        pass.setPipeline(this.postPipeline(s.entry))
+        pass.setBindGroup(0, k.group)
+        pass.draw(3)
+        pass.end()
+      })
+    }
+    this.device.queue.submit([encoder.finish()])
+  }
+
+  drawScene(encoder, frame, view, depth, format, clearValue) {
     const pass = encoder.beginRenderPass({
-      colorAttachments: [{
-        view: this.context.getCurrentTexture().createView({ format: this.format }), loadOp: 'clear', storeOp: 'store', clearValue: { r, g, b, a },
-      }],
-      depthStencilAttachment: { view: this.depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue }],
+      depthStencilAttachment: { view: depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
     })
     frame.draws.forEach((d, i) => {
-      const pipeline = this.pipeline(d)
+      const pipeline = this.pipeline(d, format)
       const s = this.slot(i, d, pipeline)
       pass.setPipeline(pipeline)
       if (s.uniform) {
@@ -178,6 +261,5 @@ export class Renderer {
       }
     })
     pass.end()
-    this.device.queue.submit([encoder.finish()])
   }
 }

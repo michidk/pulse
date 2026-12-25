@@ -84,7 +84,7 @@ priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed
         let t1 = std.sys.Clock.now()
         let frame = sim.app.frame(pulse.host.aspect_of(target.width, target.height))
         let t2 = std.sys.Clock.now()
-        renderer.prepare(gpu, frame)?
+        renderer.prepare(gpu, frame, target.width, target.height)?
         let t3 = std.sys.Clock.now()
         let pass = gpu.begin(target, pulse.render.clear_of(frame), true)
         renderer.record(mut pass)

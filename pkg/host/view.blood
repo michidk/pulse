@@ -45,7 +45,7 @@ priv fn Session.shown<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std
         if surface.is_empty() || now < drawn + FRAME_NS { continue }
         drawn = now
         let frame = s.stage.sim.app.frame(aspect_of(surface.width(), surface.height()))
-        renderer.prepare(gpu, frame)?
+        renderer.prepare(gpu, frame, surface.width(), surface.height())?
         let picture = try { surface.acquire(gpu)? } catch { why => if why is .Lost { break } else { continue } }
         let pass = gpu.begin_frame(picture, surface, pulse.render.clear_of(frame))
         renderer.record(mut pass)

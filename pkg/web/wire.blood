@@ -51,10 +51,14 @@ pub fn flags_of(m: pulse.Material) -> u32 {
         | (if m.mirrored { MIRRORED } else { 0 }) | (blend << BLEND_SHIFT)
 }
 
-/// The magic, the count of draws (batches of no instances are left out) and the clear color (four `f32`); then for each draw its shader path, flags, mesh,
-/// texture, vertex count, instance count, uniform bytes and instance bytes. The uniform is what the desktop renderer
-/// writes: [[pulse.object_bytes]] for a mesh, [[pulse.sprite_bytes]] for instances, nothing for neither.
-pub fn frame_bytes(frame: pulse.Frame) -> Vec<u8> {
+/// The magic, the count of draws (batches of no instances are left out) and the clear color (four `f32`); then for
+/// each draw its shader path, flags, mesh, texture, vertex count, instance count, uniform bytes and instance bytes.
+/// The uniform is what the desktop renderer writes: [[pulse.object_bytes]] for a mesh, [[pulse.sprite_bytes]] for
+/// instances, nothing for neither. Last, the post processing of a picture of `width` by `height` pixels, as
+/// [[pulse.post_plan]] makes it: the count of bloom pictures and each one's width and height, then the count of
+/// steps and for each its function (0 down, 1 up, 2 finish), source, second source, destination and uniform. No
+/// steps means the draws go straight to the target.
+pub fn frame_bytes(frame: pulse.Frame, width: u32, height: u32) -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_u32_le(FRAME_MAGIC)
     // A batch of no instances draws nothing, as on the desktop, so it is left out.
@@ -80,6 +84,18 @@ pub fn frame_bytes(frame: pulse.Frame) -> Vec<u8> {
             run(mut out, uniform)
             run(mut out, [])
         }
+    }
+    let post = pulse.post_plan(frame.post, width, height)
+    out.push_u32_le(post.levels.len().to_u32())
+    for (w, h) in post.levels {
+        out.push_u32_le(w)
+        out.push_u32_le(h)
+    }
+    out.push_u32_le(post.steps.len().to_u32())
+    for s in post.steps {
+        out.push_u32_le(match s.entry { .Down => 0, .Up => 1, .Finish => 2 })
+        for n in [s.source, s.second, s.dest] { out.push_u32_le(n) }
+        run(mut out, s.uniform)
     }
     out
 }

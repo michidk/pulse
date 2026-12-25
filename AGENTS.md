@@ -65,7 +65,9 @@ result per call with `--json`, no network and no model.
   to the byte layout of `pkg/web/wire.blood` changes `site/engine.js` in the same commit. The page draws what Blood
   hands it: put new drawing logic in Blood, not in JavaScript.
 - A shader uses the uniform structs `Object` and `Sprites` from `pulse.SHADER_PRELUDE` and never declares them. A
-  change to `object_bytes` or `sprite_bytes` changes the prelude and `pkg/render/shaders_tests.blood` with it.
+  change to `object_bytes`, `sprite_bytes` or the uniform `post_plan` writes changes the prelude and
+  `pkg/render/shaders_tests.blood` with it. Post processing is planned in Blood (`pulse.post_plan`); the desktop
+  renderer and `site/render.js` only run the plan.
 - The files in `assets/` are written by `tools/make_assets.py`. Change the script and run `just assets`, then
   `just validate-assets`; never edit a `.glb` by hand or add a model from elsewhere without its license.
 - Never state a benchmark number without the adapter it ran on. `llvmpipe` is a CPU: its numbers are not GPU

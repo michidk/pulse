@@ -99,7 +99,7 @@ pub fn Surface.acquire(mut s: Surface, g: Gpu) -> WindowFrame needs { Host } fai
 
 /// Starts a pass on a picture of a window, as [[Gpu.begin]] does on a target.
 pub fn Gpu.begin_frame(g: Gpu, frame: WindowFrame, surface: Surface, clear: [f64; 4]) -> Pass needs { Host } {
-    g.begin_on(g.device.create_view(frame.texture.texture(), .{ format: .Some(surface.format.raw) }), g.device.create_view(surface.depth), clear)
+    g.begin_on(g.device.create_view(frame.texture.texture(), .{ format: .Some(surface.format.raw) }), .Some(g.device.create_view(surface.depth)), .Some(clear))
 }
 
 /// Shows the picture, after its pass was submitted.

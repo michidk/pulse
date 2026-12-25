@@ -27,10 +27,25 @@ pub struct Renderer {
     priv instances: Vec<pulse.gpu.InstanceBuffer>
     /// The frame that was prepared last.
     priv plan: Vec<Planned>
+    /// The pictures and uniforms of post processing, for the size and plan of the last frame that had it.
+    priv post: Option<PostKit>
+    /// What [[Renderer.record]] draws in place of the frame's draws when the frame was post processed.
+    priv finish: Option<(pulse.gpu.Pipeline, pulse.gpu.Uniform)>
+}
+
+/// The HDR picture, the bloom pictures and one uniform for each step of a `pulse.PostPlan`.
+priv struct PostKit {
+    /// The size and the number of bloom pictures they were made for.
+    key: str
+    hdr: pulse.gpu.Canvas
+    levels: Vec<pulse.gpu.Canvas>
+    uniforms: Vec<pulse.gpu.Uniform>
 }
 
 /// A renderer for targets of one format.
-pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer { Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], instances: [], plan: [] } }
+pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer {
+    Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], instances: [], plan: [], post: .None, finish: .None }
+}
 
 /// Puts the meshes of an application on the GPU. A `pulse.MeshId` is a place in this list.
 pub fn Renderer.upload(mut r: Renderer, gpu: pulse.gpu.Gpu, meshes: [pulse.Mesh], textures: [pulse.Texture] = []) needs { pulse.gpu.Host } fails { pulse.gpu.Error } {
@@ -43,16 +58,21 @@ priv fn vertex_layout() -> Vec<pulse.gpu.Attribute> { [.F32x3, .F32x3, .F32x2, .
 
 priv fn blend_of(b: pulse.Blend) -> pulse.gpu.Blend { match b { .Opaque => .Opaque, .Alpha => .Alpha, .Additive => .Additive } }
 
-/// Makes a frame ready to draw: compiles shaders that were not seen before and writes the uniforms of its draws.
-/// Shader paths are relative to the working directory. A draw whose mesh was never uploaded is refused.
-pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
+/// Makes a frame for a target of `width` by `height` pixels ready to draw: compiles shaders that were not seen before
+/// and writes the uniforms of its draws. With post processing, it also draws the frame on an HDR picture and runs the
+/// bloom, so that only the finish is left for [[Renderer.record]]. Shader paths are relative to the working
+/// directory. A draw whose mesh was never uploaded is refused.
+pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame, width: u32, height: u32) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     r.plan.clear()
+    r.finish = .None
+    let post = pulse.post_plan(frame.post, width, height)
+    let format = if post.steps.is_empty() { r.format } else { pulse.gpu.Format.RGBA16_FLOAT }
     let used: Map<str, u64> = Map.new()
     let batches: u64 = 0
     let clip_from_world = frame.camera.clip_from_world()
     for d in frame.draws {
         let m = d.material
-        let key = "${m.shader}|${m.depth}|${m.cull_back}|${m.mirrored}|${d.mesh.is_some()}|${d.instances.is_some()}|${m.blend is .Opaque}|${m.blend is .Alpha}"
+        let key = "${m.shader}|${m.depth}|${m.cull_back}|${m.mirrored}|${d.mesh.is_some()}|${d.instances.is_some()}|${m.blend is .Opaque}|${m.blend is .Alpha}|${format == r.format}"
         let texture: Option<pulse.gpu.Texture> = if m.texture is .Some(t) {
             let .Some(found) = r.textures.get_cloned(t.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names texture ${t.index}, and only ${r.textures.len()} were uploaded" } }
             .Some(found)
@@ -66,7 +86,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
                 vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, instance: if d.instances.is_some() { [.F32x4, .F32x4] } else { [] },
                 depth: m.depth, depth_write: m.blend is .Opaque, cull_back: m.cull_back, front_cw: m.mirrored, blend: blend_of(m.blend),
             }
-            r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, pulse.shader_source(wgsl), r.format, options)?)
+            r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, pulse.shader_source(wgsl), format, options)?)
         }
         let pipeline = r.pipelines.get(key) catch { NotFound { .. } => continue }
         if d.instances is .Some(batch) {
@@ -105,11 +125,86 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
         gpu.write_uniform(pool[slot], pulse.object_bytes(clip_from_world, d, frame.light))
         r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0, instances: .None, count: 0 })
     }
+    if !post.steps.is_empty() { r.run_post(gpu, clear_of(frame), post, width, height)? }
     gpu.check()?
 }
 
-/// Records the draws of the frame that was prepared last.
+/// The canvas a post processing step names: `pulse.POST_HDR` or a bloom picture.
+priv fn canvas_at(hdr: pulse.gpu.Canvas, levels: [pulse.gpu.Canvas], at: u32) -> pulse.gpu.Canvas { if at == pulse.POST_HDR { hdr } else { levels[at.to_u64() - 1] } }
+
+/// The pipeline of one step of post processing: on the HDR format, but the finish on the target's.
+priv fn Renderer.post_pipeline(mut r: Renderer, gpu: pulse.gpu.Gpu, entry: pulse.PostEntry) -> pulse.gpu.Pipeline needs { pulse.gpu.Host } fails { pulse.gpu.Error } {
+    let key = "post|${entry.function()}"
+    if !r.pipelines.contains(key) {
+        let finish = entry is .Finish
+        let options = pulse.gpu.PipelineOptions {
+            depth: false, depth_write: false, cull_back: false, blend: if entry is .Up { .Additive } else { .Opaque }, fragment: entry.function(),
+            // The finish draws in the caller's pass, which has the target's depth buffer.
+            depth_buffer: finish,
+        }
+        let made = gpu.create_pipeline("pulse post processing", pulse.shader_source(pulse.POST_SHADER), if finish { r.format } else { pulse.gpu.Format.RGBA16_FLOAT }, options)?
+        r.pipelines.insert(key.clone(), made)
+    }
+    r.pipelines.get(key) catch { NotFound { .. } => fail pulse.gpu.Error { kind: .Internal, message: "the post processing pipeline was not kept" } }
+}
+
+/// Draws the frame's draws on the HDR picture and runs every step of the plan but the finish, which it keeps for
+/// [[Renderer.record]]. The pictures are made again when the size or the number of bloom pictures changes.
+priv fn Renderer.run_post(mut r: Renderer, gpu: pulse.gpu.Gpu, clear: [f64; 4], plan: pulse.PostPlan, width: u32, height: u32) needs { pulse.gpu.Host } fails { pulse.gpu.Error } {
+    let key = "${width}x${height}|${plan.levels.len()}"
+    let fresh = if r.post is .Some(k) { k.key != key } else { true }
+    if fresh {
+        if r.post is .Some(old) {
+            gpu.free_canvas(old.hdr)
+            for c in old.levels { gpu.free_canvas(c) }
+        }
+        let hdr = gpu.create_canvas(width, height, true)
+        let levels: Vec<pulse.gpu.Canvas> = [gpu.create_canvas(w, h, false) for (w, h) in plan.levels]
+        let uniforms: Vec<pulse.gpu.Uniform> = []
+        for s in plan.steps {
+            let pipeline = r.post_pipeline(gpu, s.entry)?
+            let reads: Vec<pulse.gpu.Canvas> = [canvas_at(hdr, levels, s.source)]
+            if s.entry is .Finish { reads.push(canvas_at(hdr, levels, s.second)) }
+            uniforms.push(gpu.create_canvas_uniform(pipeline, pulse.POST_SIZE, reads))
+        }
+        r.post = .Some(PostKit { key, hdr, levels, uniforms })
+    }
+    let .Some(kit) = r.post.clone() else { return }
+    let scene = gpu.begin_canvas(kit.hdr, .Some(clear))
+    r.record_draws(mut scene)
+    scene.submit(gpu)
+    for i in 0..plan.steps.len() {
+        let s = plan.steps[i]
+        let pipeline = r.post_pipeline(gpu, s.entry)?
+        gpu.write_uniform(kit.uniforms[i], s.uniform)
+        if s.entry is .Finish {
+            r.finish = .Some((pipeline, kit.uniforms[i]))
+            continue
+        }
+        // A step down fills its picture; a step up adds to what the step down left there.
+        let pass = gpu.begin_canvas(canvas_at(kit.hdr, kit.levels, s.dest), if s.entry is .Down { .Some([0.0, 0.0, 0.0, 1.0]) } else { .None })
+        pass.bind(pipeline)
+        pass.bind_uniform(kit.uniforms[i])
+        pass.draw(3)
+        pass.submit(gpu)
+    }
+}
+
+/// How many draws the frame that was prepared last has, post processing aside.
+pub fn Renderer.draws(r: Renderer) -> u32 { r.plan.len().to_u32() }
+
+/// Records the frame that was prepared last: its draws, or the finish of its post processing.
 pub fn Renderer.record(r: Renderer, mut pass: pulse.gpu.Pass) {
+    if r.finish is .Some((pipeline, uniform)) {
+        pass.bind(pipeline)
+        pass.bind_uniform(uniform)
+        pass.draw(3)
+        return
+    }
+    r.record_draws(mut pass)
+}
+
+priv fn Renderer.record_draws(r: Renderer, mut pass: pulse.gpu.Pass) {
     for p in r.plan {
         pass.bind(p.pipeline)
         if p.uniform is .Some(u) { pass.bind_uniform(u) }

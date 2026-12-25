@@ -31,7 +31,7 @@ Frames Pulse drew on Vulkan and read back. **[Run them in your browser](https://
 | [Triangle](examples/triangle) | [Cube](examples/cube) | [Scene](examples/scene) | [Particles](examples/particles) | [Crates](examples/crates) |
 | :-: | :-: | :-: | :-: | :-: |
 | <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner" width="150"> | <img src="docs/screenshots/cube.png" alt="A cube with a green, a blue and a cyan face" width="150"> | <img src="docs/screenshots/scene.png" alt="Textured crates and a four-colored sign on a checkered ground" width="150"> | <img src="docs/screenshots/particles.png" alt="A disc of warm and cool dots of light behind two dark pillars" width="150"> | <img src="docs/screenshots/crates.png" alt="A white ball breaking through a wall of orange crates" width="150"> |
-| One draw | Mesh, camera, depth | glTF scene | 10k instanced particles | Rapier physics |
+| One draw | Mesh, camera, depth | glTF scene | 10k particles, HDR bloom | Rapier physics |
 
 `just run cube` opens one in a window: the arrows turn the camera, Space pauses, `N` steps a tick, `R` resets, Escape quits.
 

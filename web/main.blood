@@ -81,8 +81,15 @@ pub fn pulse_web_read(handle: u64, mut out: [u8]) -> u32 {
 /// Copies what the page adds to the end of every shader file, `pulse.shader_source("")`, into `out`, as much as fits.
 /// Returns its whole length, so a call with no room asks how much room it needs.
 @export("pulse_web_prelude")
-pub fn pulse_web_prelude(mut out: [u8]) -> u32 {
-    let bytes = std.bytes.of_str(pulse.shader_source(""))
+pub fn pulse_web_prelude(mut out: [u8]) -> u32 { copy_out(pulse.shader_source(""), mut out) }
+
+/// Copies the shader of post processing, prelude and all, into `out` as [[pulse_web_prelude]] does.
+@export("pulse_web_post_shader")
+pub fn pulse_web_post_shader(mut out: [u8]) -> u32 { copy_out(pulse.shader_source(pulse.POST_SHADER), mut out) }
+
+/// Copies as much of `text` as fits into `out` and returns its whole length.
+priv fn copy_out(text: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(text)
     for i in 0..std.num.min(out.len(), bytes.len()) { out[i] = bytes[i] }
     bytes.len().to_u32()
 }
@@ -160,17 +167,18 @@ pub fn pulse_web_tick(handle: u64) -> u64 {
     }
 }
 
-/// What to draw now, for a picture `aspect` times as wide as it is high. See [[pulse.web.frame_bytes]].
+/// What to draw now, on a picture of `width` by `height` pixels. See [[pulse.web.frame_bytes]].
 @export("pulse_web_frame")
-pub fn pulse_web_frame(handle: u64, aspect: f32) -> u32 {
+pub fn pulse_web_frame(handle: u64, width: u32, height: u32) -> u32 {
+    let aspect: f32 = if width > 0 && height > 0 { width.to_f32() / height.to_f32() } else { 1.0 }
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     s.out = match s.running {
-        .Triangle(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
-        .Cube(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
-        .Scene(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
-        .Particles(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
-        .Crates(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect)),
+        .Triangle(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
+        .Cube(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
+        .Scene(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
+        .Particles(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
+        .Crates(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
         .Failed(_) => [],
     }
     s.out.len().to_u32()

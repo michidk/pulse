@@ -198,7 +198,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
             continue
         }
         let frame = stage.sim.app.frame(pulse.host.aspect_of(surface.width(), surface.height()))
-        renderer.prepare(gpu, frame)?
+        renderer.prepare(gpu, frame, surface.width(), surface.height())?
         let picture = try { surface.acquire(gpu)? } catch { why => {
             if why is .Lost {
                 result.ended_by = "lost"
