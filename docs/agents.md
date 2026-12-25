@@ -40,8 +40,8 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
 - **Actions.** Each game lists the actions it accepts in `pulse.App.actions`: a namespaced name, typed params with
   units, ranges and defaults, what it changes, and a working example. `pulse input NAME --args JSON` checks the
   arguments against that spec in the host and queues the action. Queued actions apply at the start of the next tick
-  in the order they were queued. The engine's own actions (`camera.orbit`, `light.turn`, `choice.select`,
-  `pointer.move`) become the tick's `pulse.Input`; a game's own actions reach its systems as `step.actions`. An
+  in the order they were queued. The engine's own actions (`camera.orbit`, `camera.zoom`, `light.turn`,
+  `choice.select`, `pointer.move`, `pointer.click`, `player.walk`, `player.jump`) become the tick's `pulse.Input`; a game's own actions reach its systems as `step.actions`. An
   action can exist but be unavailable now (`pulse.App.unavailable`), with a reason.
 - **Controls.** Keys, number keys and sticks map to the engine's actions (`pulse describe controls`). A window run
   and a session hold them the same way, so a person and a script give the same actions: a held control gives its
@@ -54,7 +54,10 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   `key-up`, `move --x --y` (pixels of the session's picture), `button-down`/`button-up --button left|right|middle`,
   `scroll --lines`, `text --text 2`. The host turns it into controls and actions exactly as a window does, and the
   reply lists what each event did, or that nothing reads it. A left drag gives `camera.orbit` (half a turn across the
-  picture), the wheel gives `camera.zoom` and a move gives `pointer.move`. A window also reads the first Linux gamepad
+  picture), a press and release in one place gives `pointer.click` (button 1 left, 2 right), the wheel gives
+  `camera.zoom` and a move gives `pointer.move`. `W`, `A`, `S` and `D` hold `player.walk` and `Space` holds
+  `player.jump`; in a window, Space pauses instead for a game that does not read `player.jump`, and `P` always
+  pauses. A window also reads the first Linux gamepad
   (`/dev/input/js0`..`js3`): its first stick is `stick.x`/`stick.y` and its buttons 1 to 9 are the number keys.
 - **Headless and simulation-only.** A `--headless` session (the default) opens no window and draws off screen only
   when asked to (`capture`, `pick`, `profile`). `--simulation-only` never draws: it opens no GPU, so it runs where

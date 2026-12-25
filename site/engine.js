@@ -104,13 +104,15 @@ export class Demo {
   tick() { return Number(this.e.pulse_web_tick(this.handle)) }
   reset() { this.e.pulse_web_reset(this.handle) }
 
-  /// One tick. `input`: `orbit` and `light` as [x, y] radians, `choice` 1 to 9, `pointer` as [x, y] from 0 to 1, and
-  /// `aspect`, the picture's width over height.
+  /// One tick. `input`: `orbit` and `light` as [x, y] radians, `choice` 1 to 9, `pointer` as [x, y] from 0 to 1,
+  /// `aspect`, the picture's width over height, `walk` as [right, forward] from -1 to 1, `jump`, and `click` 1 for the
+  /// left button or 2 for the right.
   step(input = {}) {
     const [ox, oy] = input.orbit ?? [0, 0]
     const [lx, ly] = input.light ?? [0, 0]
     const p = input.pointer
-    this.e.pulse_web_step(this.handle, ox, oy, lx, ly, input.choice ?? 0, p ? 1 : 0, p?.[0] ?? 0, p?.[1] ?? 0, input.aspect ?? 1)
+    const [wx, wy] = input.walk ?? [0, 0]
+    this.e.pulse_web_step(this.handle, ox, oy, lx, ly, input.choice ?? 0, p ? 1 : 0, p?.[0] ?? 0, p?.[1] ?? 0, input.aspect ?? 1, wx, wy, input.jump ? 1 : 0, input.click ?? 0)
   }
 
   close() {

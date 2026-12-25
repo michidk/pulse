@@ -1,5 +1,5 @@
-/// The acceptance checks of the blocks example: the grass the pointer is on is drawn green under a blue sky, and
-/// pressing 1 there digs it out.
+/// The acceptance checks of the blocks example: the grass in the middle of the view is drawn green under a blue sky,
+/// and a click digs it out.
 namespace pulse.cli
 
 /// Whether a pixel is the green of grass, and whether it is the blue of the sky.
@@ -9,19 +9,18 @@ priv fn sky(c: [u8]) -> bool { c[2].to_u64() > c[0].to_u64() + 40 && c[2].to_u64
 pub fn verify_blocks(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let (w, h): (u32, u32) = (800, 600)
     let start: blocks.World = pulse.App.new(pulse.Scene {})
-    let camera = start.orbit.camera(pulse.host.aspect_of(w, h))
-    // A point a little below the middle of the picture, where the camera looks down on the hills.
-    let at = math.Vec2.new(0.5, 0.62)
-    let hit: Option<blocks.Aim> = if camera.ray(at) is .Some((from, along)) { start.cast(from, along) } else { .None }
-    let .Some(aim) = hit else { return v.add("blocks.terrain", false, "the ray through (0.5, 0.62) meets no block") }
+    let .Some(aim) = start.aim else { return v.add("blocks.terrain", false, "no block is in reach in the middle of the view") }
     let kind = start.at(aim.block)
-    let (px, py) = ((at.x * w.to_f32()).to_u64().to_u32(), (at.y * h.to_f32()).to_u64().to_u32())
+    // The middle of the top of the block the dot marks.
+    let top_face = math.Vec3.new(aim.block.x.to_f32() + 0.5, aim.block.y.to_f32() + 1.0, aim.block.z.to_f32() + 0.5)
+    let .Some(p) = start.frame(pulse.host.aspect_of(w, h)).camera.project(top_face, w, h) else { return v.add("blocks.terrain", false, "the block in the middle of the view is behind the camera") }
+    let (px, py) = (p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
     let still = try { shoot_app<blocks.World>(0, w, h)? } catch { pulse.gpu.Error { message, .. } => return v.add("blocks.terrain", false, message) }
     let (ground, top) = (still.at(px, py), still.at(w / 2, 4))
-    v.add("blocks.terrain", kind == blocks.GRASS && green(ground) && sky(top), "the pointer's block is grass (it is ${blocks.NAMES[kind.to_u64()]}) and drawn green at ($px, $py); the top of the picture is sky blue", save(still, "$dir/blocks.png"))
+    v.add("blocks.terrain", kind == blocks.GRASS && green(ground) && sky(top), "the block in the middle of the view is grass (it is ${blocks.NAMES[kind.to_u64()]}) and drawn green at ($px, $py); the top of the picture is sky blue", save(still, "$dir/blocks.png"))
     // The negative control: each probe fails on the other's pixel.
     v.add("blocks.negative_control", !green(top) && !sky(ground), "the grass probe fails on the sky and the sky probe fails on the grass")
-    // Pressing 1 with the pointer there digs out that block: its pixel then shows what lies under it.
-    let dug = try { shoot_app<blocks.World>(1, w, h, false, pulse.Scene {}, pulse.Input { pointer: .Some(at), choice: .Some(1), aspect: pulse.host.aspect_of(w, h) })? } catch { pulse.gpu.Error { message, .. } => return v.add("blocks.dig", false, message) }
-    v.add("blocks.dig", !green(dug.at(px, py)) && sky(dug.at(w / 2, 4)), "after 1 is pressed on it, the grass at ($px, $py) is gone and the sky is still there", save(dug, "$dir/blocks-dug.png"))
+    // A click digs out that block: its pixel then shows what lies under it.
+    let dug = try { shoot_app<blocks.World>(1, w, h, false, pulse.Scene {}, pulse.Input { click: .Some(1) })? } catch { pulse.gpu.Error { message, .. } => return v.add("blocks.dig", false, message) }
+    v.add("blocks.dig", !green(dug.at(px, py)) && sky(dug.at(w / 2, 4)), "after a click, the grass at ($px, $py) is gone and the sky is still there", save(dug, "$dir/blocks-dug.png"))
 }

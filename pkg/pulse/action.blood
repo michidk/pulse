@@ -164,6 +164,20 @@ pub fn input_actions() -> Vec<ActionSpec> {
             ],
             effects: "where the game sees the pointer", example: "{\"x\":0.25,\"y\":0.5}",
         },
+        ActionSpec {
+            name: "player.walk", purpose: "Walk for one tick, as the W, A, S and D keys do.",
+            params: [
+                Param { name: "right", help: "to the right when positive, to the left when negative", default: .Some(0.0), min: .Some(-1.0), max: .Some(1.0) },
+                Param { name: "forward", help: "forward when positive, back when negative", default: .Some(0.0), min: .Some(-1.0), max: .Some(1.0) },
+            ],
+            effects: "where the player walks", example: "{\"forward\":1}",
+        },
+        ActionSpec { name: "player.jump", purpose: "Jump, as the Space key does.", effects: "the player's height", example: "{}" },
+        ActionSpec {
+            name: "pointer.click", purpose: "Click a mouse button on the picture where the pointer is.",
+            params: [Param { name: "button", kind: .Integer, help: "1 the left, 2 the right", default: .Some(1.0), min: .Some(1.0), max: .Some(2.0) }],
+            effects: "whatever the game ties to a click", example: "{\"button\":1}",
+        },
     ]
 }
 
@@ -175,7 +189,7 @@ pub fn input_actions_named(names: [str]) -> Vec<ActionSpec> {
 }
 
 /// Whether the engine turns this action into [[Input]] rather than passing it to the game.
-pub fn is_input_action(name: str) -> bool { name == "camera.orbit" || name == "camera.zoom" || name == "light.turn" || name == "choice.select" || name == "pointer.move" }
+pub fn is_input_action(name: str) -> bool { name == "camera.orbit" || name == "camera.zoom" || name == "light.turn" || name == "choice.select" || name == "pointer.move" || name == "player.walk" || name == "player.jump" || name == "pointer.click" }
 
 priv const RADIANS_PER_DEGREE: f64 = 0.017453292519943295
 
@@ -187,6 +201,9 @@ pub fn Input.apply(mut i: Input, a: Action) {
         "light.turn" => i.light = i.light.add(math.Vec2.new((a.number("yaw") * RADIANS_PER_DEGREE).to_f32(), (a.number("pitch") * RADIANS_PER_DEGREE).to_f32())),
         "choice.select" => i.choice = .Some(a.integer("n").to_u8()),
         "pointer.move" => i.pointer = .Some(math.Vec2.new(a.number("x").to_f32(), a.number("y").to_f32())),
+        "player.walk" => i.walk = i.walk.add(math.Vec2.new(a.number("right").to_f32(), a.number("forward").to_f32())),
+        "player.jump" => i.jump = true,
+        "pointer.click" => i.click = .Some(a.integer("button").to_u8()),
         _ => (),
     }
 }

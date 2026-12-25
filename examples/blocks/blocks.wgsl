@@ -1,5 +1,6 @@
 // Draws each instance as a cube of blocks: 36 vertices make its six faces, so a whole world is one draw. The light is
-// fixed: a sun from above and to the side, and some light from everywhere, so every face has its own shade.
+// fixed: a sun from above and to the side, and some light from everywhere, so every face has its own shade. Far blocks
+// fade into the sky, so the edge of the loaded world does not show.
 
 // `Sprites` is the uniform `pulse.sprite_bytes` writes; Pulse adds its declaration (`pulse.SHADER_PRELUDE`).
 @group(0) @binding(0) var<uniform> sprites: Sprites;
@@ -9,7 +10,14 @@ struct Corner {
     @location(0) color: vec4<f32>,
     // From -1 to 1 across the face.
     @location(1) across: vec2<f32>,
+    // How far the sky covers it, from 0 to 1.
+    @location(2) fog: f32,
 }
+
+// The sky of the example (`blocks.SKY`), and where the fog starts and is whole, in meters from the eye.
+const SKY = vec3(0.38, 0.62, 0.95);
+const FOG_NEAR = 36.0;
+const FOG_FAR = 62.0;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32, @location(0) middle_and_size: vec4<f32>, @location(1) color: vec4<f32>) -> Corner {
@@ -30,6 +38,8 @@ fn vs_main(@builtin(vertex_index) index: u32, @location(0) middle_and_size: vec4
     corner.position = sprites.clip_from_world * vec4(world, 1.0);
     corner.color = vec4(color.rgb * shade, 1.0);
     corner.across = c;
+    // In a perspective picture, w is the distance in front of the eye.
+    corner.fog = smoothstep(FOG_NEAR, FOG_FAR, corner.position.w);
     return corner;
 }
 
@@ -37,5 +47,6 @@ fn vs_main(@builtin(vertex_index) index: u32, @location(0) middle_and_size: vec4
 fn fs_main(corner: Corner) -> @location(0) vec4<f32> {
     // A thin darker rim on each face, so neighbouring blocks of one kind still read as blocks.
     let edge = max(abs(corner.across.x), abs(corner.across.y));
-    return vec4(corner.color.rgb * (1.0 - 0.22 * smoothstep(0.88, 0.98, edge)), 1.0);
+    let lit = corner.color.rgb * (1.0 - 0.22 * smoothstep(0.88, 0.98, edge));
+    return vec4(mix(lit, SKY, corner.fog), 1.0);
 }

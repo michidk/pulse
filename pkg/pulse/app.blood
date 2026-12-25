@@ -19,6 +19,12 @@ pub const TICK_SECONDS: f32 = 0.016666668
     /// Width over height of that picture, which the host sets: with the camera, it turns the pointer into a ray
     /// ([[Camera.ray]]).
     pub aspect: f32 = 1.0
+    /// Which way to walk, each from -1 to 1: to the right, and forward. The game decides how fast.
+    pub walk: math.Vec2 = math.Vec2.ZERO
+    /// Whether to jump.
+    pub jump: bool = false
+    /// A mouse button clicked on the picture without dragging: 1 the left, 2 the right.
+    pub click: Option<u8> = .None
 }
 
 /// One step of the simulation.

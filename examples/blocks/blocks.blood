@@ -1,22 +1,37 @@
-/// A small world of blocks: hills of grass over dirt and stone, sandy hollows and a few trees. Point at a block and
-/// press 1 to dig it out or 2 to build on it; 3 drops sand, which falls until it lands; 4 to 9 choose what 2 builds.
-/// The arrow keys turn the camera and the wheel zooms. Agents dig and build with `block.break` and `block.place`.
+/// An endless world of blocks, walked in first person. Hills of grass over dirt and stone, sandy lowlands and trees
+/// grow chunk by chunk around the player as they walk. W, A, S and D walk, Space jumps, dragging or the arrow keys
+/// look around. A click digs out the block in the middle of the view and a right click builds on it (or 1 and 2);
+/// 4 to 9 choose what to build. Agents walk with `player.walk` and dig and build with `block.break` and `block.place`.
 ///
-/// The world is one draw: every block with an open face is an instance of a cube the shader makes. Falling sand is a
-/// system that runs on slabs of the world at once ([[pulse.App.split]]); what was dug and built goes out as events.
+/// The world is one draw: every block with an open face is an instance of a cube the shader makes, and each chunk keeps
+/// its instances until it or a neighbour changes. New chunks grow in parallel ([[pulse.App.split]]), one part each;
+/// what was dug and built goes out as events.
 namespace blocks
 
 pub const SHADER: str = "examples/blocks/blocks.wgsl"
+/// Must match `SKY` in the shader, where far blocks fade into it.
 pub const SKY: pulse.Color = pulse.Color { r: 0.38, g: 0.62, b: 0.95 }
-
-/// Blocks along x, up and along z.
-pub const WIDTH: u64 = 32
-pub const HEIGHT: u64 = 16
-pub const DEPTH: u64 = 32
 pub const SEED: u64 = 7
 
-/// How many columns along x one part of the falling sand holds.
-pub const SLAB: u64 = 8
+/// A chunk is CHUNK by CHUNK columns of HEIGHT blocks.
+pub const CHUNK: i64 = 16
+pub const HEIGHT: i64 = 48
+/// How many chunks around the player's own are kept, in each direction.
+pub const RADIUS: i64 = 4
+/// How many new chunks grow in one tick, at most.
+pub const PER_TICK: u64 = 8
+
+/// The player's body, a box this wide and this tall, the eye this high above the feet.
+pub const HALF_WIDTH: f32 = 0.3
+pub const BODY: f32 = 1.8
+pub const EYE: f32 = 1.62
+/// Meters a second.
+pub const SPEED: f32 = 4.3
+pub const JUMP: f32 = 8.4
+/// Meters a second, each second.
+pub const GRAVITY: f32 = 28.0
+/// How far away a block can be dug or built on.
+pub const REACH: f32 = 6.0
 
 pub const AIR: u8 = 0
 pub const GRASS: u8 = 1
@@ -38,7 +53,7 @@ priv const COLORS: [math.Vec3; 7] = [
 /// What the number keys 4 to 9 choose for building.
 priv const CHOICES: [u8; 6] = [STONE, DIRT, GRASS, WOOD, LEAVES, SAND]
 
-/// A place in the grid.
+/// A block's place in the world. The block spans x to x + 1, and so on.
 @derive(Copy, Eq, std.Json) pub struct Cell {
     pub x: i64
     pub y: i64
@@ -53,38 +68,94 @@ priv const CHOICES: [u8; 6] = [STONE, DIRT, GRASS, WOOD, LEAVES, SAND]
     pub kind: str
 }
 
-/// The block the pointer is on, and the empty cell in front of the face it points at.
+/// The block in the middle of the view, and the empty cell in front of the face that is looked at.
 @derive(Copy, Eq) pub struct Aim {
     pub block: Cell
     pub before: Cell
 }
 
-/// The world. A part that [[pulse.App.split]] makes holds `columns` columns of it from x = `first`.
-pub struct World {
-    /// The kind of each block, a column of [[HEIGHT]] after another, z inside x: see [[World.index]].
+/// CHUNK by CHUNK columns. `x` and `z` count chunks, so its first column is at (x * CHUNK, z * CHUNK).
+pub struct Chunk {
+    pub x: i64
+    pub z: i64
+    /// The kind of each block, a column of HEIGHT after another: see [[local]].
     pub cells: Vec<u8>
-    pub first: u64 = 0
-    pub columns: u64 = WIDTH
+    /// Dug or built in: such a chunk is kept when the player walks away.
+    pub edited: bool = false
+    /// Its blocks with an open face, as instances, and how many: made again when `stale`.
+    pub drawn: Vec<u8> = []
+    pub count: u32 = 0
+    pub stale: bool = true
+}
+
+/// The player: where the feet are (the middle of the bottom of the body), how fast they move, and where they look.
+@derive(Copy) pub struct Player {
+    pub at: math.Vec3
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    /// Turned right from looking along -z, and up, in radians.
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub grounded: bool = false
+}
+
+pub fn Player.eye(p: Player) -> math.Vec3 { p.at.add(math.Vec3.new(0.0, EYE, 0.0)) }
+
+pub fn Player.forward(p: Player) -> math.Vec3 {
+    let flat = std.f32.cos(p.pitch)
+    math.Vec3.new(std.f32.sin(p.yaw) * flat, std.f32.sin(p.pitch), 0.0 - std.f32.cos(p.yaw) * flat)
+}
+
+pub struct World {
+    pub chunks: Map<u64, Chunk> = Map.new()
     pub seed: u64
-    pub orbit: pulse.Orbit = pulse.Orbit { target: math.Vec3 { x: 0.0, y: 4.0, z: 0.0 }, yaw: 0.7, pitch: 0.6, distance: 42.0 }
+    pub player: Player
     pub aim: Option<Aim> = .None
-    /// What 2 builds.
+    /// What a right click builds.
     pub held: u8 = STONE
+    /// Chunks to grow next, nearest first. A part that [[pulse.App.split]] makes holds the one it grows.
+    pub wanted: Vec<(i64, i64)> = []
     pub placed: pulse.Events<Change> = pulse.Events.new()
     pub broken: pulse.Events<Change> = pulse.Events.new()
 }
 
-/// The place of a block of this part in [[World.cells]].
-pub fn World.index(w: World, x: u64, y: u64, z: u64) -> u64 { ((x - w.first) * DEPTH + z) * HEIGHT + y }
+/// The key of a chunk in [[World.chunks]].
+@overflow(wrap) pub fn key(cx: i64, cz: i64) -> u64 { (cx.to_u64() << 32) | (cz.to_u64() & 0xFFFFFFFF) }
 
-pub fn inside(c: Cell) -> bool { c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x < WIDTH.to_i64() && c.y < HEIGHT.to_i64() && c.z < DEPTH.to_i64() }
+/// Which chunk a column is in: rounded down, for negative columns too.
+pub fn chunk_of(v: i64) -> i64 { if v >= 0 { v / CHUNK } else { (v + 1) / CHUNK - 1 } }
 
-/// The kind at a cell; air outside the world.
-pub fn World.at(w: World, c: Cell) -> u8 { if inside(c) { w.cells[w.index(c.x.to_u64(), c.y.to_u64(), c.z.to_u64())] } else { AIR } }
+/// The place of a block in its chunk's cells, from its column inside the chunk.
+pub fn local(lx: i64, y: i64, lz: i64) -> u64 { ((lx * CHUNK + lz) * HEIGHT + y).to_u64() }
 
-priv fn World.put(mut w: World, c: Cell, kind: u8) {
-    let i = w.index(c.x.to_u64(), c.y.to_u64(), c.z.to_u64())
-    w.cells[i] = kind
+/// The kind at a cell: air above and below the world. A chunk that has not grown yet is solid, so nothing falls
+/// into it.
+pub fn World.at(w: World, c: Cell) -> u8 {
+    if c.y < 0 || c.y >= HEIGHT { return AIR }
+    let (cx, cz) = (chunk_of(c.x), chunk_of(c.z))
+    let .Some(ch) = w.chunks.get_view(key(cx, cz)) else { return STONE }
+    ch.cells[local(c.x - cx * CHUNK, c.y, c.z - cz * CHUNK)]
+}
+
+pub fn World.loaded(w: World, c: Cell) -> bool { c.y >= 0 && c.y < HEIGHT && w.chunks.contains(key(chunk_of(c.x), chunk_of(c.z))) }
+
+/// Sets a block in a grown chunk, and marks it and the neighbours it touches to be drawn again.
+fn World.put(mut w: World, c: Cell, kind: u8) {
+    let (cx, cz) = (chunk_of(c.x), chunk_of(c.z))
+    let (lx, lz) = (c.x - cx * CHUNK, c.z - cz * CHUNK)
+    let .Some(i) = w.chunks.index_of_opt(key(cx, cz)) else { return }
+    w.chunks.with_value_mut(i, { (mut ch: Chunk) -> () => {
+        ch.cells[local(lx, c.y, lz)] = kind
+        ch.edited = true
+        ch.stale = true
+    } })
+    if lx == 0 { w.restale(cx - 1, cz) }
+    if lx == CHUNK - 1 { w.restale(cx + 1, cz) }
+    if lz == 0 { w.restale(cx, cz - 1) }
+    if lz == CHUNK - 1 { w.restale(cx, cz + 1) }
+}
+
+priv fn World.restale(mut w: World, cx: i64, cz: i64) {
+    if w.chunks.index_of_opt(key(cx, cz)) is .Some(i) { w.chunks.with_value_mut(i, { (mut ch: Chunk) -> () => ch.stale = true }) }
 }
 
 /// A number from 0 up to 1 for a point of the grid and a seed.
@@ -96,9 +167,12 @@ priv fn World.put(mut w: World, c: Cell, kind: u8) {
     (h >> 40).to_f32() / 16777216.0
 }
 
+/// `v` divided by `by`, rounded down.
+priv fn floor_div(v: i64, by: i64) -> i64 { if v >= 0 { v / by } else { (v + 1) / by - 1 } }
+
 /// Smooth noise from 0 to 1 that changes over `cell` blocks.
 priv fn noise(x: i64, z: i64, cell: i64, seed: u64) -> f32 {
-    let (gx, gz) = (x / cell, z / cell)
+    let (gx, gz) = (floor_div(x, cell), floor_div(z, cell))
     let fx = (x - gx * cell).to_f32() / cell.to_f32()
     let fz = (z - gz * cell).to_f32() / cell.to_f32()
     let sx = fx * fx * (3.0 - 2.0 * fx)
@@ -108,80 +182,217 @@ priv fn noise(x: i64, z: i64, cell: i64, seed: u64) -> f32 {
     top + (bottom - top) * sz
 }
 
-/// How many blocks high the ground stands in a column.
-pub fn ground(x: i64, z: i64, seed: u64) -> i64 { 3 + (noise(x, z, 8, seed) * 6.0 + noise(x, z, 4, seed + 1) * 3.0).to_i64() }
+/// How many blocks high the ground stands in a column: broad hills with smaller ones on them.
+pub fn ground(x: i64, z: i64, seed: u64) -> i64 { 14 + (noise(x, z, 32, seed) * 16.0 + noise(x, z, 8, seed + 1) * 5.0).to_i64() }
 
-/// Hills of grass over three blocks of dirt over stone, sand in the hollows, and a tree where the hash says so.
-pub fn World.seeded(seed: u64) -> World {
+/// The ground at this height and below it is sand.
+pub const SHORE: i64 = 20
+
+/// Grows a chunk: grass over three blocks of dirt over stone, sand on low ground, and a tree where the hash says so.
+/// The same seed always grows the same chunk.
+pub fn grow(cx: i64, cz: i64, seed: u64) -> Chunk {
     let cells: Vec<u8> = []
-    cells.resize_u8(WIDTH * DEPTH * HEIGHT, AIR)
-    let w = World { cells, seed }
-    for x in 0..WIDTH.to_i64() {
-        for z in 0..DEPTH.to_i64() {
-            let top = ground(x, z, seed)
+    cells.resize_u8((CHUNK * CHUNK * HEIGHT).to_u64(), AIR)
+    for lx in 0..CHUNK {
+        for lz in 0..CHUNK {
+            let top = ground(cx * CHUNK + lx, cz * CHUNK + lz, seed)
+            let low = top <= SHORE
             for y in 0..top {
-                let kind = if y == top - 1 { if top <= 5 { SAND } else { GRASS } } else if y >= top - 4 { if top <= 5 { SAND } else { DIRT } } else { STONE }
-                w.put(Cell { x, y, z }, kind)
+                cells[local(lx, y, lz)] = if y == top - 1 { if low { SAND } else { GRASS } } else if y >= top - 4 { if low { SAND } else { DIRT } } else { STONE }
             }
         }
     }
-    // Trees stand on grass, away from the edges, apart from each other.
-    for x in 2..(WIDTH.to_i64() - 2) {
-        for z in 2..(DEPTH.to_i64() - 2) {
+    // A tree stays two columns inside its chunk, so its leaves do too.
+    for lx in 2..(CHUNK - 2) {
+        for lz in 2..(CHUNK - 2) {
+            let (x, z) = (cx * CHUNK + lx, cz * CHUNK + lz)
             let top = ground(x, z, seed)
-            if top <= 5 || top + 6 > HEIGHT.to_i64() || hash(x, z, seed + 2) < 0.975 { continue }
-            for y in (top - 1)..(top + 6) {
-                let ring: i64 = if y >= top + 3 { 1 } else { 0 }
+            if top <= SHORE || top + 6 > HEIGHT || hash(x, z, seed + 2) < 0.985 { continue }
+            for y in (top + 2)..(top + 5) {
+                let ring: i64 = if y < top + 4 { 2 } else { 1 }
                 for dx in (0 - ring)..(ring + 1) { for dz in (0 - ring)..(ring + 1) {
-                    let c = Cell { x: x + dx, y, z: z + dz }
-                    if w.at(c) == AIR { w.put(c, LEAVES) }
+                    if dx * dx + dz * dz <= ring * ring + 1 { cells[local(lx + dx, y, lz + dz)] = LEAVES }
                 } }
-                if y >= top && y < top + 4 { w.put(Cell { x, y, z }, WOOD) }
             }
-            w.put(Cell { x, y: top + 5, z }, LEAVES)
+            cells[local(lx, top + 5, lz)] = LEAVES
+            for y in top..(top + 4) { cells[local(lx, y, lz)] = WOOD }
         }
     }
-    w
+    Chunk { x: cx, z: cz, cells }
 }
 
-/// Where a block's middle is in the world: the world stands around x = 0 and z = 0 on the ground plane.
-pub fn middle(c: Cell) -> math.Vec3 { math.Vec3.new(c.x.to_f32() - WIDTH.to_f32() * 0.5 + 0.5, c.y.to_f32() + 0.5, c.z.to_f32() - DEPTH.to_f32() * 0.5 + 0.5) }
+/// How many chunks apart two chunks are, along the farther axis.
+priv fn apart(dx: i64, dz: i64) -> i64 { std.num.max(if dx < 0 { 0 - dx } else { dx }, if dz < 0 { 0 - dz } else { dz }) }
 
-/// The first block a ray from `from` along `along` (of length one, in the world) meets, stepping cell by cell.
-pub fn World.cast(w: World, from: math.Vec3, along: math.Vec3) -> Option<Aim> {
-    // Into grid units, where cell (x, y, z) spans x to x + 1.
-    let p = from.add(math.Vec3.new(WIDTH.to_f32() * 0.5, 0.0, DEPTH.to_f32() * 0.5))
-    let cell = Cell { x: std.f32.floor(p.x).to_i64(), y: std.f32.floor(p.y).to_i64(), z: std.f32.floor(p.z).to_i64() }
+/// The chunks around the player's that have not grown yet, nearest first, at most [[PER_TICK]].
+priv fn World.missing(w: World) -> Vec<(i64, i64)> {
+    let (px, pz) = (chunk_of(std.f32.floor(w.player.at.x).to_i64()), chunk_of(std.f32.floor(w.player.at.z).to_i64()))
+    let out: Vec<(i64, i64)> = []
+    for ring in 0..(RADIUS + 1) {
+        for dx in (0 - ring)..(ring + 1) { for dz in (0 - ring)..(ring + 1) {
+            if apart(dx, dz) != ring || w.chunks.contains(key(px + dx, pz + dz)) { continue }
+            if out.len() < PER_TICK { out.push((px + dx, pz + dz)) }
+        } }
+    }
+    out
+}
+
+/// Lets go of chunks far from the player that nobody dug or built in: they grow the same again.
+priv fn World.forget(mut w: World) {
+    let (px, pz) = (chunk_of(std.f32.floor(w.player.at.x).to_i64()), chunk_of(std.f32.floor(w.player.at.z).to_i64()))
+    w.chunks.retain { (_k: u64, ch: Chunk) -> bool => ch.edited || apart(ch.x - px, ch.z - pz) <= RADIUS + 2 }
+}
+
+/// Grows the chunks in `wanted`.
+priv fn World.grow_wanted(mut w: World) {
+    for (cx, cz) in std.mem.take(mut w.wanted) { let _ = w.chunks.replace(key(cx, cz), grow(cx, cz, w.seed)) }
+}
+
+/// Makes the instances of every stale chunk again. A face on the edge of a chunk looks at its neighbour.
+priv fn World.redraw(mut w: World) {
+    let ks = w.chunks.keys()
+    for k in ks {
+        let .Some(i) = w.chunks.index_of_opt(k) else { continue }
+        let (stale, cx, cz): (bool, i64, i64) = if w.chunks.get_view(k) is .Some(ch) { (ch.stale, ch.x, ch.z) } else { (false, 0, 0) }
+        if !stale { continue }
+        let out = pulse.Instances { count: 0, bytes: [] }
+        if w.chunks.get_view(k) is .Some(ch) { draw_chunk(w, ch, cx, cz, mut out) }
+        w.chunks.with_value_mut(i, { (mut ch: Chunk) -> () => {
+            ch.drawn = std.mem.take(mut out.bytes)
+            ch.count = out.count
+            ch.stale = false
+        } })
+    }
+}
+
+priv fn draw_chunk(w: World, ch: Chunk, cx: i64, cz: i64, mut out: pulse.Instances) {
+    let sides: [Cell; 6] = [Cell { x: 1, y: 0, z: 0 }, Cell { x: -1, y: 0, z: 0 }, Cell { x: 0, y: 1, z: 0 }, Cell { x: 0, y: -1, z: 0 }, Cell { x: 0, y: 0, z: 1 }, Cell { x: 0, y: 0, z: -1 }]
+    for lx in 0..CHUNK { for lz in 0..CHUNK { for y in 0..HEIGHT {
+        let kind = ch.cells[local(lx, y, lz)]
+        if kind == AIR { continue }
+        let open = false
+        for s in sides {
+            let (nx, ny, nz) = (lx + s.x, y + s.y, lz + s.z)
+            // The bottom of the world is never seen.
+            if ny < 0 { continue }
+            let n = if ny >= HEIGHT { AIR } else if nx >= 0 && nx < CHUNK && nz >= 0 && nz < CHUNK { ch.cells[local(nx, ny, nz)] } else { w.at(Cell { x: cx * CHUNK + nx, y: ny, z: cz * CHUNK + nz }) }
+            if n == AIR { open = true }
+        }
+        if !open { continue }
+        let (x, z) = (cx * CHUNK + lx, cz * CHUNK + lz)
+        // A little difference from block to block, so a field of one kind does not look flat.
+        let color = COLORS[kind.to_u64()].scale(0.9 + 0.2 * hash(x * 31 + y, z, 99))
+        out.push(math.Vec3.new(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5), 1.0, math.Vec4.new(color.x, color.y, color.z, 1.0))
+    } } }
+}
+
+/// The first block a ray from `from` along `along` (of length one) meets within `reach`, stepping cell by cell.
+pub fn World.cast(w: World, from: math.Vec3, along: math.Vec3, reach: f32) -> Option<Aim> {
+    let cell = Cell { x: std.f32.floor(from.x).to_i64(), y: std.f32.floor(from.y).to_i64(), z: std.f32.floor(from.z).to_i64() }
     let step = Cell { x: if along.x > 0.0 { 1 } else { -1 }, y: if along.y > 0.0 { 1 } else { -1 }, z: if along.z > 0.0 { 1 } else { -1 } }
     let far: f32 = 1000000.0
     let delta = math.Vec3.new(if along.x != 0.0 { std.f32.abs(1.0 / along.x) } else { far }, if along.y != 0.0 { std.f32.abs(1.0 / along.y) } else { far }, if along.z != 0.0 { std.f32.abs(1.0 / along.z) } else { far })
     let next = math.Vec3.new(
-        if along.x > 0.0 { (cell.x.to_f32() + 1.0 - p.x) * delta.x } else { (p.x - cell.x.to_f32()) * delta.x },
-        if along.y > 0.0 { (cell.y.to_f32() + 1.0 - p.y) * delta.y } else { (p.y - cell.y.to_f32()) * delta.y },
-        if along.z > 0.0 { (cell.z.to_f32() + 1.0 - p.z) * delta.z } else { (p.z - cell.z.to_f32()) * delta.z },
+        if along.x > 0.0 { (cell.x.to_f32() + 1.0 - from.x) * delta.x } else { (from.x - cell.x.to_f32()) * delta.x },
+        if along.y > 0.0 { (cell.y.to_f32() + 1.0 - from.y) * delta.y } else { (from.y - cell.y.to_f32()) * delta.y },
+        if along.z > 0.0 { (cell.z.to_f32() + 1.0 - from.z) * delta.z } else { (from.z - cell.z.to_f32()) * delta.z },
     )
     let before = cell
-    for _ in 0..200 {
-        if w.at(cell) != AIR { return .Some(Aim { block: cell, before }) }
+    let travelled: f32 = 0.0
+    while travelled <= reach {
+        if w.loaded(cell) && w.at(cell) != AIR { return .Some(Aim { block: cell, before }) }
         before = cell
-        if next.x <= next.y && next.x <= next.z { cell.x += step.x; next.x += delta.x } else if next.y <= next.z { cell.y += step.y; next.y += delta.y } else { cell.z += step.z; next.z += delta.z }
+        if next.x <= next.y && next.x <= next.z { travelled = next.x; cell.x += step.x; next.x += delta.x } else if next.y <= next.z { travelled = next.y; cell.y += step.y; next.y += delta.y } else { travelled = next.z; cell.z += step.z; next.z += delta.z }
     }
     .None
 }
 
+/// Whether the player's body, with its feet at `at`, is inside a solid block.
+pub fn World.blocked(w: World, at: math.Vec3) -> bool {
+    let e: f32 = 0.001
+    for x in std.f32.floor(at.x - HALF_WIDTH + e).to_i64()..(std.f32.floor(at.x + HALF_WIDTH - e).to_i64() + 1) {
+        for y in std.f32.floor(at.y + e).to_i64()..(std.f32.floor(at.y + BODY - e).to_i64() + 1) {
+            for z in std.f32.floor(at.z - HALF_WIDTH + e).to_i64()..(std.f32.floor(at.z + HALF_WIDTH - e).to_i64() + 1) {
+                if w.at(Cell { x, y, z }) != AIR { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether a block at `c` would be inside the player.
+priv fn World.would_hold(w: World, c: Cell) -> bool {
+    let p = w.player.at
+    c.x.to_f32() < p.x + HALF_WIDTH && c.x.to_f32() + 1.0 > p.x - HALF_WIDTH && c.z.to_f32() < p.z + HALF_WIDTH && c.z.to_f32() + 1.0 > p.z - HALF_WIDTH && c.y.to_f32() < p.y + BODY && c.y.to_f32() + 1.0 > p.y
+}
+
+/// Moves the feet along one axis by `by`, and stops them at the face of the first block in the way. Gives whether a
+/// block stopped them.
+priv fn World.slide(mut w: World, axis: u64, by: f32) -> bool {
+    let to = w.player.at
+    if axis == 0 { to.x += by } else if axis == 1 { to.y += by } else { to.z += by }
+    if !w.blocked(to) {
+        w.player.at = to
+        return false
+    }
+    // Against the block's face, a hair away from it.
+    let gap: f32 = 0.001
+    if axis == 0 { to.x = if by > 0.0 { std.f32.floor(to.x + HALF_WIDTH) - HALF_WIDTH - gap } else { std.f32.floor(to.x - HALF_WIDTH) + 1.0 + HALF_WIDTH + gap } }
+    else if axis == 1 { to.y = if by > 0.0 { std.f32.floor(to.y + BODY) - BODY - gap } else { std.f32.floor(to.y) + 1.0 } }
+    else { to.z = if by > 0.0 { std.f32.floor(to.z + HALF_WIDTH) - HALF_WIDTH - gap } else { std.f32.floor(to.z - HALF_WIDTH) + 1.0 + HALF_WIDTH + gap } }
+    if !w.blocked(to) { w.player.at = to }
+    true
+}
+
+/// The arrows and a drag turn the view.
+priv fn look(mut w: World, step: pulse.Step) {
+    w.player.yaw += step.input.orbit.x
+    w.player.pitch = std.num.clamp(w.player.pitch + step.input.orbit.y, -1.55, 1.55)
+}
+
+/// Walks where the player looks, falls, and jumps from the ground; the blocks stop the body one axis at a time.
+priv fn walk(mut w: World, step: pulse.Step) {
+    let p = w.player
+    let ahead = math.Vec3.new(std.f32.sin(p.yaw), 0.0, 0.0 - std.f32.cos(p.yaw))
+    let right = math.Vec3.new(std.f32.cos(p.yaw), 0.0, std.f32.sin(p.yaw))
+    let wish = ahead.scale(step.input.walk.y).add(right.scale(step.input.walk.x))
+    let speed = if wish.length() > 1.0 { SPEED / wish.length() } else { SPEED }
+    w.player.velocity.x = wish.x * speed
+    w.player.velocity.z = wish.z * speed
+    if step.input.jump && p.grounded { w.player.velocity.y = JUMP }
+    w.player.velocity.y = std.f32.max(w.player.velocity.y - GRAVITY * step.dt, -50.0)
+    let v = w.player.velocity
+    if w.slide(0, v.x * step.dt) { w.player.velocity.x = 0.0 }
+    if w.slide(2, v.z * step.dt) { w.player.velocity.z = 0.0 }
+    let stopped = w.slide(1, v.y * step.dt)
+    w.player.grounded = stopped && v.y <= 0.0
+    if stopped { w.player.velocity.y = 0.0 }
+}
+
+/// Grows the chunks around the player that are missing, and forgets far ones nobody changed.
+priv fn load(mut w: World) {
+    w.forget()
+    w.wanted = w.missing()
+}
+
+/// Looks for the block in the middle of the view.
+priv fn aim(mut w: World) { w.aim = w.cast(w.player.eye(), w.player.forward(), REACH) }
+
 /// Digs out a block, if there is one, and tells.
 pub fn World.dig(mut w: World, c: Cell, tick: u64) {
     let kind = w.at(c)
-    if kind == AIR { return }
+    if !w.loaded(c) || kind == AIR { return }
     w.put(c, AIR)
     w.broken.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: NAMES[kind.to_u64()] })
 }
 
-/// Puts a block into an empty cell of the world, and tells.
+/// Puts a block into an empty cell, and tells. Sand drops onto what is under it.
 pub fn World.build(mut w: World, c: Cell, kind: u8, tick: u64) {
-    if !inside(c) || w.at(c) != AIR || kind == AIR || kind.to_u64() >= NAMES.len() { return }
-    w.put(c, kind)
-    w.placed.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: NAMES[kind.to_u64()] })
+    if !w.loaded(c) || w.at(c) != AIR || kind == AIR || kind.to_u64() >= NAMES.len() || w.would_hold(c) { return }
+    let at = c
+    if kind == SAND { while at.y > 0 && w.at(Cell { x: at.x, y: at.y - 1, z: at.z }) == AIR { at.y -= 1 } }
+    w.put(at, kind)
+    w.placed.send(tick, Change { x: at.x, y: at.y, z: at.z, kind: NAMES[kind.to_u64()] })
 }
 
 priv fn cell_of(a: pulse.Action) -> Cell { Cell { x: a.integer("x"), y: a.integer("y"), z: a.integer("z") } }
@@ -189,37 +400,30 @@ priv fn cell_of(a: pulse.Action) -> Cell { Cell { x: a.integer("x"), y: a.intege
 /// Why an action cannot apply to this world, if it cannot.
 pub fn World.refusal(w: World, a: pulse.Action) -> Option<str> {
     let c = cell_of(a)
+    let at = "(${c.x}, ${c.y}, ${c.z})"
     match a.name {
         "block.break" => {
-            if !inside(c) { return .Some("(${c.x}, ${c.y}, ${c.z}) is outside the world") }
-            if w.at(c) == AIR { return .Some("there is no block at (${c.x}, ${c.y}, ${c.z})") }
+            if !w.loaded(c) { return .Some("$at is not in a grown chunk") }
+            if w.at(c) == AIR { return .Some("there is no block at $at") }
         },
         "block.place" => {
-            if !inside(c) { return .Some("(${c.x}, ${c.y}, ${c.z}) is outside the world") }
-            if w.at(c) != AIR { return .Some("(${c.x}, ${c.y}, ${c.z}) holds ${NAMES[w.at(c).to_u64()]}") }
+            if !w.loaded(c) { return .Some("$at is not in a grown chunk") }
+            if w.at(c) != AIR { return .Some("$at holds ${NAMES[w.at(c).to_u64()]}") }
+            if w.would_hold(c) { return .Some("the player stands at $at") }
         },
         _ => (),
     }
     .None
 }
 
-/// Points at what the pointer is on, if it is in the picture.
-priv fn aim(mut w: World, step: pulse.Step) {
-    let .Some(p) = step.input.pointer else { return }
-    let .Some((from, along)) = w.orbit.camera(step.input.aspect).ray(p) else { return }
-    w.aim = w.cast(from, along)
-}
-
-/// The number keys and the actions of the tick.
+/// A click or 1 digs, a right click or 2 builds, 4 to 9 choose; then the actions of the tick.
 priv fn act(mut w: World, step: pulse.Step) {
-    if step.input.choice is .Some(n) {
-        match n {
-            1 => if w.aim is .Some(a) { w.dig(a.block, step.tick) },
-            2 => if w.aim is .Some(a) { w.build(a.before, w.held, step.tick) },
-            3 => if w.aim is .Some(a) { w.build(Cell { x: a.block.x, y: HEIGHT.to_i64() - 1, z: a.block.z }, SAND, step.tick) },
-            _ => if n >= 4 && n <= 9 { w.held = CHOICES[n.to_u64() - 4] },
-        }
+    let dig = step.input.click == .Some(1) || step.input.choice == .Some(1)
+    let build = step.input.click == .Some(2) || step.input.choice == .Some(2)
+    if w.aim is .Some(a) {
+        if dig { w.dig(a.block, step.tick) } else if build { w.build(a.before, w.held, step.tick) }
     }
+    if step.input.choice is .Some(n) && n >= 4 && n <= 9 { w.held = CHOICES[n.to_u64() - 4] }
     for a in step.actions {
         // Checked again: the world may have changed since the host asked.
         if w.refusal(a).is_some() { continue }
@@ -231,66 +435,34 @@ priv fn act(mut w: World, step: pulse.Step) {
     }
 }
 
-/// Sand with air under it falls one block a tick. Each column falls by itself, so parts of the world fall at once.
-priv fn fall(mut w: World) {
-    for x in w.first..(w.first + w.columns) {
-        for z in 0..DEPTH {
-            for y in 1..HEIGHT {
-                let i = w.index(x, y, z)
-                if w.cells[i] == SAND && w.cells[i - 1] == AIR {
-                    w.cells[i - 1] = SAND
-                    w.cells[i] = AIR
-                }
-            }
-        }
-    }
-}
-
-/// How many blocks of each kind there are, as `pulse inspect state` shows them.
-@derive(std.Json) pub struct Counts {
-    pub grass: u64 = 0
-    pub dirt: u64 = 0
-    pub stone: u64 = 0
-    pub sand: u64 = 0
-    pub wood: u64 = 0
-    pub leaves: u64 = 0
-}
-
 /// The state as `pulse inspect state` shows it.
 @derive(std.Json) pub struct Summary {
-    pub size: Vec<u64>
     pub seed: u64
+    /// Where the feet are, and which way the player looks, in radians.
+    pub player: Vec<f32>
+    pub yaw: f32
+    pub pitch: f32
+    pub grounded: bool
+    pub chunk: Vec<i64>
+    pub chunks: u64
+    pub edited_chunks: u64
     pub held: str
-    pub blocks: Counts
-    /// The block the pointer is on, and where 2 would build: null when it points at none.
+    /// The block in the middle of the view, and where a right click would build: null when none is in reach.
     pub aimed: Option<Cell>
     pub build_at: Option<Cell>
 }
 
-pub fn World.counts(w: World) -> Counts {
-    let n: [u64; 7] = [0; 7]
-    for k in w.cells { n[k.to_u64()] += 1 }
-    Counts { grass: n[1], dirt: n[2], stone: n[3], sand: n[4], wood: n[5], leaves: n[6] }
-}
-
-/// Every block with a face open to the air, as an instance of a cube: the rest cannot be seen.
-pub fn World.instances(w: World) -> pulse.Instances {
-    let out = pulse.Instances { count: 0, bytes: [] }
-    let sides: [Cell; 6] = [Cell { x: 1, y: 0, z: 0 }, Cell { x: -1, y: 0, z: 0 }, Cell { x: 0, y: 1, z: 0 }, Cell { x: 0, y: -1, z: 0 }, Cell { x: 0, y: 0, z: 1 }, Cell { x: 0, y: 0, z: -1 }]
-    for x in 0..WIDTH.to_i64() { for z in 0..DEPTH.to_i64() { for y in 0..HEIGHT.to_i64() {
-        let c = Cell { x, y, z }
-        let kind = w.at(c)
-        if kind == AIR { continue }
-        let open = false
-        for s in sides { if w.at(Cell { x: x + s.x, y: y + s.y, z: z + s.z }) == AIR && (y + s.y >= 0) { open = true } }
-        if !open { continue }
-        // A little difference from block to block, so a field of one kind does not look flat.
-        let tint = 0.9 + 0.2 * hash(x * 31 + y, z, 99)
-        let lit = if w.aim is .Some(a) && a.block == c { 1.8 } else { 1.0 }
-        let color = COLORS[kind.to_u64()].scale(tint * lit)
-        out.push(middle(c), 1.0, math.Vec4.new(color.x, color.y, color.z, 1.0))
-    } } }
-    out
+/// A new world from a seed, with the chunks around the player grown and drawn, and the player standing on the ground.
+pub fn World.seeded(seed: u64) -> World {
+    let (x, z): (i64, i64) = (8, 8)
+    let w = World { seed, player: Player { at: math.Vec3.new(x.to_f32() + 0.5, (ground(x, z, seed)).to_f32(), z.to_f32() + 0.5), yaw: 0.5, pitch: -0.5, grounded: true } }
+    for cx in (chunk_of(x) - RADIUS)..(chunk_of(x) + RADIUS + 1) { for cz in (chunk_of(z) - RADIUS)..(chunk_of(z) + RADIUS + 1) { w.wanted.push((cx, cz)) } }
+    w.grow_wanted()
+    // Up out of a tree, if one grew where the player stands.
+    while w.blocked(w.player.at) { w.player.at.y += 1.0 }
+    w.redraw()
+    w.aim = w.cast(w.player.eye(), w.player.forward(), REACH)
+    w
 }
 
 impl pulse.App for World {
@@ -300,32 +472,42 @@ impl pulse.App for World {
     fn meshes(_w: World) -> Vec<pulse.Mesh> { [] }
     fn textures(_w: World) -> Vec<pulse.Texture> { [] }
     fn bodies(_w: World) -> Vec<pulse.Body> { [] }
-    fn systems() -> Vec<str> { ["orbit", "aim", "act", "fall"] }
+    fn systems() -> Vec<str> { ["look", "walk", "load", "grow", "aim", "act", "draw"] }
     fn access() -> Vec<pulse.SystemAccess> {
         [
-            pulse.SystemAccess { system: "orbit", writes: ["orbit"] },
-            pulse.SystemAccess { system: "aim", reads: ["orbit", "cells"], writes: ["aim"] },
-            pulse.SystemAccess { system: "act", reads: ["aim"], writes: ["cells", "held", "placed", "broken"] },
-            pulse.SystemAccess { system: "fall", writes: ["cells"] },
+            pulse.SystemAccess { system: "look", writes: ["player"] },
+            pulse.SystemAccess { system: "walk", reads: ["chunks"], writes: ["player"] },
+            pulse.SystemAccess { system: "load", reads: ["player"], writes: ["chunks", "wanted"] },
+            pulse.SystemAccess { system: "grow", reads: ["wanted"], writes: ["chunks"] },
+            pulse.SystemAccess { system: "aim", reads: ["player", "chunks"], writes: ["aim"] },
+            pulse.SystemAccess { system: "act", reads: ["aim", "player"], writes: ["chunks", "held", "placed", "broken"] },
+            pulse.SystemAccess { system: "draw", reads: ["chunks"], writes: ["chunks"] },
         ]
     }
     fn actions() -> Vec<pulse.ActionSpec> {
-        let own = pulse.input_actions_named(["camera.orbit", "camera.zoom", "pointer.move", "choice.select"])
+        let own = pulse.input_actions_named(["camera.orbit", "player.walk", "player.jump", "pointer.click", "choice.select"])
         let at: Vec<pulse.Param> = [
-            pulse.Param { name: "x", kind: .Integer, help: "along x, from 0", min: .Some(0.0), max: .Some((WIDTH - 1).to_f64()) },
+            pulse.Param { name: "x", kind: .Integer, help: "along x", min: .Some(-1000000.0), max: .Some(1000000.0) },
             pulse.Param { name: "y", kind: .Integer, help: "up, from 0 at the bottom", min: .Some(0.0), max: .Some((HEIGHT - 1).to_f64()) },
-            pulse.Param { name: "z", kind: .Integer, help: "along z, from 0", min: .Some(0.0), max: .Some((DEPTH - 1).to_f64()) },
+            pulse.Param { name: "z", kind: .Integer, help: "along z", min: .Some(-1000000.0), max: .Some(1000000.0) },
         ]
-        own.push(pulse.ActionSpec { name: "block.break", purpose: "Dig out the block at a cell.", params: at.clone(), effects: "blocks", example: "{\"x\":16,\"y\":6,\"z\":16}" })
+        own.push(pulse.ActionSpec { name: "block.break", purpose: "Dig out the block at a cell of a grown chunk.", params: at.clone(), effects: "the world", example: "{\"x\":8,\"y\":20,\"z\":8}" })
         let place = at.clone()
         place.push(pulse.Param { name: "kind", kind: .Integer, help: "1 grass, 2 dirt, 3 stone, 4 sand, 5 wood, 6 leaves", default: .Some(3.0), min: .Some(1.0), max: .Some(6.0) })
-        own.push(pulse.ActionSpec { name: "block.place", purpose: "Put a block into an empty cell; sand then falls.", params: place, effects: "blocks", example: "{\"x\":16,\"y\":12,\"z\":16,\"kind\":4}" })
+        own.push(pulse.ActionSpec { name: "block.place", purpose: "Put a block into an empty cell of a grown chunk; sand drops onto what is under it.", params: place, effects: "the world", example: "{\"x\":8,\"y\":30,\"z\":8,\"kind\":4}" })
         own
     }
     fn denied(w: World, action: pulse.Action) -> Option<str> { w.refusal(action) }
     fn state(w: World) -> std.json.Value {
         let (aimed, build_at): (Option<Cell>, Option<Cell>) = if w.aim is .Some(a) { (.Some(a.block), .Some(a.before)) } else { (.None, .None) }
-        pulse.reflect(Summary { size: [WIDTH, HEIGHT, DEPTH], seed: w.seed, held: NAMES[w.held.to_u64()], blocks: w.counts(), aimed, build_at })
+        let p = w.player
+        let edited: u64 = 0
+        for ch in w.chunks.values_view() { if ch.edited { edited += 1 } }
+        pulse.reflect(Summary {
+            seed: w.seed, player: [p.at.x, p.at.y, p.at.z], yaw: p.yaw, pitch: p.pitch, grounded: p.grounded,
+            chunk: [chunk_of(std.f32.floor(p.at.x).to_i64()), chunk_of(std.f32.floor(p.at.z).to_i64())],
+            chunks: w.chunks.len(), edited_chunks: edited, held: NAMES[w.held.to_u64()], aimed, build_at,
+        })
     }
     fn event_names() -> Vec<str> { ["block.placed", "block.broken"] }
     fn take_events(mut w: World) -> Vec<pulse.Event> {
@@ -335,33 +517,59 @@ impl pulse.App for World {
     }
     fn update(mut w: World, system: str, step: pulse.Step) {
         match system {
-            "orbit" => w.orbit.follow(step.input),
-            "aim" => aim(mut w, step),
+            "look" => look(mut w, step),
+            "walk" => walk(mut w, step),
+            "load" => load(mut w),
+            "grow" => w.grow_wanted(),
+            "aim" => aim(mut w),
             "act" => act(mut w, step),
-            "fall" => fall(mut w),
+            "draw" => w.redraw(),
             _ => (),
         }
     }
-    // The falling sand runs on slabs of SLAB columns at once.
+    // The chunks that are wanted grow at once, one part each.
     fn split(mut w: World, system: str) -> Vec<World> {
-        if system != "fall" || w.columns != WIDTH { return [] }
-        let all = std.mem.take(mut w.cells)
-        let per = SLAB * DEPTH * HEIGHT
+        if system != "grow" || w.wanted.len() < 2 { return [] }
         let parts: Vec<World> = []
-        let first = 0
-        while first < WIDTH {
-            let from = first * DEPTH * HEIGHT
-            parts.push(World { cells: all.slice(from, from + per), first, columns: SLAB, seed: w.seed })
-            first += SLAB
-        }
+        for c in std.mem.take(mut w.wanted) { parts.push(World { seed: w.seed, player: w.player, wanted: [c] }) }
         parts
     }
     fn join(mut w: World, _system: str, mut parts: Vec<World>) {
-        for p in mut parts { w.cells.append_move(move std.mem.take(mut p.cells)) }
+        for p in mut parts {
+            let grown = std.mem.take(mut p.chunks)
+            for k in grown.keys() {
+                let .Some(ch) = grown.remove(k) else { continue }
+                let (cx, cz) = (ch.x, ch.z)
+                let _ = w.chunks.replace(key(cx, cz), move ch)
+                // Its neighbours' edge faces may now be hidden.
+                w.restale(cx - 1, cz)
+                w.restale(cx + 1, cz)
+                w.restale(cx, cz - 1)
+                w.restale(cx, cz + 1)
+            }
+        }
     }
     fn frame(w: World, aspect: f32) -> pulse.Frame {
-        let frame = pulse.Frame { clear: SKY, camera: w.orbit.camera(aspect) }
-        frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(w.instances()) })
+        let eye = w.player.eye()
+        let ahead = w.player.forward()
+        let frame = pulse.Frame { clear: SKY, camera: pulse.Camera.perspective(eye, eye.add(ahead), 1.2217305, aspect, 0.05, 200.0) }
+        let all = pulse.Instances { count: 0, bytes: [] }
+        for ch in w.chunks.values_view() {
+            all.bytes.append_copy(ch.drawn)
+            all.count += ch.count
+        }
+        frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(all) })
+        // The block in the middle of the view, a little lighter, drawn over the same place.
+        if w.aim is .Some(a) {
+            let mark = pulse.Instances { count: 0, bytes: [] }
+            let c = COLORS[w.at(a.block).to_u64()].scale(1.7)
+            mark.push(math.Vec3.new(a.block.x.to_f32() + 0.5, a.block.y.to_f32() + 0.5, a.block.z.to_f32() + 0.5), 1.004, math.Vec4.new(c.x, c.y, c.z, 1.0))
+            frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(mark) })
+        }
+        // A small dot in the middle of the view, over everything.
+        let dot = pulse.Instances { count: 0, bytes: [] }
+        dot.push(eye.add(ahead.scale(0.3)), 0.004, math.Vec4.new(1.0, 1.0, 1.0, 1.0))
+        frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER, depth: false, cull_back: false }, vertices: 36, instances: .Some(dot) })
         frame
     }
 }

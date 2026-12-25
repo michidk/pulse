@@ -31,9 +31,10 @@ const INFO = {
     keys: `${ORBIT_KEYS} · <kbd>R</kbd> to throw again`,
   },
   blocks: {
-    title: 'Blocks', tag: 'Voxels, parallel systems',
-    summary: 'A world of blocks drawn as one instanced draw of every block with an open face. Falling sand is a system that runs on slabs of the world at once.',
-    keys: `Point at a block · <kbd>1</kbd> to dig · <kbd>2</kbd> to build · <kbd>3</kbd> to drop sand · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · ${ORBIT_KEYS}`,
+    title: 'Blocks', tag: 'Voxels, first person',
+    summary: 'An endless world of blocks that grows chunk by chunk as you walk, new chunks in parallel. Every block with an open face is one instance of a single draw.',
+    keys: '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk · <kbd>Space</kbd> to jump · drag or arrows to look · click to dig · right click to build · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · <kbd>P</kbd> to pause',
+    walks: true,
   },
 }
 
@@ -64,7 +65,7 @@ function escape(text) {
 
 const state = {
   engine: null, renderer: null, demo: null, name: null, paused: false,
-  held: new Set(), drag: null, dragTurn: [0, 0], pointer: null, choice: 0, chosen: 0, owed: 0, last: 0, failed: false,
+  held: new Set(), drag: null, dragTurn: [0, 0], dragFrom: null, pointer: null, choice: 0, chosen: 0, click: 0, owed: 0, last: 0, failed: false,
 }
 
 function setPaused(paused) {
@@ -145,7 +146,13 @@ function input() {
   const pull = (more, less) => (state.held.has(more) ? ORBIT_PER_TICK : 0) - (state.held.has(less) ? ORBIT_PER_TICK : 0)
   const orbit = [pull('ArrowRight', 'ArrowLeft') + state.dragTurn[0], pull('ArrowUp', 'ArrowDown') + state.dragTurn[1]]
   state.dragTurn = [0, 0]
-  return { orbit, light: [pull('KeyL', 'KeyJ'), pull('KeyI', 'KeyK')], choice: state.choice, pointer: state.pointer, aspect: canvas.clientWidth / canvas.clientHeight || 1 }
+  const key = (more, less) => (state.held.has(more) ? 1 : 0) - (state.held.has(less) ? 1 : 0)
+  const click = state.click
+  state.click = 0
+  return {
+    orbit, light: [pull('KeyL', 'KeyJ'), pull('KeyI', 'KeyK')], choice: state.choice, pointer: state.pointer, aspect: canvas.clientWidth / canvas.clientHeight || 1,
+    walk: [key('KeyD', 'KeyA'), key('KeyW', 'KeyS')], jump: state.held.has('Space'), click,
+  }
 }
 
 function resize() {
@@ -214,10 +221,11 @@ function wireInput() {
     if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const demo = state.demo
-    if (e.code.startsWith('Arrow') || ['KeyJ', 'KeyL', 'KeyI', 'KeyK'].includes(e.code)) {
+    const walks = INFO[state.name]?.walks
+    if (e.code.startsWith('Arrow') || ['KeyJ', 'KeyL', 'KeyI', 'KeyK', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code) || (walks && e.code === 'Space')) {
       state.held.add(e.code)
       e.preventDefault()
-    } else if (e.code === 'Space') {
+    } else if (e.code === 'Space' || (walks && e.code === 'KeyP')) {
       setPaused(!state.paused)
       e.preventDefault()
     } else if (e.code === 'KeyN' && demo) {
@@ -243,6 +251,7 @@ function wireInput() {
     // A touch has no hover: a tap gives no pointermove, so the touch itself places the pointer.
     pointAt(e)
     state.drag = [e.clientX, e.clientY]
+    state.dragFrom = [e.clientX, e.clientY, e.button]
     canvas.setPointerCapture(e.pointerId)
   })
   canvas.addEventListener('pointermove', (e) => {
@@ -253,7 +262,14 @@ function wireInput() {
     state.drag = [e.clientX, e.clientY]
   })
   const release = () => { state.drag = null }
-  canvas.addEventListener('pointerup', release)
+  canvas.addEventListener('pointerup', (e) => {
+    // A press that did not move is a click: 1 for the left button, 2 for the right.
+    const from = state.dragFrom
+    if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6 && (from[2] === 0 || from[2] === 2)) state.click = from[2] === 0 ? 1 : 2
+    state.dragFrom = null
+    release()
+  })
+  canvas.addEventListener('contextmenu', (e) => { if (INFO[state.name]?.walks) e.preventDefault() })
   canvas.addEventListener('pointercancel', release)
   canvas.addEventListener('pointerleave', () => { if (!state.drag) state.pointer = null })
 }

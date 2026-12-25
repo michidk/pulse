@@ -26,7 +26,7 @@ pub fn builtin_games() -> Vec<Game> {
         game_of<scene.Viewer>("scene", "A scene from a GLB file, lit by a far light; the camera and the light can turn."),
         game_of<particles.Show>("particles", "A cloud of glowing particles pulled toward the pointer; number keys choose its size."),
         game_of<crates.Pile>("crates", "Rigid bodies falling onto a ground, through the Rapier physics engine."),
-        game_of<blocks.World>("blocks", "A small world of blocks to dig into and build on, where sand falls."),
+        game_of<blocks.World>("blocks", "An endless world of blocks, walked in first person, to dig into and build on."),
         game_of<inventory.Store>("inventory", "Two walkers on a grid, one for each local player, who pick things up and carry them."),
     ]
 }

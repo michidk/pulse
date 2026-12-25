@@ -38,6 +38,9 @@ pub const BUTTONS: [str; 3] = ["left", "right", "middle"]
 /// A stick pushed less far than this counts as let go.
 pub const DEAD_ZONE: f32 = 0.15
 
+/// How far across the picture the pointer may move between a button going down and up for it to count as a click.
+pub const CLICK_TRAVEL: f32 = 0.01
+
 /// What a drag with the left button across the whole picture turns the camera, in degrees.
 pub const DRAG_DEGREES: f64 = 180.0
 
@@ -51,12 +54,14 @@ pub fn key_known(name: str) -> bool {
 pub struct Devices {
     pub pointer: Option<math.Vec2> = .None
     pub buttons: Vec<str> = []
+    /// Where the pointer was when a button went down, until it goes up: a click if it has not moved far.
+    pub pressed_at: Option<math.Vec2> = .None
     /// The id of the UI node that has the focus, or "": see [[Devices.feed_ui]].
     pub focus: str = ""
 }
 
 /// What an event does. Keys hold the controls of [[bindings]] (a number key taps), a move puts the pointer there and,
-/// with the left button down, turns the camera as a drag, the wheel zooms the camera, text taps the key of each
+/// with the left button down, turns the camera as a drag, a button that goes up where it went down clicks, the wheel zooms the camera, text taps the key of each
 /// character it has, and a stick holds its control as far as it is pushed. A key or character no control is bound to
 /// does nothing.
 pub fn Devices.feed(mut d: Devices, e: DeviceEvent) -> Vec<Effect> {
@@ -78,8 +83,17 @@ pub fn Devices.feed(mut d: Devices, e: DeviceEvent) -> Vec<Effect> {
             out.push(Effect.Act { action: Action { name: "pointer.move", args: p.finish() } })
             d.pointer = .Some(at)
         },
-        .ButtonDown { button } => if !d.buttons.contains(button) { d.buttons.push(button.clone()) },
+        .ButtonDown { button } => if !d.buttons.contains(button) {
+            d.buttons.push(button.clone())
+            d.pressed_at = d.pointer
+        },
         .ButtonUp { button } => {
+            if d.pressed_at is .Some(down) && d.pointer is .Some(now) && (button == "left" || button == "right") && now.sub(down).length() < CLICK_TRAVEL {
+                let c = std.json.object()
+                c.push("button", std.json.Value.from_u64(if button == "left" { 1 } else { 2 }))
+                out.push(Effect.Act { action: Action { name: "pointer.click", args: c.finish() } })
+            }
+            d.pressed_at = .None
             let kept: Vec<str> = []
             for b in d.buttons { if b != button { kept.push(b.clone()) } }
             d.buttons = kept

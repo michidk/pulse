@@ -1,8 +1,10 @@
 /// `pulse run`: shows an example in a window until it is closed or Escape is pressed.
 ///
-/// Space pauses and resumes, `N` computes one tick while paused, `R` goes back to tick 0, and Escape quits. Every other
-/// key, the mouse and the wheel go through [[pulse.Devices]] as `pulse event` does: the arrows turn the camera, `J`,
-/// `L`, `I` and `K` the light, the number keys choose, dragging with the left button turns the camera, the wheel zooms.
+/// Space pauses and resumes (so does `P`, the only pause key in a game that jumps with Space), `N` computes one tick
+/// while paused, `R` goes back to tick 0, and Escape quits. Every other key, the mouse and the wheel go through
+/// [[pulse.Devices]] as `pulse event` does: the arrows turn the camera, `J`, `L`, `I` and `K` the light, `W`, `A`, `S`
+/// and `D` walk, the number keys choose, dragging with the left button turns the camera, a click clicks, the wheel
+/// zooms.
 namespace pulse.cli
 
 /// What `pulse run` did.
@@ -132,6 +134,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     defer stage.close()
     renderer.upload(gpu, stage.sim.app.meshes(), stage.sim.app.textures())?
     let controls = pulse.Controls {}
+    let jumps = pulse.App.actions<A>().any { s => s.name == "player.jump" }
     let pointer: Option<pulse.Action> = .None
     let devices = pulse.Devices {}
     // A drag and the wheel act on the next tick once.
@@ -158,7 +161,9 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                         result.tick = stage.sim.tick
                         return
                     },
-                    .Space => if pressed { stage.sim.paused = !stage.sim.paused },
+                    // A game that jumps takes Space; P still pauses.
+                    .Space => if jumps { if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } } else if pressed { stage.sim.paused = !stage.sim.paused },
+                    .Char('P') => if pressed { stage.sim.paused = !stage.sim.paused },
                     .Char('N') => if pressed { tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once) },
                     .Char('R') => if pressed {
                         stage.reset()

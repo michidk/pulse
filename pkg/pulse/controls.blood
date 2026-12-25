@@ -34,6 +34,11 @@ pub fn bindings() -> Vec<Binding> {
         Binding { control: "K", action: "light.turn", param: "pitch", amount: 0.0 - DEGREES_PER_TICK },
         Binding { control: "stick.x", action: "camera.orbit", param: "yaw", amount: 3.0, axis: true },
         Binding { control: "stick.y", action: "camera.orbit", param: "pitch", amount: 3.0, axis: true },
+        Binding { control: "W", action: "player.walk", param: "forward", amount: 1.0 },
+        Binding { control: "S", action: "player.walk", param: "forward", amount: -1.0 },
+        Binding { control: "D", action: "player.walk", param: "right", amount: 1.0 },
+        Binding { control: "A", action: "player.walk", param: "right", amount: -1.0 },
+        Binding { control: "Space", action: "player.jump", param: "", amount: 1.0 },
     ]
     for n in 1..10 { all.push(Binding { control: "$n", action: "choice.select", param: "n", amount: n.to_f64(), tap: true }) }
     all
@@ -48,6 +53,7 @@ pub fn binding(control: str) -> Option<Binding> {
 /// The action a press gives at this strength, unchecked: [[ActionSpec.check]] fills in the rest.
 pub fn Binding.args(b: Binding, strength: f64) -> std.json.Value {
     let o = std.json.object()
+    if b.param.is_empty() { return o.finish() }
     o.push(b.param, if b.action == "choice.select" { std.json.Value.from_i64(b.amount.to_i64()) } else { std.json.Value.from_f64(b.amount * strength) })
     o.finish()
 }

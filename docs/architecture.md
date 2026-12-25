@@ -229,7 +229,7 @@ three.
 Systems run in the order `App.systems` gives. One whose work falls into independent parts can spread across cores:
 `App.split` takes the parts out of the state, each a state of its own, `pulse.run_system` runs the system on all of them
 at once with `std.tasks.par_for_chunks_mut`, and `App.join` puts them back in order. The particles example moves its
-cloud this way in parts of 2048, and the blocks example lets sand fall in slabs of 8 columns. A part must not depend on
+cloud this way in parts of 2048, and the blocks example grows new chunks one part each. A part must not depend on
 another, so the result is the same on one core or eight; a test checks it against the serial layout bit for bit.
 
 Blood 0.0.23 keeps traits pure: a trait method cannot use the thread pool, and a stored function cannot carry one. So

@@ -39,3 +39,24 @@ test "a move puts the pointer there; with the left button down it also turns the
     o.follow(Input { zoom: 2.0 })
     assert o.distance > 8.09 && o.distance < 8.11
 }
+
+test "a button that goes up where it went down clicks, a drag does not; W and Space walk and jump" {
+    let d = Devices {}
+    let _ = d.feed(DeviceEvent.Moved { x: 0.5, y: 0.5 })
+    let _ = d.feed(DeviceEvent.ButtonDown { button: "right" })
+    let clicked = d.feed(DeviceEvent.ButtonUp { button: "right" })
+    assert names(clicked) == ["act pointer.click"]
+    let .Act { action } = clicked[0] else { return assert false }
+    let i = Input {}
+    i.apply(action)
+    assert i.click == .Some(2)
+    let _ = d.feed(DeviceEvent.ButtonDown { button: "left" })
+    let _ = d.feed(DeviceEvent.Moved { x: 0.6, y: 0.5 })
+    assert names(d.feed(DeviceEvent.ButtonUp { button: "left" })).is_empty()
+    assert names(d.feed(DeviceEvent.KeyDown { key: "W" })) == ["press W 0"] && names(d.feed(DeviceEvent.KeyDown { key: "Space" })) == ["press Space 0"]
+    let .Some(walk) = binding("W") else { return assert false }
+    let .Some(jump) = binding("Space") else { return assert false }
+    i.apply(Action { name: walk.action.clone(), args: walk.args(1.0) })
+    i.apply(Action { name: jump.action.clone(), args: jump.args(1.0) })
+    assert i.walk == math.Vec2.new(0.0, 1.0) && i.jump
+}

@@ -246,8 +246,14 @@ pub fn Gpu.create_texture(g: Gpu, width: u32, height: u32, rgba: [u8], srgb: boo
     pub capacity: u64
 }
 
+/// The least room an instance buffer gets. The Vulkan validation layers (1.3.275) take an instanced draw to read about
+/// 512 bytes of its buffer however few instances it has (measured: more than 384), and report a buffer written just
+/// after a smaller one as a hazard. The GPU itself reads only the instances.
+priv const LEAST_INSTANCE_ROOM: u64 = 4096
+
 pub fn Gpu.create_instances(g: Gpu, capacity: u64) -> InstanceBuffer needs { Host } {
-    InstanceBuffer { buffer: g.device.create_buffer(label: "pulse instances", size: capacity, usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST), capacity }
+    let room = std.num.max(capacity, LEAST_INSTANCE_ROOM)
+    InstanceBuffer { buffer: g.device.create_buffer(label: "pulse instances", size: room, usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST), capacity: room }
 }
 
 /// Replaces the instances, before the pass that draws them is submitted. `bytes` must fit.
