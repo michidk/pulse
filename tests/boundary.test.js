@@ -30,7 +30,8 @@ const packages = manifests(root).map((file) => {
     name: text.match(/name:\s*"([^"]+)"/)[1],
     ffi: /\bffi:\s*Ffi\b/.test(text),
     allowFfi: /\ballow_ffi:\s*true\b/.test(text),
-    caps: /\bcaps:\s*\[\s*\./.test(text),
+    // The thread pool (`.Scheduler`) reaches no file, socket, process or clock, so it does not count.
+    caps: ((text.match(/\bcaps:\s*\[([^\]]*)\]/) ?? [])[1] ?? "").split(",").some((c) => c.trim() && c.trim() !== ".Scheduler"),
   };
 });
 

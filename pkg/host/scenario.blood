@@ -171,7 +171,7 @@ priv fn said(c: std.json.Value) -> str { "${field(c, "path").as_str() ?? ""} ${f
 
 /// Starts the world again and runs a parsed scenario to its end or its first failure, where the session stays. On a
 /// failure the recording is written to `out`, and `repro` plays it again up to the failing tick.
-fn Session.test<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, out: str, timeout_ms: u64 = 600000) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+fn Session.test<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, out: str, timeout_ms: u64 = 600000) -> Outcome needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
     let game = field(sc, "game").as_str() ?? ""
     if game != s.o.game { return refused("conflict", "$file is a scenario of $game, and this session runs ${s.o.game}", "pulse test $file without --session starts a session of $game") }
     if field(sc, "seed").as_u64() is .Some(seed) && s.o.seed != .Some(seed) { return refused("conflict", "$file needs seed $seed; this session was started with another", "pulse test $file without --session") }

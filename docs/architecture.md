@@ -224,7 +224,18 @@ three.
   `reflect_fields` lists their paths and kinds, `reflect_get` reads one, and `reflect_set` writes one and refuses a
   path that is not there or a value of the wrong kind. A game builds what `pulse inspect state` prints with it.
 
-Systems still run one after another, in the order `App.systems` gives.
+## Systems on many cores
+
+Systems run in the order `App.systems` gives. One whose work falls into independent parts can spread across cores:
+`App.split` takes the parts out of the state, each a state of its own, `pulse.run_system` runs the system on all of
+them at once with `std.tasks.par_for_chunks_mut`, and `App.join` puts them back in order. The particles example moves
+its cloud this way in parts of 2048. A part must not depend on another, so the result is the same on one core or
+eight; a test checks it against the serial layout bit for bit.
+
+Blood 0.0.23 keeps traits pure: a trait method cannot use the thread pool, and a stored function cannot carry one.
+So the engine holds the pool (`Sim.step` needs `std.tasks.Tasks`; `pulse`, the web page and the tests provide
+`std.tasks.PoolTasks`, which runs inline on WebAssembly) and calls into the game, rather than a system spawning work
+itself. Two different systems do not yet run at the same time: they would have to share the one state.
 
 ## Simulation
 

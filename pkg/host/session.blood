@@ -184,7 +184,7 @@ priv fn read_cursor(text: str) -> Option<Cursor> {
 
 /// Computes one tick: the queued actions apply in the order they came, then every system runs once, then the game's
 /// events are logged.
-pub fn Session.tick<A: std.Clone + pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
+pub fn Session.tick<A: std.Clone + pulse.App>(mut s: Session<A>) needs { std.tasks.Tasks, pulse.physics.Engine } {
     let ended: Vec<str> = []
     let input = pulse.Input { aspect: s.aspect() }
     let held = s.controls.take(mut ended)
@@ -331,7 +331,7 @@ pub fn action_entry(spec: pulse.ActionSpec, why_not: Option<str>) -> std.json.Va
 ///
 /// `owner` is the connection the request came on, and `stream` whether that connection stays open (`pulse play`): a
 /// control held until let go needs one, so that it is let go when the connection ends.
-pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: std.json.Value, role: Role, owner: u64 = 0, stream: bool = false) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: std.json.Value, role: Role, owner: u64 = 0, stream: bool = false) -> Outcome needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
     let .Some(spec) = command(op) else { return refused("invalid", "no operation '$op'") }
     if spec.runs == .Local { return refused("invalid", "'$op' runs in the pulse command, not in a session") }
     if !allows(role, spec.role) {
@@ -485,7 +485,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
                         systems.push(e.finish())
                     }
                     o.push("schedule", pulse.list_of(move systems))
-                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step, the held controls and the queued actions, and none runs while the session is paused (a system that returns early is the game's own business); reads and writes are what the game declares through pulse.App.access, null where it declares nothing"))
+                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step, the held controls and the queued actions (one that the game splits with pulse.App.split runs on its parts at once, across cores), and none runs while the session is paused (a system that returns early is the game's own business); reads and writes are what the game declares through pulse.App.access, null where it declares nothing"))
                     done(o.finish())
                 }
                 "events" => {
@@ -751,7 +751,7 @@ priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Opti
     done(o.finish())
 }
 
-priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> Outcome needs { pulse.physics.Engine, std.sys.Clock } {
+priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> Outcome needs { std.tasks.Tasks, pulse.physics.Engine, std.sys.Clock } {
     let name = p.text("event") ?? ""
     let until_text = p.text("until") ?? ""
     if name.is_empty() == until_text.is_empty() { return refused("invalid", "wait needs --event NAME or --until 'PATH OP VALUE', one of them", "pulse wait --until 'state.game.delivered >= 1' --max-ticks 600 --session S") }
@@ -892,7 +892,7 @@ priv fn batch_problem(ops: std.json.Value) -> Option<Outcome> {
     .None
 }
 
-priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json.Value, role: Role, owner: u64, stream: bool) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json.Value, role: Role, owner: u64, stream: bool) -> Outcome needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
     if batch_problem(ops) is .Some(why) { return why }
     let results: Vec<std.json.Value> = []
     let evidence: Vec<str> = []
@@ -961,7 +961,7 @@ priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.j
 
 /// Handles one request line and gives the reply line. A request id seen before with the same operation gives the same
 /// reply again without running anything.
-pub fn Session.request<A: std.Clone + pulse.App>(mut s: Session<A>, line: str, owner: u64 = 0) -> str needs { Machine, std.sys.Fs, std.sys.Clock } {
+pub fn Session.request<A: std.Clone + pulse.App>(mut s: Session<A>, line: str, owner: u64 = 0) -> str needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
     let parsed = try std.json.Value.parse(line)
     let .Ok(req) = parsed else { return s.envelope("", "", .Observer, refused("invalid", "the request is not JSON")) }
     let id = field(req, "id").as_str() ?? ""
@@ -1075,7 +1075,7 @@ pub fn host_options(args: [str]) -> Options fails { Invalid } {
 
 /// Serves a session until it is stopped: listens on its socket, ticks while it runs, answers one request per
 /// connection. Gives the exit code of the host process.
-pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, pulse.platform.System, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
     if !valid_name(o.name) { return fail_with("'${o.name}' is not a session name") }
     let _dir = try { ensure_session_dir()? } catch { Unreachable { message } => return fail_with(message) }
     let path = socket_path(o.name)
@@ -1122,7 +1122,7 @@ fn fail_with(message: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn token() -> str needs { std.sys.Random } { std.text.to_hex(std.sys.Random.bytes(16) ?? []) }
 
-priv fn Session.listen<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+priv fn Session.listen<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let poller = try { std.sys.Poll.open()? } catch { std.sys.IoError { .. } => return 6 }
     let registered = try std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
     if registered is .Err(_) { return 6 }
@@ -1134,7 +1134,7 @@ priv fn Session.listen<A: std.Clone + pulse.App>(mut s: Session<A>, listener: st
 
 /// Waits for requests or the next tick, at most `cap` nanoseconds when given, answers what came, and runs the ticks
 /// that are due.
-fn Session.serve_once<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, listener: std.os.Fd, uid: u32, mut ready: Vec<std.sys.PollEvent>, cap: Option<u64>) needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+fn Session.serve_once<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, listener: std.os.Fd, uid: u32, mut ready: Vec<std.sys.PollEvent>, cap: Option<u64>) needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let now = std.sys.Clock.now()
     if !s.stage.sim.paused && s.next_tick_ns == 0 { s.next_tick_ns = now + TICK_NS }
     let timeout: Option<u64> = if s.stage.sim.paused { .None } else if s.next_tick_ns > now { .Some(s.next_tick_ns - now) } else { .Some(0) }
@@ -1194,7 +1194,7 @@ priv fn Session.accept<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: 
 
 /// Reads what a connection sent and answers each whole line. A connection that closed, or sent more than 1 MiB without
 /// ending a line, is closed, and the controls it held are let go.
-priv fn Session.serve_ready<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, token: u64) needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+priv fn Session.serve_ready<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, token: u64) needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll } {
     let found: Option<u64> = .None
     for i in 0..s.conns.len() { if s.conns[i].token == token { found = .Some(i) } }
     let .Some(i) = found else { return }

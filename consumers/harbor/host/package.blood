@@ -12,6 +12,6 @@ Package {
         Dep { name: "pulse.physics", allow_ffi: true }
         Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env, .Fs] }
     ]
-    caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random, .Scheduler]
     ffi: Ffi {}
 }

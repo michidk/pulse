@@ -141,6 +141,9 @@ pub fn Cloud.update(mut c: Cloud, to: math.Vec3, dt: f32) {
     h
 }
 
+/// How many particles one part of the "move" system holds, when it runs on parts at once.
+pub const PART: u64 = 2048
+
 priv const COOL: math.Vec3 = math.Vec3 { x: 0.18, y: 0.42, z: 1.0 }
 priv const WARM: math.Vec3 = math.Vec3 { x: 1.0, y: 0.5, z: 0.14 }
 
@@ -257,6 +260,24 @@ impl pulse.App for Show {
             "move" => a.cloud.update(a.attractor, step.dt),
             _ => (),
         }
+    }
+    // Each particle moves by itself, so "move" runs on parts of the cloud at once.
+    fn split(mut a: Show, system: str) -> Vec<Show> {
+        // shortcut: only the records layout splits; the columns of a std.SoA cannot be cut into parts without copying
+        // each field, so that layout moves on one core.
+        if system != "move" || a.cloud.layout != .Records { return [] }
+        let all = std.mem.take(mut a.cloud.records)
+        let parts: Vec<Show> = []
+        let from = 0
+        while from < all.len() {
+            let to = std.num.min(from + PART, all.len())
+            parts.push(Show { cloud: Cloud { layout: .Records, records: all.slice(from, to), columns: Particle.SoA.new() }, attractor: a.attractor, seed: a.seed })
+            from = to
+        }
+        parts
+    }
+    fn join(mut a: Show, _system: str, mut parts: Vec<Show>) {
+        for p in mut parts { a.cloud.records.append_move(move std.mem.take(mut p.cloud.records)) }
     }
     fn frame(a: Show, aspect: f32) -> pulse.Frame {
         // Drawn in HDR: where the particles crowd, their light glows and goes to white instead of being cut off.

@@ -79,7 +79,7 @@ priv fn save(shot: pulse.host.Shot, path: str) -> Option<str> needs { std.sys.Fs
 }
 
 /// Runs every check and writes the pictures it looked at to `dir`.
-pub fn verify(dir: str) -> Verify needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+pub fn verify(dir: str) -> Verify needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     let v = Verify { schema_version: SCHEMA_VERSION, command: "verify", ok: false, adapter: .None, checks: [], skipped: [] }
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => v.skipped.push(Skipped { name: "evidence", reason: "cannot make the directory $dir, so no pictures are kept" }) }
     verify_triangle(dir, mut v)
@@ -109,7 +109,7 @@ pub fn verify(dir: str) -> Verify needs { Machine, pulse.platform.System, std.sy
 
 fn Verify.add(mut v: Verify, name: str, ok: bool, detail: str, evidence: Option<str> = .None) { v.checks.push(Check { name: name.clone(), ok, detail: detail.clone(), evidence: evidence.clone() }) }
 
-priv fn verify_triangle(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+priv fn verify_triangle(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let shot = try { shoot_app<triangle.Triangle>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.pixels", false, message) }
     v.adapter = .Some(shot.adapter.clone())
     let wrong = failures(shot, triangle_probes())
@@ -217,7 +217,7 @@ priv fn cube_failures(shot: pulse.host.Shot, state: cube.Cube) -> Vec<str> {
     out
 }
 
-priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { Machine, std.sys.Fs } {
+priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let shot = try { shoot_app<cube.Cube>(tick, width, height)? } catch { pulse.gpu.Error { message, .. } => {
         v.add(name, false, message)
         return .None
@@ -229,7 +229,7 @@ priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut 
     .Some(shot)
 }
 
-priv fn verify_cube(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+priv fn verify_cube(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let .Some(first) = cube_check("cube.tick0", 0, 800, 600, dir, mut v) else { return }
     let .Some(later) = cube_check("cube.tick60", 60, 800, 600, dir, mut v) else { return }
     v.add("cube.turns", first.pixels != later.pixels, if first.pixels != later.pixels { "the pictures at tick 0 and tick 60 differ" } else { "the pictures at tick 0 and tick 60 are the same" })
@@ -319,7 +319,7 @@ priv fn verify_validation(demo: str, dir: str, mut v: Verify) needs { std.sys.Pr
 }
 
 /// Shows an example in a window, resizes it on the way and closes it.
-priv fn verify_window(demo: str, mut v: Verify) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn verify_window(demo: str, mut v: Verify) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let name = "$demo.window"
     if std.os.target() is std.os.Os.Linux && std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
         return v.skipped.push(Skipped { name, reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (just verify runs on a virtual one)" })

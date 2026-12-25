@@ -10,7 +10,7 @@ priv fn red_at(shot: pulse.host.Shot, camera: pulse.Camera, at: math.Vec3) -> Op
     .Some(c[0].to_u64() > c[1].to_u64() + 40 && c[0].to_u64() > c[2].to_u64() + 40)
 }
 
-pub fn verify_inventory(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+pub fn verify_inventory(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let still = try { shoot_app<inventory.Store>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => {
         v.add("inventory.walker", false, message)
         return

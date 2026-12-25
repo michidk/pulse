@@ -20,6 +20,6 @@ Package {
         Dep { name: "math", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]
-    caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random, .Scheduler]
     ffi: Ffi {}
 }

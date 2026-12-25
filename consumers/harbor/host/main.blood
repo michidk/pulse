@@ -7,10 +7,10 @@ namespace harbor.host
 pub const DEVELOPMENT: bool = true
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } {
-    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null } { run(std.os.args()) } }
+    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null, std.tasks.PoolTasks } { run(std.os.args()) } }
 }
 
-priv fn run(args: [str]) -> u8 needs { pulse.host.Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } {
+priv fn run(args: [str]) -> u8 needs { std.tasks.Tasks, pulse.host.Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } {
     if args.len() < 2 || args[0] != "session" || args[1] != "host" {
         std.sys.Stdio.eprintln("harbor: start it with `pulse session start harbor --project DIR`")
         return 2

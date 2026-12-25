@@ -25,6 +25,8 @@ In the game's `impl pulse.App`:
 
 - Events: keep a `pulse.Events<T>` in the game's state, `send` to it from a system, give `drain_named("my.event")`
   back from `take_events`, and name them all in `event_names`.
+- Parallel work: a system whose work splits into independent parts implements `split` and `join`; the engine runs
+  the parts at once.
 - State: `state(game)` returns JSON; `pulse.reflect(value)` makes it from any value whose type derives `std.Json`.
   Whatever it leaves out, `pulse inspect state` marks as not covered.
 - Entities: `entities(game)` gives `pulse.EntityRow`s (index, generation, name, components). When a place in a table

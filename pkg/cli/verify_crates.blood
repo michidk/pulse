@@ -38,7 +38,7 @@ priv fn row_failures(shot: pulse.host.Shot, poses: [math.Mat4]) -> Vec<str> {
 /// How far the middle of a body is from where another list has it.
 priv fn moved(a: math.Mat4, b: math.Mat4) -> f32 { a.transform_point3(math.Vec3.ZERO).distance(b.transform_point3(math.Vec3.ZERO)) }
 
-priv fn verify_crates(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+priv fn verify_crates(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     // Poses from Rapier, through the renderer, to pixels: at the start, in the air and at rest.
     let name = "crates.poses"
     let meshes: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [TINTS[i]; 6]) for i in 0..5]

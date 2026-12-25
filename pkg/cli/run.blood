@@ -41,7 +41,7 @@ namespace pulse.cli
 }
 
 /// Runs an example by name. `asset` replaces the GLB file it loads.
-pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
     let scene = try { pulse.host.read_scene(asset ?? asset_of(demo))? } catch { pulse.host.AssetError { message } => {
         let r = Run.new(demo, o)
         r.error = .Some(message)
@@ -69,7 +69,7 @@ priv fn Run.new(demo: str, o: RunOptions) -> Run {
     }
 }
 
-pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Run needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Run needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
     let result = Run.new(demo, o)
     let window = try { pulse.platform.Window.open("Pulse: $demo", o.width, o.height)? } catch { pulse.platform.Error { message } => {
         result.error = .Some("no window: $message")
@@ -82,7 +82,7 @@ pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Ru
 }
 
 /// Opens the GPU for the window, shows the example and closes the GPU again.
-priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let (gpu, surface) = pulse.gpu.Gpu.open_window(window.source(), o.width, o.height, pulse.gpu.Options { validation: o.validation })?
     result.adapter = .Some(gpu.report())
     try { show<A>(o, scene, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
@@ -96,7 +96,7 @@ priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
 /// Computes one tick from what the controls that are down give, then where the pointer is, then the actions of this
 /// frame: the same actions as `pulse press` and `pulse input`, through [[pulse.Input.apply]], and the game's own (a
 /// click on its UI) go along to its systems.
-priv fn tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) needs { pulse.physics.Engine } {
+priv fn tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) needs { std.tasks.Tasks, pulse.physics.Engine } {
     let input = controls.input()
     input.aspect = aspect
     if pointer is .Some(a) { input.apply(a) }
@@ -125,7 +125,7 @@ priv fn feed<A: pulse.App>(mut devices: pulse.Devices, app: A, mut controls: pul
 /// At most this many ticks are computed for one frame, so a stall does not turn into a long freeze.
 priv const MAX_TICKS_PER_FRAME: u64 = 5
 
-priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(surface.format)
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene)
     defer stage.close()

@@ -42,7 +42,7 @@ priv struct Samples {
 }
 
 /// Runs `warmup` ticks and then `ticks` measured ones, each one computed and then drawn.
-priv fn Session.measure<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64, warmup: u64, mut out: Samples) needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } {
+priv fn Session.measure<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64, warmup: u64, mut out: Samples) needs { std.tasks.Tasks, Machine, std.sys.Fs } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open()?
     defer gpu.close()
     out.adapter = .Some(gpu.report())
@@ -106,7 +106,7 @@ priv fn mean(xs: Vec<u64>) -> f64 {
 }
 
 /// Profiles the next `warmup + ticks` ticks and writes every measured tick to `out` as CSV.
-fn Session.profile<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64, warmup: u64, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+fn Session.profile<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64, warmup: u64, out: str) -> Outcome needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let from = s.stage.sim.tick
     if !s.stage.sim.paused {
         s.stage.sim.paused = true

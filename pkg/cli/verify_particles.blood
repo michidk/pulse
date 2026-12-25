@@ -41,7 +41,7 @@ priv fn night_failures(shot: pulse.host.Shot) -> Vec<str> {
     out
 }
 
-priv fn night(tick: u64, first: pulse.Input) -> pulse.host.Shot needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
+priv fn night(tick: u64, first: pulse.Input) -> pulse.host.Shot needs { std.tasks.Tasks, Machine, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
 
 /// A frame with squares of the particle shader in front of a camera at z = 5, and maybe a cube before them.
 priv fn sprite_frame(squares: [(math.Vec3, f32, math.Vec3)], cube_at: Option<math.Vec3>, depth: bool) -> pulse.Frame {
@@ -80,7 +80,7 @@ priv fn verify_sprites(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
     v.add("particles.depth_negative_control", !near(lit, want, 2) && lit[2].to_u32() > middle[2].to_u32() + 40, "with the depth test off the light shines through the cube: the middle is (${lit[0]}, ${lit[1]}, ${lit[2]})", save(through, "$dir/particles-no-depth.png"))
 }
 
-priv fn verify_particles(dir: str, mut v: Verify) needs { Machine, std.sys.Fs, std.sys.Clock } {
+priv fn verify_particles(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
     let still = pulse.Input {}
     let shot = try { night(240, still)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.pixels", false, message) }
     let wrong = night_failures(shot)

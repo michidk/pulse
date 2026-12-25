@@ -52,7 +52,7 @@ priv fn sign_failures(shot: pulse.host.Shot, app: scene.Viewer, upside_down: boo
 }
 
 /// Draws the viewer one tick in, with an input on that tick, and checks the sign.
-priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { Machine, std.sys.Fs } {
+priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, loaded, first)? } catch { pulse.gpu.Error { message, .. } => {
         v.add(name, false, message)
         return .None
@@ -89,7 +89,7 @@ priv fn demo_failures(s: pulse.Scene) -> Vec<str> {
     out
 }
 
-priv fn verify_scene(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+priv fn verify_scene(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
     let loaded = try { pulse.host.read_scene(scene.ASSET)? } catch { pulse.host.AssetError { message } => return v.add("scene.asset", false, message) }
     let wrong = demo_failures(loaded)
     v.add("scene.asset", wrong.is_empty(), if wrong.is_empty() { "${scene.ASSET}: 6 nodes, 5 meshes drawn 6 times, 5 surfaces, 2 textures; the crates share a mesh, and the marker is where its three parents put it" } else { std.text.join(wrong, "; ") })

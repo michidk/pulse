@@ -115,7 +115,7 @@ pub fn pulse_web_assets(handle: u64) -> u32 {
 /// picture's width over height.
 @export("pulse_web_step")
 pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, light_y: f32, choice: u32, has_pointer: u32, pointer_x: f32, pointer_y: f32, aspect: f32) {
-    provide { std.Unsafe } { provide { pulse.physics.Engine } {
+    provide { std.Unsafe } { provide { pulse.physics.Engine, std.tasks.PoolTasks } {
         let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
         defer { std.hot.box_put<State>(handle, move s) }
         let input = pulse.Input {

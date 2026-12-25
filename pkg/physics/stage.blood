@@ -17,7 +17,7 @@ pub fn Stage.new<A: pulse.App>(scene: pulse.Scene, seed: Option<u64> = .None) ->
 }
 
 /// Computes one tick, even when paused: the bodies move first, then the systems run and see where they are.
-pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}, actions: Vec<pulse.Action> = []) needs { Engine } {
+pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}, actions: Vec<pulse.Action> = []) needs { std.tasks.Tasks, Engine } {
     let started = if s.sim.timed { std.perf.now_ns() } else { 0 }
     s.world.step()
     if s.sim.timed { s.physics_ns = std.perf.now_ns() - started }
@@ -25,7 +25,7 @@ pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Inpu
 }
 
 /// Computes one tick unless paused.
-pub fn Stage.advance<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}) needs { Engine } {
+pub fn Stage.advance<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}) needs { std.tasks.Tasks, Engine } {
     if !s.sim.paused { s.step(input) }
 }
 
@@ -42,7 +42,7 @@ pub fn Stage.close<A: pulse.App>(s: Stage<A>) needs { Engine } { s.world.close()
 pub fn Stage.poses<A: pulse.App>(s: Stage<A>) -> Vec<math.Mat4> needs { Engine } { s.world.poses() }
 
 /// The state after exactly `ticks` ticks. The first tick gets `first` as its input, the others none.
-pub fn Stage.at<A: pulse.App>(ticks: u64, scene: pulse.Scene, first: pulse.Input = pulse.Input {}) -> Stage<A> needs { Engine } {
+pub fn Stage.at<A: pulse.App>(ticks: u64, scene: pulse.Scene, first: pulse.Input = pulse.Input {}) -> Stage<A> needs { std.tasks.Tasks, Engine } {
     let s: Stage<A> = Stage.new(scene)
     for i in 0..ticks { s.step(if i == 0 { first } else { pulse.Input {} }) }
     s

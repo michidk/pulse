@@ -126,7 +126,7 @@ priv fn Session.refuse_recording<A: std.Clone + pulse.App>(s: Session<A>, rec: s
 /// Starts the world again and plays `rec` up to `until` (its end without one), comparing each tick it kept. Stops at
 /// the first difference and stays there, so the session can be inspected at the tick where it starts. `source` is the
 /// file, for the command that repeats it, or "" for a session's own recording.
-fn Session.replay<A: std.Clone + pulse.App>(mut s: Session<A>, rec: std.json.Value, until: Option<u64>, source: str) -> Outcome needs { pulse.physics.Engine } {
+fn Session.replay<A: std.Clone + pulse.App>(mut s: Session<A>, rec: std.json.Value, until: Option<u64>, source: str) -> Outcome needs { std.tasks.Tasks, pulse.physics.Engine } {
     if s.refuse_recording(rec) is .Some(no) { return no }
     let end = field(field(rec, "end"), "tick").as_u64() ?? 0
     let target = until ?? end

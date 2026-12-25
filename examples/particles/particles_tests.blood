@@ -29,20 +29,22 @@ test "particles are pulled toward the attractor" {
 }
 
 test "pause, single step and reset work on the show, and a number key picks a preset" {
-    let s: pulse.Sim<Show> = pulse.Sim.new()
-    let start = s.app.cloud.checksum()
-    s.paused = true
-    s.advance()
-    assert s.app.cloud.checksum() == start
-    s.step()
-    assert s.tick == 1 && s.app.cloud.checksum() != start
-    s.reset()
-    assert s.tick == 0 && s.app.cloud.checksum() == start && s.app.cloud.len() == COUNT
-    s.step(pulse.Input { choice: .Some(1) })
-    assert s.app.cloud.len() == 1000
-    let frame = s.app.frame(1.0)
-    assert frame.draws.len() == 4 && frame.draws[3].material.blend == .Additive && frame.draws[3].material.depth
-    assert frame.draws[3].instances is .Some(i) && i.count == 1000
+    provide { std.tasks.PoolTasks } {
+        let s: pulse.Sim<Show> = pulse.Sim.new()
+        let start = s.app.cloud.checksum()
+        s.paused = true
+        s.advance()
+        assert s.app.cloud.checksum() == start
+        s.step()
+        assert s.tick == 1 && s.app.cloud.checksum() != start
+        s.reset()
+        assert s.tick == 0 && s.app.cloud.checksum() == start && s.app.cloud.len() == COUNT
+        s.step(pulse.Input { choice: .Some(1) })
+        assert s.app.cloud.len() == 1000
+        let frame = s.app.frame(1.0)
+        assert frame.draws.len() == 4 && frame.draws[3].material.blend == .Additive && frame.draws[3].material.depth
+        assert frame.draws[3].instances is .Some(i) && i.count == 1000
+    }
 }
 
 test "the attractor is the point of the level plane under the pointer, in a wide and a tall picture" {
@@ -59,4 +61,19 @@ test "the attractor is the point of the level plane under the pointer, in a wide
     // The top of the picture is almost at the horizon: that far out, the attractor stops at the edge of its reach.
     let .Some(far) = attractor_at(math.Vec2.new(0.5, 0.0), 4.0 / 3.0) else { return assert false }
     assert far.z == 0.0 - REACH
+}
+
+test "the move system runs on parts at once and lands every particle where one core would" {
+    provide { std.tasks.PoolTasks } {
+        let split = pulse.Sim { app: Show.with(5000, 9, .Records), scene: pulse.Scene {}, tick: 0, paused: false, seed: .None }
+        let whole = pulse.Sim { app: Show.with(5000, 9, .Columns), scene: pulse.Scene {}, tick: 0, paused: false, seed: .None }
+        let probe = Show.with(5000, 9, .Records)
+        assert pulse.App.split(mut probe, "move").len() == 3 && probe.cloud.records.is_empty()
+        for _ in 0..20 {
+            split.step()
+            whole.step()
+        }
+        assert split.app.cloud.len() == 5000 && split.app.cloud.checksum() == whole.app.cloud.checksum()
+        assert split.app.cloud.checksum() != Cloud.seeded(5000, 9, .Records).checksum()
+    }
 }

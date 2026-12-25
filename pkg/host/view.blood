@@ -6,7 +6,7 @@ namespace pulse.host
 /// The time between two frames of the window: 60 a second.
 pub const FRAME_NS: u64 = 16_666_667
 
-fn Session.listen_visible<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+fn Session.listen_visible<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     let window = try { pulse.platform.Window.open("Pulse: ${s.o.game} (${s.o.name})", s.o.width, s.o.height)? } catch { pulse.platform.Error { message } => return fail_with("no window: $message") }
     let code = try { s.windowed(listener, uid, mut window)? } catch { pulse.gpu.Error { message, .. } => fail_with("no GPU for the window: $message") }
     window.close()
@@ -14,7 +14,7 @@ fn Session.listen_visible<A: std.Clone + pulse.App>(mut s: Session<A>, listener:
 }
 
 /// Opens the GPU for the window, serves and shows the session until it stops, and closes the GPU again.
-priv fn Session.windowed<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32, mut window: pulse.platform.Window) -> u8 needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { pulse.gpu.Error } {
+priv fn Session.windowed<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32, mut window: pulse.platform.Window) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { pulse.gpu.Error } {
     let (gpu, surface) = pulse.gpu.Gpu.open_window(window.source(), s.o.width, s.o.height, pulse.gpu.Options {})?
     let code = try { s.shown(listener, uid, mut window, gpu, mut surface)? } catch { pulse.gpu.Error { message, .. } => fail_with("cannot draw: $message") }
     surface.close()
@@ -22,7 +22,7 @@ priv fn Session.windowed<A: std.Clone + pulse.App>(mut s: Session<A>, listener: 
     code
 }
 
-priv fn Session.shown<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface) -> u8 needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { pulse.gpu.Error } {
+priv fn Session.shown<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(surface.format)
     renderer.upload(gpu, s.stage.sim.app.meshes(), s.stage.sim.app.textures())?
     let poller = try { std.sys.Poll.open()? } catch { std.sys.IoError { .. } => return 6 }

@@ -16,10 +16,10 @@ pub const SCHEMA_VERSION: u64 = pulse.host.SCHEMA_VERSION
 pub bundle Sys = { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random }
 
 pub fn main() -> u8 needs { Sys } {
-    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null } { run(std.os.args()) } }
+    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null, std.tasks.PoolTasks } { run(std.os.args()) } }
 }
 
-priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
+priv fn run(args: [str]) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, Sys } {
     if args.len() == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         if args.len() > 1 {
             let words: Vec<str> = []

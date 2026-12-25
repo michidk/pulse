@@ -30,47 +30,57 @@ impl App for Counter {
 }
 
 test "a tick runs every system once, in order" {
-    let s: Sim<Counter> = Sim.at(60)
-    assert s.tick == 60 && s.app.first == 60 && s.app.second == 60 && s.app.order_held
+    provide { std.tasks.PoolTasks } {
+        let s: Sim<Counter> = Sim.at(60)
+        assert s.tick == 60 && s.app.first == 60 && s.app.second == 60 && s.app.order_held
+    }
 }
 
 test "a timed tick runs the same systems, and says what each took" {
-    let (plain, timed): (Sim<Counter>, Sim<Counter>) = (Sim.new(), Sim.new())
-    timed.timed = true
-    for _ in 0..3 {
-        plain.step()
-        timed.step()
+    provide { std.tasks.PoolTasks } {
+        let (plain, timed): (Sim<Counter>, Sim<Counter>) = (Sim.new(), Sim.new())
+        timed.timed = true
+        for _ in 0..3 {
+            plain.step()
+            timed.step()
+        }
+        assert timed.app.first == plain.app.first && timed.app.second == plain.app.second && timed.app.order_held
+        assert timed.spent.len() == 2 && timed.allocated.len() == 2 && plain.spent.is_empty()
     }
-    assert timed.app.first == plain.app.first && timed.app.second == plain.app.second && timed.app.order_held
-    assert timed.spent.len() == 2 && timed.allocated.len() == 2 && plain.spent.is_empty()
 }
 
 test "paused, time stands still, and a single step still computes one tick" {
-    let s: Sim<Counter> = Sim.new()
-    s.advance()
-    s.paused = true
-    s.advance()
-    s.advance()
-    assert s.tick == 1 && s.app.first == 1
-    s.step()
-    assert s.tick == 2 && s.app.first == 2
-    s.paused = false
-    s.advance()
-    assert s.tick == 3
+    provide { std.tasks.PoolTasks } {
+        let s: Sim<Counter> = Sim.new()
+        s.advance()
+        s.paused = true
+        s.advance()
+        s.advance()
+        assert s.tick == 1 && s.app.first == 1
+        s.step()
+        assert s.tick == 2 && s.app.first == 2
+        s.paused = false
+        s.advance()
+        assert s.tick == 3
+    }
 }
 
 test "a reset goes back to tick 0 and stays paused if it was" {
-    let s: Sim<Counter> = Sim.at(10)
-    s.paused = true
-    s.reset()
-    assert s.tick == 0 && s.app.first == 0 && s.paused
+    provide { std.tasks.PoolTasks } {
+        let s: Sim<Counter> = Sim.at(10)
+        s.paused = true
+        s.reset()
+        assert s.tick == 0 && s.app.first == 0 && s.paused
+    }
 }
 
 test "input reaches the systems" {
-    let s: Sim<Counter> = Sim.new()
-    s.step(Input { orbit: math.Vec2.new(0.25, 0.0) })
-    s.step(Input { orbit: math.Vec2.new(0.25, 0.0) })
-    assert s.app.turned == 0.5
+    provide { std.tasks.PoolTasks } {
+        let s: Sim<Counter> = Sim.new()
+        s.step(Input { orbit: math.Vec2.new(0.25, 0.0) })
+        s.step(Input { orbit: math.Vec2.new(0.25, 0.0) })
+        assert s.app.turned == 0.5
+    }
 }
 
 test "an orbit camera keeps its distance and stops short of the poles" {
@@ -176,15 +186,17 @@ test "a scene is held by its ball, and a mirrored or two-sided part is drawn tha
 }
 
 test "a watched field names the system and tick that last changed it, and a reset starts it again" {
-    let s: Sim<Counter> = Sim.new()
-    s.watch("second")
-    s.watch("first")
-    s.watch("first")
-    assert s.watched.len() == 2 && s.watched[0].system.is_empty()
-    s.step()
-    s.step()
-    assert s.watched[0].system == "second" && s.watched[1].system == "first" && s.watched[1].tick == 2
-    assert s.watched[1].value.as_f64() == .Some(2.0) && s.app.order_held
-    s.reset()
-    assert s.watched[0].system.is_empty() && s.watched[0].value.as_f64() == .Some(0.0)
+    provide { std.tasks.PoolTasks } {
+        let s: Sim<Counter> = Sim.new()
+        s.watch("second")
+        s.watch("first")
+        s.watch("first")
+        assert s.watched.len() == 2 && s.watched[0].system.is_empty()
+        s.step()
+        s.step()
+        assert s.watched[0].system == "second" && s.watched[1].system == "first" && s.watched[1].tick == 2
+        assert s.watched[1].value.as_f64() == .Some(2.0) && s.app.order_held
+        s.reset()
+        assert s.watched[0].system.is_empty() && s.watched[0].value.as_f64() == .Some(0.0)
+    }
 }

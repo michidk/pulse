@@ -71,7 +71,7 @@ priv const WARMUP: u64 = 10
 priv fn timing(ns: Vec<u64>) -> pulse.host.Timing { pulse.host.timing(ns) }
 
 /// Runs one cloud for `WARMUP + frames` frames and appends each measured frame to `raw`.
-priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, instrumented: bool, frames: u64, mut raw: str) -> BenchRun needs { Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, instrumented: bool, frames: u64, mut raw: str) -> BenchRun needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(target.format)
     let sim: pulse.Sim<particles.Show> = pulse.Sim { app: particles.Show.with(count, seed, layout), scene: pulse.Scene {}, tick: 0, paused: false, timed: instrumented, spent: [], allocated: [] }
     renderer.upload(gpu, sim.app.meshes(), sim.app.textures())?
@@ -112,7 +112,7 @@ priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed
 
 priv fn ratio(timed: f64, plain: f64) -> f64 { if plain > 0.0 { timed / plain } else { 0.0 } }
 
-priv fn bench_all(counts: [u64], seed: u64, frames: u64, profiling: bool, mut out: Bench, mut raw: str) needs { Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn bench_all(counts: [u64], seed: u64, frames: u64, profiling: bool, mut out: Bench, mut raw: str) needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open()?
     defer gpu.close()
     let report = gpu.report()
@@ -143,7 +143,7 @@ priv fn bench_all(counts: [u64], seed: u64, frames: u64, profiling: bool, mut ou
 }
 
 /// Measures a cloud of each of `counts` particles in both layouts, and writes every frame's numbers to `dir`.
-pub fn bench(counts: [u64], seed: u64, frames: u64, dir: str, profiling: bool = false) -> Bench needs { Machine, std.sys.Fs, std.sys.Clock } {
+pub fn bench(counts: [u64], seed: u64, frames: u64, dir: str, profiling: bool = false) -> Bench needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
     let out = Bench {
         schema_version: SCHEMA_VERSION, command: "bench", ok: false, subject: "particles", seed, frames, warmup: WARMUP, width: 800, height: 600, adapter: .None, software: false, gpu_ms: .None,
         note: "", layouts_equal: false, overhead: [], runs: [], raw: .None, error: .None,

@@ -61,7 +61,7 @@ pub fn all_games(project: Option<str>) -> Vec<Game> needs { std.sys.Fs } {
 
 /// `pulse session host --game G --name N [--paused] [--seed N] [--width N] [--height N]`: what `session start` runs
 /// in the background. Not in the registry: no one types it.
-pub fn host_main(args: [str]) -> u8 needs { Machine, pulse.platform.System, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+pub fn host_main(args: [str]) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
     let o = try { pulse.host.host_options(args)? } catch { pulse.host.Invalid { message } => {
         std.sys.Stdio.eprintln("pulse session host: $message")
         return 2
