@@ -107,9 +107,12 @@ async function select(name) {
   try {
     const asset = ASSETS[name] ? await fetchBytes(ASSETS[name]) : undefined
     if (state.name !== name) return
-    state.demo = new Demo(state.engine, DEMOS.indexOf(name), asset)
-    state.renderer.upload(state.demo.assets())
-    await state.renderer.prepare(state.demo.frame(1))
+    const demo = new Demo(state.engine, DEMOS.indexOf(name), asset)
+    state.renderer.upload(demo.assets())
+    // Drawn only once its shaders are compiled; the frame loop runs while this waits.
+    await state.renderer.prepare(demo.frame(1))
+    if (state.name !== name) { demo.close(); return }
+    state.demo = demo
     state.failed = false
     show('')
   } catch (err) {
