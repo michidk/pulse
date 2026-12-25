@@ -23,9 +23,10 @@ runs:
       with:
         bun-version: 1.4.5
 
-    - name: Install just
-      shell: bash
-      run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends just
+    # Ubuntu's just is too old for --no-deps.
+    - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      with:
+        just-version: 1.59.0
 
     - name: Fetch dependencies
       shell: bash
