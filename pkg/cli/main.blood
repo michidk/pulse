@@ -109,7 +109,7 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
                 return 2
             } }
             let frames = p.integer("frames") ?? 0
-            let b = bench(counts, p.integer("seed") ?? 17, if frames == 0 { 120 } else { frames }, p.text("out") ?? "build/bench")
+            let b = bench(counts, p.integer("seed") ?? 17, if frames == 0 { 120 } else { frames }, p.text("out") ?? "build/bench", p.flag("profiling"))
             if b.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
             if json { print(std.json.encode(b)) } else if b.ok { print(b.text()) }
             if b.ok { 0 } else { 1 }

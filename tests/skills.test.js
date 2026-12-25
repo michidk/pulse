@@ -26,7 +26,7 @@ function shown(text) {
 }
 
 afterAll(() => {
-  run("for s in explore play extend dbg dbg-b probe delivered; do pulse session stop $s --json; done");
+  run("for s in explore play extend dbg dbg-b probe delivered base cand; do pulse session stop $s --json; done");
 });
 
 describe("the shipped skills", () => {
@@ -38,12 +38,13 @@ describe("the shipped skills", () => {
     expect(skills).toContain("pulse-extend");
     expect(skills).toContain("pulse-debug");
     expect(skills).toContain("pulse-test");
+    expect(skills).toContain("pulse-profile");
     const r = run("pulse skills check --json");
     expect(JSON.parse(r.out).result.problems).toEqual([]);
     expect(r.code).toBe(0);
   });
 
-  for (const name of ["pulse-explore", "pulse-play", "pulse-extend", "pulse-debug", "pulse-test"]) {
+  for (const name of ["pulse-explore", "pulse-play", "pulse-extend", "pulse-debug", "pulse-test", "pulse-profile"]) {
     test(`every command ${name} shows runs and succeeds`, () => {
       const dir = join(work, name);
       rmSync(dir, { recursive: true, force: true });
@@ -61,7 +62,7 @@ describe("the shipped skills", () => {
         const r = run(line, dir);
         expect([line, r.code, r.err]).toEqual([line, 0, ""]);
       }
-    });
+    }, 30000);
   }
 });
 

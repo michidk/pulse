@@ -127,6 +127,19 @@ every draw whose absence changes it is a hit, with its entity, mesh, shader, tex
 draw in front comes first; draws that blend over it follow. A pixel no draw makes is `background`. A picture that is
 wrong while the state is right is found this way: pick the wrong pixel, then inspect the entity it names.
 
+## Profiling
+
+`pulse profile --ticks N --warmup W --session S --out FILE.csv` runs the session's next W + N ticks with every system
+timed and draws each tick off screen with the real renderer; it needs the developer role and leaves the session paused.
+The reply gives p50, p95 and mean in milliseconds of `cpu.tick` (the whole tick, with the host's input and events),
+`cpu.physics`, each of `cpu.systems` (with its heap allocations per tick, from `std.perf.heap_allocs`), the render parts
+`extract`, `upload`, `submit` (CPU time to hand the pass over) and `wait` (the CPU waiting for the GPU), `render.gpu`
+(the pass by the GPU's own timestamps, `null` without timestamp queries), `draws`, `instances` and `frame` (tick to
+tick). `software: true` labels a CPU adapter, where `wait` and `gpu` are CPU time. The CSV has one row per measured
+tick. Timing is on only while `profile` runs: otherwise `pulse.Sim.step` tests one flag per tick. `pulse bench particles
+--profiling`, run from the root of the checkout, runs each cloud untimed and timed and reports the ratio as `overhead`.
+The `pulse-profile` skill is the workflow.
+
 ## Edits
 
 A game can offer edits: changes made to it directly, not by playing (`pulse.App.edits` lists them like actions, and
@@ -248,5 +261,5 @@ workspace.
 
 ## What is not built yet
 
-`pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: profiling, and a
-game's state beyond what it reports.
+`pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: a game's state
+beyond what it reports.

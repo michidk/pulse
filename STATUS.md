@@ -86,7 +86,9 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | CLI: visible entities and pixel pick | `just test-session` (`tests/pick.test.js`) | pass: capture names the entity of every crate it lists; the pixel in the middle of crate 1's bounds is an opaque cube drawn by an entity whose bounds cover it, and `inspect entity` gives the same name; a pixel of harbor's boat is the boat until `boat.place` moves it away; in the particles, the opaque cube comes first and the 10,000 additive particles over it second; a background pixel has no hits, and a pixel outside the picture is refused (2) |
 | CLI: scenario tests | `just test` (`pkg/host/scenario_tests.blood`), `just test-session` (`tests/scenario.test.js`) | pass: `scenarios/harbor-delivery.pulse` passes in 400 ticks with its goals met at ticks 342 and 360; a lower speed limit fails as `invariant` at tick 30, an order that cannot happen as `event_order` at tick 2, an earlier deadline as `deadline` at tick 300, and a turn of the rudder as `forbidden_event` (`boat.aground`) at tick 195, each with its line, exit 1 and a recording whose `repro` command replays it to that same tick; a kept session stays at the failing tick; an action that cannot be taken at its tick, or does not exist, is `setup` (exit 4), and a line that does not parse is `invalid` (exit 2); in a session of another game the scenario is refused (3) |
 | A game outside the engine | `just test` (`consumers/harbor`), `just test-session` (`tests/harbor.test.js`) | pass: harbor is found by its `pulse-game.json` and started by its own binary; its six actions come from the game with their checks (2) and reasons (4); a loaded crate's old reference is stale (3, "now generation 2") and the new one answers; a load retried with its request id runs once (one `cargo.loaded`); its menu is a UI tree whose buttons send `menu.choose`; an agent's loop sails to the east pier, waits for `boat.docked` and delivers; its schedule lists reads and writes |
-| CLI: the skills | `just test-session` (`tests/skills.test.js`) | pass: every `pulse` command shown in `pulse-explore`, `pulse-play`, `pulse-extend`, `pulse-debug` and `pulse-test` runs and succeeds in order; `pulse skills check` reports a command that does not parse and a wrong name; `pulse skills export` previews, applies, and keeps a file someone edited (exit 3) |
+| CLI: the skills | `just test-session` (`tests/skills.test.js`) | pass: every `pulse` command shown in `pulse-explore`, `pulse-play`, `pulse-extend`, `pulse-debug`, `pulse-test` and `pulse-profile` runs and succeeds in order; `pulse skills check` reports a command that does not parse and a wrong name; `pulse skills export` previews, applies, and keeps a file someone edited (exit 3) |
+| CLI: profiling | `just test-session` (`tests/profile.test.js`) | pass: 20 ticks of the particles after 3 of warmup report `preset`, `attract` and `move` with p50 ≤ p95, physics, the four render parts, 4 draws and 10,003 instances, and a CSV of 20 rows; a profiled crates session ends with the same digest as the same 12 ticks stepped without profiling; an observer is refused (4), one tick is refused (2), and neither moves the clock |
+| CLI: what profiling costs | `pulse bench particles --counts 1000,10000,100000 --seed 17 --profiling`, by hand on 2026-12-24 | pass: timed over untimed, columns, 120 frames: update p50 ×1.025, ×1.041, ×1.001 and frame p50 ×0.994, ×0.986, ×1.019 at 1,000, 10,000 and 100,000 particles; inside the noise of one run (update mean ×0.944, ×0.925, ×1.008); every run of a count ended with the same positions. llvmpipe, so this is CPU time |
 | Unit tests | `just test` | 56 of 56 pass (52 in `pkg` and `examples`, 4 in `consumers/harbor`) |
 | Acceptance checks | `just verify` | 43 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
@@ -95,18 +97,22 @@ The frames are in `docs/screenshots`; `just verify` keeps what it looked at in `
 
 ## Benchmark
 
-`just bench --counts 1000,10000,100000 --seed 17 --json`, on 2026-12-23: llvmpipe (LLVM 20.1.2, 256 bits), Mesa
-25.2.8, in the container on a VM with 8 shared virtual CPUs. 120 frames after 10 of warmup, 800 × 600 off screen.
-Milliseconds as p50 / p95.
+`pulse bench particles --counts 1000,10000,100000 --seed 17 --profiling`, on 2026-12-24: llvmpipe (LLVM 20.1.2, 256
+bits), Mesa 25.2.8, in the container on a VM with 8 shared virtual CPUs. 120 frames after 10 of warmup, 800 × 600 off
+screen. Update is one whole tick (`preset`, `attract`, `move`); "timed" runs it with every system timed, as
+`pulse profile` does. Milliseconds as p50 / p95.
 
 | Particles | Layout | Update | Extract | Upload | Submit | Wait | GPU pass | Frame |
 |---|---|---|---|---|---|---|---|---|
-| 1,000 | records | 0.006 / 0.018 | 0.017 / 0.045 | 0.024 / 0.050 | 0.071 / 0.143 | 2.482 / 3.667 | 2.297 / 3.424 | 2.608 / 3.893 |
-| 1,000 | columns | 0.004 / 0.006 | 0.018 / 0.044 | 0.026 / 0.049 | 0.071 / 0.127 | 2.503 / 3.317 | 2.311 / 2.958 | 2.648 / 3.478 |
-| 10,000 | records | 0.056 / 0.067 | 0.123 / 0.183 | 0.065 / 0.095 | 0.106 / 0.170 | 9.179 / 11.818 | 8.926 / 11.527 | 9.557 / 12.328 |
-| 10,000 | columns | 0.034 / 0.050 | 0.131 / 0.208 | 0.066 / 0.097 | 0.109 / 0.149 | 9.120 / 11.353 | 8.860 / 11.069 | 9.526 / 11.712 |
-| 100,000 | records | 0.554 / 0.641 | 1.132 / 1.510 | 0.292 / 0.350 | 0.118 / 0.161 | 60.923 / 73.574 | 60.284 / 72.954 | 62.695 / 75.471 |
-| 100,000 | columns | 0.255 / 0.340 | 1.237 / 1.955 | 0.289 / 0.355 | 0.124 / 0.180 | 60.048 / 70.920 | 59.531 / 70.335 | 61.928 / 72.865 |
+| 1,000 | records | 0.007 / 0.018 | 0.018 / 0.045 | 0.025 / 0.050 | 0.070 / 0.139 | 2.426 / 3.224 | 2.246 / 2.934 | 2.554 / 3.419 |
+| 1,000 | columns | 0.004 / 0.008 | 0.018 / 0.037 | 0.024 / 0.046 | 0.073 / 0.125 | 2.431 / 3.107 | 2.254 / 2.881 | 2.570 / 3.322 |
+| 1,000 | columns, timed | 0.004 / 0.006 | 0.017 / 0.040 | 0.023 / 0.044 | 0.066 / 0.114 | 2.428 / 2.876 | 2.242 / 2.666 | 2.554 / 3.081 |
+| 10,000 | records | 0.058 / 0.073 | 0.116 / 0.186 | 0.066 / 0.099 | 0.114 / 0.165 | 8.932 / 11.245 | 8.692 / 10.812 | 9.328 / 11.414 |
+| 10,000 | columns | 0.028 / 0.051 | 0.143 / 0.236 | 0.068 / 0.104 | 0.123 / 0.181 | 9.451 / 14.777 | 9.229 / 14.093 | 9.832 / 15.313 |
+| 10,000 | columns, timed | 0.030 / 0.042 | 0.124 / 0.201 | 0.067 / 0.090 | 0.117 / 0.157 | 9.297 / 11.087 | 9.058 / 10.595 | 9.690 / 11.461 |
+| 100,000 | records | 0.550 / 0.602 | 1.184 / 1.803 | 0.268 / 0.385 | 0.128 / 0.185 | 59.527 / 75.424 | 58.964 / 74.784 | 61.627 / 77.912 |
+| 100,000 | columns | 0.252 / 0.325 | 1.268 / 1.620 | 0.267 / 0.354 | 0.130 / 0.180 | 59.379 / 66.506 | 58.786 / 65.915 | 61.329 / 68.403 |
+| 100,000 | columns, timed | 0.252 / 0.327 | 1.272 / 2.030 | 0.272 / 0.346 | 0.127 / 0.174 | 60.487 / 72.141 | 59.881 / 71.523 | 62.499 / 74.345 |
 
 What these numbers are, and are not:
 
@@ -116,10 +122,11 @@ What these numbers are, and are not:
   clock (see the p95 of the columns row). Read ratios, not digits.
 - **`GPU pass` is the adapter's own clock** (timestamp queries at the start and the end of the pass). Here the
   adapter is a CPU, so it is CPU time too, a little less than `wait`. On a hardware GPU it would be time on the GPU.
-- **What holds on this machine:** the update is 1.6 to 2.2 times as fast in columns at 10,000 and 100,000 particles;
+- **What holds on this machine:** the update is about twice as fast in columns at 10,000 and 100,000 particles;
   extraction (the instance record of each particle written in place) costs two to five times the update and is about
   the same from either layout; upload and submission are small. Both layouts ended with the same checksum at every
-  count. Writing the records in place instead of pushing each float made extraction about 2.7 times as fast.
+  count, timed or not. Timing the systems costs nothing that one run can tell apart from noise. Writing the records
+  in place instead of pushing each float made extraction about 2.7 times as fast.
 - The raw numbers of every frame are in `build/bench/particles-seed17.csv` after a run; they are not in the repository.
 
 ## Not verified
@@ -156,8 +163,8 @@ What these numbers are, and are not:
   showed the page's fallback (the desktop screenshot and a message). Chrome compiles WGSL with Tint, not with naga as
   Deno and bgpu do, so a shader Tint refuses would only show there. Keys, dragging and the pointer were not tried.
 - **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
-- **CLI control, not built yet** (`pulse describe --json` lists these under `unsupported`): profiling with
-  instrumentation on and off; the profile skill.
+- **Local commands outside the checkout.** `pulse bench`, `capture`, `run` and `verify` read the examples' shaders by
+  paths from the root of the checkout, so they work only from there; sessions do not have this limit.
 - **Recordings over a minute long.** A session started with `--record` keeps the changes of 3600 ticks; after that a
   replay compares only the end. A recording of the crates holds the changes of every pose: 3.3 MB for 50 ticks.
 - **Replays across machines.** Every replay ran in the same container as its recording.

@@ -336,6 +336,13 @@ pub fn commands() -> Vec<CommandSpec> {
             effects: "the game's state", example: "pulse undo --session orbit --json", runs: .Session,
         },
         CommandSpec {
+            name: "profile", topic: "evidence", purpose: "Run the next ticks with every system timed and each one drawn off screen; say where the time went.",
+            args: [ArgSpec { name: "ticks", kind: .Integer, help: "measured ticks", default: .Some("120"), min: .Some(2.0), max: .Some(100000.0), unit: "ticks" }, count("warmup", "ticks run first and not measured", "10", 100000.0), text("out", "the CSV file for every measured tick (default NAME.profile.csv)")],
+            result: "from, to, cpu (tick, physics, systems, allocs_per_tick), render (extract, upload, submit, wait, gpu, draws, instances), frame, adapter, software, note, raw, digest",
+            errors: ["invalid", "unavailable"], role: .Developer, effects: "advances the clock by warmup + ticks and writes --out",
+            example: "pulse profile --ticks 60 --warmup 5 --session orbit --out build/orbit.profile.csv --json", runs: .Session,
+        },
+        CommandSpec {
             name: "record", topic: "evidence", purpose: "Write what the session did since tick 0 as a recording: the seed, the actions at their ticks, the state at tick 0, and the digest and changes of every tick when started with --record. Never moves time.",
             args: [ArgSpec { name: "out", help: "the JSON file to write", required: true }],
             result: "out, ticks, inputs, per_tick (how many ticks were kept), digest", errors: ["invalid", "unavailable"],
@@ -352,8 +359,8 @@ pub fn commands() -> Vec<CommandSpec> {
             result: "meshes, textures, nodes", errors: ["failed"], example: "pulse inspect scene --asset assets/demo.glb --json",
         },
         CommandSpec {
-            name: "bench", topic: "tooling", purpose: "Time the particle example in both memory layouts.",
-            args: [ArgSpec { name: "example", help: "only 'particles'", positional: true, required: true, choices: ["particles"] }, text("counts", "particle counts, with commas between them"), count("seed", "what the clouds are made from", "17", 1000000000.0), count("frames", "frames to time; 0 means 120", "0", 10000.0), text("out", "a directory for the results")],
+            name: "bench", topic: "tooling", purpose: "Time the particle example in both memory layouts; with --profiling, also what timing its systems costs.",
+            args: [ArgSpec { name: "example", help: "only 'particles'", positional: true, required: true, choices: ["particles"] }, text("counts", "particle counts, with commas between them"), count("seed", "what the clouds are made from", "17", 1000000000.0), count("frames", "frames to time; 0 means 120", "0", 10000.0), text("out", "a directory for the results"), flag("profiling", "also run the columns with every system timed, and say what that costs")],
             result: "runs", errors: ["failed"], effects: "writes results to --out", example: "pulse bench particles --counts 1000,10000 --json",
         },
         CommandSpec {

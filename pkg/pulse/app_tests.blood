@@ -28,6 +28,17 @@ test "a tick runs every system once, in order" {
     assert s.tick == 60 && s.app.first == 60 && s.app.second == 60 && s.app.order_held
 }
 
+test "a timed tick runs the same systems, and says what each took" {
+    let (plain, timed): (Sim<Counter>, Sim<Counter>) = (Sim.new(), Sim.new())
+    timed.timed = true
+    for _ in 0..3 {
+        plain.step()
+        timed.step()
+    }
+    assert timed.app.first == plain.app.first && timed.app.second == plain.app.second && timed.app.order_held
+    assert timed.spent.len() == 2 && timed.allocated.len() == 2 && plain.spent.is_empty()
+}
+
 test "paused, time stands still, and a single step still computes one tick" {
     let s: Sim<Counter> = Sim.new()
     s.advance()

@@ -5,6 +5,8 @@ namespace pulse.physics
 pub struct Stage<A> {
     pub sim: pulse.Sim<A>
     priv world: World
+    /// While the simulation is timed: what the physics step took in the last tick, in nanoseconds.
+    pub physics_ns: u64 = 0
 }
 
 /// An application at tick 0. Close it with [[Stage.close]].
@@ -16,7 +18,9 @@ pub fn Stage.new<A: pulse.App>(scene: pulse.Scene, seed: Option<u64> = .None) ->
 
 /// Computes one tick, even when paused: the bodies move first, then the systems run and see where they are.
 pub fn Stage.step<A: pulse.App>(mut s: Stage<A>, input: pulse.Input = pulse.Input {}, actions: Vec<pulse.Action> = []) needs { Engine } {
+    let started = if s.sim.timed { std.perf.now_ns() } else { 0 }
     s.world.step()
+    if s.sim.timed { s.physics_ns = std.perf.now_ns() - started }
     s.sim.step(input, s.world.poses(), actions)
 }
 

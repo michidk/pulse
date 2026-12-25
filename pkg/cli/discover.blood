@@ -12,8 +12,7 @@ priv fn strings(xs: [str]) -> std.json.Value {
 priv fn encoded<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.json.encode(x)) ?? std.json.Value.Null }
 
 /// What pulse does not do yet. `describe` says so rather than leaving an agent to find out.
-pub const UNSUPPORTED: [str; 2] = [
-    "profiling with instrumentation on and off",
+pub const UNSUPPORTED: [str; 1] = [
     "a game's state beyond what it reports through pulse.App.state: coverage says which parts are opaque",
 ]
 

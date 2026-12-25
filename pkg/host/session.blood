@@ -450,6 +450,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
             }
         }
         "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
+        "profile" => s.profile(p.integer("ticks") ?? 120, p.integer("warmup") ?? 10, p.text("out") ?? "${s.o.name}.profile.csv"),
         "record" => s.record_to(p.text("out") ?? ""),
         "pick" => s.pick(p.integer("x") ?? 0, p.integer("y") ?? 0),
         "test" => s.test(field(p.args, "scenario"), p.text("file") ?? "", p.text("out") ?? ""),

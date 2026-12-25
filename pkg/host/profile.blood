@@ -1,0 +1,169 @@
+/// `pulse profile`: runs a session's next ticks with its systems timed and draws each one off screen, so that an agent
+/// sees where a tick and a frame spend their time. Timing is on only during this command; a session that is not being
+/// profiled tests one flag per tick and does nothing else.
+namespace pulse.host
+
+/// The middle, the slow end and the average of one measured part, in milliseconds.
+@derive(Copy, std.Json) pub struct Timing { pub p50_ms: f64, pub p95_ms: f64, pub mean_ms: f64 }
+
+/// The value below which `q` percent of a sorted list lie, as milliseconds.
+priv fn percentile(sorted: [u64], q: u64) -> f64 { sorted[std.num.min(sorted.len() * q / 100, sorted.len() - 1)].to_f64() / 1_000_000.0 }
+
+/// p50, p95 and mean of nanosecond samples.
+pub fn timing(ns: Vec<u64>) -> Timing {
+    if ns.is_empty() { return Timing { p50_ms: 0.0, p95_ms: 0.0, mean_ms: 0.0 } }
+    let sorted = ns.clone()
+    sorted.sort()
+    let sum: u64 = 0
+    for n in sorted { sum += n }
+    Timing { p50_ms: percentile(sorted, 50), p95_ms: percentile(sorted, 95), mean_ms: sum.to_f64() / sorted.len().to_f64() / 1_000_000.0 }
+}
+
+priv fn timing_value(ns: Vec<u64>) -> std.json.Value { std.json.Value.parse(std.json.encode(timing(ns))) ?? std.json.Value.Null }
+
+/// Samples of one profile, one entry per measured tick.
+priv struct Samples {
+    tick: Vec<u64>
+    allocs: Vec<u64>
+    physics: Vec<u64>
+    /// One list per system, in the order of [[pulse.App.systems]].
+    systems: Vec<Vec<u64>>
+    system_allocs: Vec<Vec<u64>>
+    extract: Vec<u64>
+    upload: Vec<u64>
+    submit: Vec<u64>
+    wait: Vec<u64>
+    gpu: Vec<u64>
+    frame: Vec<u64>
+    draws: u64
+    instances: u64
+    adapter: Option<pulse.gpu.AdapterReport>
+    raw: str
+}
+
+/// Runs `warmup` ticks and then `ticks` measured ones, each one computed and then drawn.
+priv fn Session.measure<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64, warmup: u64, mut out: Samples) needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } {
+    let gpu = pulse.gpu.Gpu.open()?
+    defer gpu.close()
+    out.adapter = .Some(gpu.report())
+    let target = gpu.create_target(s.o.width, s.o.height)
+    let renderer = pulse.render.Renderer.new(target.format)
+    renderer.upload(gpu, s.stage.sim.app.meshes(), s.stage.sim.app.textures())?
+    let names = pulse.App.systems<A>()
+    for _ in names {
+        out.systems.push([])
+        out.system_allocs.push([])
+    }
+    let before = std.perf.now_ns()
+    for i in 0..warmup + ticks {
+        let (t0, a0) = (std.perf.now_ns(), std.perf.heap_allocs())
+        s.tick()
+        let (t1, a1) = (std.perf.now_ns(), std.perf.heap_allocs())
+        let frame = s.stage.sim.app.frame(s.aspect())
+        let t2 = std.perf.now_ns()
+        renderer.prepare(gpu, frame)?
+        let t3 = std.perf.now_ns()
+        let pass = gpu.begin(target, pulse.render.clear_of(frame), true)
+        renderer.record(mut pass)
+        pass.submit(gpu)
+        let t4 = std.perf.now_ns()
+        gpu.wait()?
+        let t5 = std.perf.now_ns()
+        let on_gpu = gpu.pass_ns()?
+        let interval = t0 - before
+        before = t0
+        if i < warmup { continue }
+        let (draws, instances) = (frame.draws.len(), 0u64)
+        for d in frame.draws { instances += if d.instances is .Some(batch) { batch.count.to_u64() } else { 1 } }
+        out.draws = draws
+        out.instances = instances
+        out.tick.push(t1 - t0)
+        out.allocs.push(a1 - a0)
+        out.physics.push(s.stage.physics_ns)
+        let row = "${s.stage.sim.tick},${t1 - t0},${a1 - a0},${s.stage.physics_ns}"
+        for k in 0..names.len() {
+            let (ns, allocs) = (s.stage.sim.spent[k], s.stage.sim.allocated[k])
+            out.systems[k].push(ns)
+            out.system_allocs[k].push(allocs)
+            row = "$row,$ns,$allocs"
+        }
+        for (list, ns) in [(0u64, t2 - t1), (1, t3 - t2), (2, t4 - t3), (3, t5 - t4)] {
+            match list { 0 => out.extract.push(ns), 1 => out.upload.push(ns), 2 => out.submit.push(ns), _ => out.wait.push(ns) }
+        }
+        // The first measured tick has no measured tick before it, so it has no interval.
+        if i > warmup { out.frame.push(interval) }
+        if on_gpu is .Some(ns) { out.gpu.push(ns) }
+        out.raw.push("$row,${t2 - t1},${t3 - t2},${t4 - t3},${t5 - t4},${if on_gpu is .Some(ns) { "$ns" } else { "" }}\n")
+    }
+    gpu.check()?
+}
+
+priv fn mean(xs: Vec<u64>) -> f64 {
+    if xs.is_empty() { return 0.0 }
+    let sum: u64 = 0
+    for x in xs { sum += x }
+    sum.to_f64() / xs.len().to_f64()
+}
+
+/// Profiles the next `warmup + ticks` ticks and writes every measured tick to `out` as CSV.
+fn Session.profile<A: std.Clone + pulse.App>(mut s: Session<A>, ticks: u64, warmup: u64, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+    let from = s.stage.sim.tick
+    if !s.stage.sim.paused {
+        s.stage.sim.paused = true
+        s.log("session.paused", std.json.Value.Null)
+    }
+    let names = pulse.App.systems<A>()
+    let header = "tick,tick_ns,tick_allocs,physics_ns"
+    for n in names { header = "$header,${n}_ns,${n}_allocs" }
+    let samples = Samples {
+        tick: [], allocs: [], physics: [], systems: [], system_allocs: [], extract: [], upload: [], submit: [], wait: [], gpu: [], frame: [], draws: 0, instances: 0,
+        adapter: .None, raw: "$header,extract_ns,upload_ns,submit_ns,wait_ns,gpu_ns\n",
+    }
+    s.stage.sim.timed = true
+    let measured = try { s.measure(ticks, warmup, mut samples)? }
+    s.stage.sim.timed = false
+    if measured is .Err(pulse.gpu.Error { message, .. }) { return refused("unavailable", "cannot draw: $message; ${s.stage.sim.tick - from} ticks ran", "pulse doctor") }
+    std.sys.Fs.write(out, std.bytes.of_str(samples.raw)) catch { std.sys.IoError { .. } => return refused("invalid", "cannot write $out") }
+    let software = if samples.adapter is .Some(a) { a.is_software() } else { false }
+    let systems: Vec<std.json.Value> = []
+    for k in 0..names.len() {
+        let t = timing(samples.systems[k])
+        let o = std.json.object()
+        o.push("name", text_of(names[k]))
+        o.push("p50_ms", std.json.Value.from_f64(t.p50_ms))
+        o.push("p95_ms", std.json.Value.from_f64(t.p95_ms))
+        o.push("mean_ms", std.json.Value.from_f64(t.mean_ms))
+        o.push("allocs_per_tick", std.json.Value.from_f64(mean(samples.system_allocs[k])))
+        systems.push(o.finish())
+    }
+    let cpu = std.json.object()
+    cpu.push("tick", timing_value(samples.tick))
+    cpu.push("physics", timing_value(samples.physics))
+    cpu.push("systems", pulse.list_of(move systems))
+    cpu.push("allocs_per_tick", std.json.Value.from_f64(mean(samples.allocs)))
+    let render = std.json.object()
+    render.push("extract", timing_value(samples.extract))
+    render.push("upload", timing_value(samples.upload))
+    render.push("submit", timing_value(samples.submit))
+    render.push("wait", timing_value(samples.wait))
+    render.push("gpu", if samples.gpu.is_empty() { std.json.Value.Null } else { timing_value(samples.gpu) })
+    render.push("draws", u(samples.draws))
+    render.push("instances", u(samples.instances))
+    let measured_on = if samples.gpu.is_empty() { "the adapter has no timestamp queries, so time on the GPU itself is not measured" } else { "render.gpu is the pass by the adapter's own clock" }
+    let o = std.json.object()
+    o.push("from", u(from))
+    o.push("to", u(s.stage.sim.tick))
+    o.push("ticks", u(ticks))
+    o.push("warmup", u(warmup))
+    o.push("width", u(s.o.width.to_u64()))
+    o.push("height", u(s.o.height.to_u64()))
+    o.push("adapter", std.json.Value.parse(std.json.encode(samples.adapter)) ?? std.json.Value.Null)
+    o.push("software", std.json.Value.Bool { value: software })
+    o.push("note", text_of(if software { "software rasterizer: render.wait and render.gpu are CPU time and say nothing about a graphics card; $measured_on" } else { "$measured_on; render.submit is CPU time to hand the pass over, render.wait how long the CPU then waited for the GPU" }))
+    o.push("cpu", cpu.finish())
+    o.push("render", render.finish())
+    o.push("frame", timing_value(samples.frame))
+    o.push("raw", text_of(out))
+    o.push("digest", text_of(digest(s.state())))
+    Outcome { result: o.finish(), evidence: [out.clone()] }
+}
