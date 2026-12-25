@@ -4,17 +4,21 @@
 
 <h1>P U L S E</h1>
 
-**The AI-native game engine.** Built in [Blood](https://github.com/anomalyco/blood).
+**The AI-native game engine.** A Vulkan-first 3D engine in [Blood](https://github.com/anomalyco/blood) that people and coding agents drive, inspect and test from the command line.
+
+[![Test](https://github.com/michidk/pulse/actions/workflows/test.yml/badge.svg)](https://github.com/michidk/pulse/actions/workflows/test.yml) [![Live demo](https://github.com/michidk/pulse/actions/workflows/pages.yml/badge.svg)](https://michidk.github.io/pulse/) [![Blood](https://img.shields.io/badge/Blood-0.0.19-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.19) [![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
 
 ### [▶ Play the live demo](https://michidk.github.io/pulse/)
 
 [Demos](#demos) · [Quick start](#quick-start) · [Drive it from the command line](#drive-it-from-the-command-line) · [Architecture](docs/architecture.md) · [Status](STATUS.md) · [Contributing](CONTRIBUTING.md)
 
-[![Test](https://github.com/michidk/pulse/actions/workflows/test.yml/badge.svg)](https://github.com/michidk/pulse/actions/workflows/test.yml) [![Live demo](https://github.com/michidk/pulse/actions/workflows/pages.yml/badge.svg)](https://michidk.github.io/pulse/) [![Blood](https://img.shields.io/badge/Blood-0.0.19-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.19) [![bgpu](https://img.shields.io/badge/bgpu-2132429-dc1f3a)](https://github.com/Joseluk/bgpu/tree/2132429858ed1240686f644073edb432190070f1) [![Vulkan](https://img.shields.io/badge/GPU-Vulkan-dc1f3a)](docs/architecture.md#decisions) [![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
-
 </div>
 
-Pulse is a Vulkan-first 3D game engine written in Blood, drawing through [bgpu](https://github.com/Joseluk/bgpu). It is built for coding agents as much as for people: every command runs without a display, prints one JSON object with `--json` and exits with a meaningful code, and a running game can be driven, inspected and checked from the command line.
+<br>
+
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
+
+Pulse draws through [bgpu](https://github.com/Joseluk/bgpu) on Vulkan. Every command runs without a display, prints one JSON object with `--json` and exits with a meaningful code, so a running game can be driven, inspected and checked by a script or an agent as easily as by a person.
 
 - **Headless first.** Software Vulkan and the validation layers come in the dev container: no GPU or display needed.
 - **Checked by pixels.** Every render check reads the frame back from Vulkan.
@@ -25,13 +29,15 @@ Pulse is a Vulkan-first 3D game engine written in Blood, drawing through [bgpu](
 Frames Pulse drew on Vulkan and read back. **[Run them in your browser](https://michidk.github.io/pulse/)**: the same examples compiled to WebAssembly and drawn with WebGPU, pixel for pixel these pictures.
 
 | [Triangle](examples/triangle) | [Cube](examples/cube) | [Scene](examples/scene) | [Particles](examples/particles) | [Crates](examples/crates) |
-|:-:|:-:|:-:|:-:|:-:|
-| <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner" width="150"> | <img src="docs/screenshots/cube.png" alt="A cube with a green, a blue and a cyan face" width="150"> | <img src="docs/screenshots/scene.png" alt="Textured crates and a four-colored sign on a checkered ground" width="150"> | <img src="docs/screenshots/particles.png" alt="A glowing disc of particles behind two dark pillars" width="150"> | <img src="docs/screenshots/crates.png" alt="A white ball breaking through a wall of orange crates" width="150"> |
+| :-: | :-: | :-: | :-: | :-: |
+| <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner" width="150"> | <img src="docs/screenshots/cube.png" alt="A cube with a green, a blue and a cyan face" width="150"> | <img src="docs/screenshots/scene.png" alt="Textured crates and a four-colored sign on a checkered ground" width="150"> | <img src="docs/screenshots/particles.png" alt="A disc of warm and cool dots of light behind two dark pillars" width="150"> | <img src="docs/screenshots/crates.png" alt="A white ball breaking through a wall of orange crates" width="150"> |
 | One draw | Mesh, camera, depth | glTF scene | 10k instanced particles | Rapier physics |
 
 `just run cube` opens one in a window: the arrows turn the camera, Space pauses, `N` steps a tick, `R` resets, Escape quits.
 
-Pulse does not draw a 2D user interface yet. Menus, toolbars and what a walker carries exist as data a game reports (`pulse inspect ui`, `pulse ui click`, `pulse inspect state`), not on screen. The [Inventory](examples/inventory) example, two walkers for two local players, is left off the web page for that reason: the keyboard walks only the red one (`just run inventory`), and player 2 drives the blue one from the command line with `pulse input walker.move --args '{"dx":1,"dz":0}' --role player --player 2 --session S`.
+Pulse draws no 2D user interface yet: menus, toolbars and inventories exist as data a game reports (`pulse inspect ui`, `pulse ui click`), not on screen. That is why the two-player [Inventory](examples/inventory) example is not on the web page. `just run inventory` walks player 1 with the arrows; player 2 moves from the command line with `pulse input walker.move --args '{"dx":1,"dz":0}' --role player --player 2 --session S`.
+
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
 
 ## Quick start
 
@@ -45,7 +51,7 @@ just capture triangle --out triangle.png
 just verify                        # the acceptance checks
 ```
 
-`just --list` shows every recipe. `pulse COMMAND --help` explains a command and `--schema` gives its arguments as JSON. Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
+`just capture` writes `triangle.png` and prints one JSON object with `"ok":true`; `just verify` prints one `pass` line per check and ends with `ok`. `just --list` shows every recipe. `pulse COMMAND --help` explains a command and `--schema` gives its arguments as JSON. Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
 
 ## Drive it from the command line
 
@@ -69,6 +75,8 @@ Clone https://github.com/michidk/pulse with its submodules, read AGENTS.md and r
 `pulse onboard --apply` adds the skills and an AGENTS.md block.
 ```
 
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
+
 ## Development
 
 ```sh
@@ -78,3 +86,7 @@ just all     # everything a change must pass
 ```
 
 The code is a Blood workspace: engine packages in [`pkg/`](pkg), demos in [`examples/`](examples), the web build in [`web/`](web) and [`site/`](site). [docs/architecture.md](docs/architecture.md) explains the layers, [STATUS.md](STATUS.md) lists every check with its command (and the [benchmark](STATUS.md#benchmark)), [docs/acceptance.md](docs/acceptance.md) reports the final acceptance, [CONTRIBUTING.md](CONTRIBUTING.md) has starter tasks, and [AGENTS.md](AGENTS.md) is the short version for coding agents.
+
+## License
+
+MIT, see [LICENSE](LICENSE). bgpu, Rapier and the other third-party code keep their own licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
