@@ -18,8 +18,8 @@ Blood's own guide ships with the compiler: `tools/bl blood guide`, and `blood gu
 - Put tests in `foo_tests.blood` beside `foo.blood`. A test that needs a Vulkan driver says so in its doc comment.
 - A render check reads pixels back from the GPU. A simulated trace or a CPU-drawn image does not count.
 - Do not loosen an acceptance test to make a change pass. If the test is wrong, change it in its own commit and say why.
-- Do not edit `third_party/bgpu`. To move the pin, update the submodule, rerun everything in STATUS.md and record the
-  new revision there and in `THIRD-PARTY-NOTICES.md`.
+- Do not edit `third_party/bgpu`. To move the pin, update the submodule, run `just all` and record the new revision in
+  `THIRD-PARTY-NOTICES.md`.
 - Commit messages follow Conventional Commits.
 
 ## Commands, skills and games
@@ -32,8 +32,7 @@ Blood's own guide ships with the compiler: `tools/bl blood guide`, and `blood gu
   add the name there. `pulse skills check` checks the front matter.
 - A new game action needs no change to the CLI, the skills or the test runner: declare it in `pulse.App.actions`.
   `consumers/harbor` and the `pulse-extend` skill show how.
-- When a change is about speed, measure it with the `pulse-profile` skill and put the numbers, with the machine, in
-  STATUS.md. Change STATUS.md whenever a check is added or changes.
+- When a change is about speed, measure it with the `pulse-profile` skill and give the numbers, with the machine.
 
 ## Regression tasks to start with
 

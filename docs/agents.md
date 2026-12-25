@@ -336,6 +336,6 @@ updates what is still as pulse wrote it. Nothing outside the project is touched.
 
 ## What is not built yet
 
-`pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: a game's state
+`pulse describe --json` lists it under `unsupported`: a game's state
 beyond what it reports, and drawing a 2D user interface (UI bounds are the game's layout; a capture does not show
 the menu).

@@ -1,7 +1,7 @@
 # Pulse
 
-A cross-platform 3D game engine in Blood, drawing through bgpu. Read `STATUS.md` for what works today and
-`docs/architecture.md` for the package layout and its rules.
+A cross-platform 3D game engine in Blood, drawing through bgpu. Read `docs/architecture.md` for the package layout
+and its rules.
 
 ## Commands
 
@@ -87,7 +87,6 @@ result per call with `--json`, no network and no model.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.
 - A render check must read real pixels back from Vulkan. Do not weaken an acceptance test to get a change through.
 - Docker's storage here is small: do not pull extra images, and keep build output in `build/`. Run one build at a time: a release build of bgpu needs several GiB.
-- Update `STATUS.md` when a check starts or stops passing, with the command that shows it.
 
 ## Blood
 
