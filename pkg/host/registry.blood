@@ -380,8 +380,8 @@ pub fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             name: "run", topic: "tooling", purpose: "Show an example in a window (needs a display).",
-            args: [demo_arg(), ArgSpec { name: "width", kind: .Integer, help: "the window's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, ArgSpec { name: "height", kind: .Integer, help: "the window's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, count("frames", "stop after this many frames; 0 runs until closed", "0", 100000000.0), text("asset", "a GLB file in place of the example's"), flag("validation", "turn on the validation layers")],
-            result: "frames, ticks, resizes", errors: ["failed"], effects: "opens a window", example: "pulse run cube --frames 30 --json",
+            args: [demo_arg(), ArgSpec { name: "width", kind: .Integer, help: "the window's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, ArgSpec { name: "height", kind: .Integer, help: "the window's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, count("frames", "stop after this many frames; 0 runs until closed", "0", 100000000.0), text("asset", "a GLB file in place of the example's"), flag("validation", "turn on the validation layers"), text("attach", "also make it a session of this name that pulse commands attach to, as session start --visible does; it ends when the window is closed")],
+            result: "frames, ticks, resizes; with --attach, the session start reply", errors: ["failed", "conflict", "unavailable"], effects: "opens a window", example: "pulse run cube --frames 30 --json",
         },
         CommandSpec {
             name: "inspect scene", topic: "tooling", purpose: "Say what a GLB file holds once Pulse has read it.",

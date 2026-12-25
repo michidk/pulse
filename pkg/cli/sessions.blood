@@ -343,6 +343,19 @@ pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs
     finish(start_host(h), p.flag("json"))
 }
 
+/// `pulse run EXAMPLE --attach NAME`: the example in a window that is also a session named NAME, so `pulse` commands
+/// attach to the game a person is playing, as it is, and leave it running when they are done. Stays until the window
+/// is closed, like `pulse run`.
+pub fn run_attached(example: str, name: str, width: u64, height: u64, json: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let code = finish(start_host(Hosted { game: example.clone(), name: name.clone(), paused: false, record: false, seed: .None, width, height, project: .None, visible: true }), json)
+    if code != 0 { return code }
+    loop {
+        std.sys.Clock.sleep(std.time.millis(250))
+        let ping = try pulse.host.call(name, "{\"op\":\"session status\",\"args\":{}}")
+        if ping is .Err(_) { return 0 }
+    }
+}
+
 /// What a session host is started with.
 priv struct Hosted {
     game: str

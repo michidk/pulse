@@ -58,6 +58,10 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   60 frames a second (`session status` counts `frames_shown`), and feeds the window's keys, mouse, wheel and gamepad
   into the session like `pulse event`. The session still owns the clock: Space, N and R do not pause, step or reset
   it. Closing the window stops the session (`session.stopped`, "the window was closed"). It needs a display.
+  `pulse run cube --attach dev` is the same thing started as a developer starts a game: it stays in the foreground
+  until the window is closed (or the session is stopped), and meanwhile `pulse ... --session dev` attaches to the game
+  as it is being played, without restarting or resetting it. A plain `pulse run` opens no session; a game outside the
+  engine is started with `session start --visible`.
 - **State.** `inspect state` gives the clock, the seed, what the frame shows (camera, light, every draw, and the
   entity a draw draws), where the physics engine has each body, what the game reports through `pulse.App.state`,
   and its entities under `entities.e<index>`. The `coverage` part says where

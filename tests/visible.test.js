@@ -25,6 +25,7 @@ function pulse(...args) {
 
 afterAll(() => {
   pulse("session", "stop", name);
+  pulse("session", "stop", `${name}-run`);
   if (!native) Bun.spawnSync(["docker", "exec", container, "pkill", "-f", `Xvfb ${display}`]);
 });
 
@@ -46,4 +47,20 @@ describe.skipIf(!display)("a visible session", () => {
     await Bun.sleep(300);
     expect(pulse("session", "status", "--session", name).code).toBe(4);
   });
+
+  test("pulse run --attach is a normal run that pulse commands attach to, and ends when its session ends", async () => {
+    const run = Bun.spawn([pulseBin, "run", "cube", "--attach", `${name}-run`, "--json"], { cwd: root, stdout: "pipe", stderr: "pipe", env });
+    let status;
+    for (let i = 0; i < 40 && status?.code !== 0; i++) {
+      await Bun.sleep(250);
+      status = pulse("session", "status", "--session", `${name}-run`);
+    }
+    expect(status.json.result).toMatchObject({ visible: true, paused: false });
+    const before = pulse("inspect", "state", "--session", `${name}-run`).json.tick;
+    await Bun.sleep(300);
+    expect(pulse("inspect", "state", "--session", `${name}-run`).json.tick).toBeGreaterThan(before);
+    expect(pulse("session", "stop", `${name}-run`).code).toBe(0);
+    expect(await run.exited).toBe(0);
+    expect(JSON.parse((await new Response(run.stdout).text()).trim()).command).toBe("session start");
+  }, 30000);
 });

@@ -93,6 +93,13 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
             if c.ok { 0 } else { 1 }
         }
         "run" => {
+            if p.text("attach") is .Some(name) {
+                if p.text("asset").is_some() || (p.integer("frames") ?? 0) != 0 || p.flag("validation") {
+                    std.sys.Stdio.eprintln("pulse: --attach runs the example as a session, which takes no --asset, --frames or --validation")
+                    return 2
+                }
+                return run_attached(p.text("example") ?? "", name, p.integer("width") ?? 800, p.integer("height") ?? 600, json)
+            }
             let r = run_demo(p.text("example") ?? "", RunOptions { width: (p.integer("width") ?? 800).to_u32(), height: (p.integer("height") ?? 600).to_u32(), frames: p.integer("frames") ?? 0, validation: p.flag("validation") }, p.text("asset"))
             if r.error is .Some(e) { std.sys.Stdio.eprintln("pulse: $e") }
             if json { print(std.json.encode(r)) }

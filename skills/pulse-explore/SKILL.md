@@ -46,6 +46,8 @@ pulse inspect state --session explore --out artifacts/explore-state.json --json
 
 - A game of your own starts the same way by its name; add `--project DIR` when its `pulse-game.json` is not in the
   current directory (the skills show `--project consumers/harbor`, the game in the Pulse repository).
+- A person may already be playing: `pulse session list --json` shows sessions that answer, including a game started
+  with `pulse run EXAMPLE --attach NAME`. Attach with `--session NAME` instead of starting another; it keeps its state.
 - In a session, each action also says whether it is `available` now, and the `reason` when it is not.
 - `describe state` gives the coverage (which parts of the state come from the engine, which from the game, which
   are opaque) and the order the game's systems run in each tick.
