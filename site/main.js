@@ -1,28 +1,34 @@
-// The demo page: tabs for the five examples, the same keys as `pulse run`, and dragging to turn the camera.
+// The examples page: a list of the five examples, the same keys as `pulse run`, and dragging to turn the camera.
 import { ASSETS, DEMOS, Demo, loadEngine, trapOf } from './engine.js'
 import { Renderer, openGpu } from './render.js'
 
+const ORBIT_KEYS = 'Drag or <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> to orbit the camera'
 const INFO = {
   triangle: {
-    title: 'Triangle', summary: 'One draw; the shader makes the three corners from the vertex index.',
-    keys: 'Nothing to steer: it is the smallest thing the engine can draw.',
+    title: 'Triangle', tag: 'One draw call',
+    summary: 'A single draw with no vertex buffer. The vertex shader derives the three corners from the vertex index.',
+    keys: '',
   },
   cube: {
-    title: 'Rotating cube', summary: 'A mesh, a camera and a depth test. It turns by a fixed step each tick, so tick 60 looks the same everywhere.',
-    keys: '<kbd>Space</kbd> pauses, <kbd>N</kbd> steps one tick, <kbd>R</kbd> resets.',
+    title: 'Rotating cube', tag: 'Mesh, camera, depth',
+    summary: 'An indexed mesh, a perspective camera and a depth test. The cube turns a fixed angle per tick, so a given tick looks the same on every machine.',
+    keys: '',
   },
   scene: {
-    title: 'glTF scene', summary: 'A GLB file read by Pulse\'s own glTF reader: a tree of nodes, shared meshes, a checker texture and one far light.',
-    keys: 'Drag or use the arrow keys to turn the camera; <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> turn the light.',
+    title: 'glTF scene', tag: 'GLB, texture, light',
+    summary: 'A GLB file loaded by Pulse\'s own glTF reader: a node hierarchy, shared meshes, a checker texture and a directional light.',
+    keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> to move the light`,
   },
   particles: {
-    title: 'Particles', summary: 'Particles simulated on the CPU (here, in WebAssembly), drawn in one instanced call and added as light. The pointer pulls them.',
-    keys: 'Move the pointer over the picture to pull them; <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> choose 1,000, 10,000 or 100,000.',
-    choices: ['1,000', '10,000', '100,000'],
+    title: 'Particles', tag: 'Instanced, additive',
+    summary: 'Particles simulated on the CPU in WebAssembly and drawn in one instanced, additive draw. The pointer attracts them.',
+    keys: 'Point at the picture to attract them · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> for 1k, 10k or 100k particles',
+    choices: ['1k', '10k', '100k'],
   },
   crates: {
-    title: 'Crates', summary: 'Rigid bodies stepped by Rapier, which runs here as a second WebAssembly module: a ball thrown at a wall of 20 crates.',
-    keys: 'Drag or use the arrow keys to turn the camera; <kbd>R</kbd> throws the ball again.',
+    title: 'Crates', tag: 'Rapier physics',
+    summary: 'Rigid bodies simulated by Rapier, which runs as a second WebAssembly module. A ball knocks down a wall of 20 crates.',
+    keys: `${ORBIT_KEYS} · <kbd>R</kbd> to throw again`,
   },
 }
 
@@ -62,23 +68,23 @@ function setPaused(paused) {
   $('pause').setAttribute('aria-pressed', String(paused))
 }
 
-function renderTabs() {
-  const tabs = document.querySelector('.tabs')
-  for (const name of DEMOS) {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.role = 'tab'
-    b.textContent = INFO[name].title
-    b.dataset.demo = name
-    b.addEventListener('click', () => select(name))
-    tabs.append(b)
-  }
+function renderList() {
+  $('list').replaceChildren(...DEMOS.map((name) => {
+    const li = document.createElement('li')
+    li.innerHTML = `<a href="#${name}" data-demo="${name}"><img src="screenshots/${name}.png" alt="" width="72" height="54">
+      <span><b>${INFO[name].title}</b><small>${INFO[name].tag}</small></span></a>`
+    return li
+  }))
 }
 
 async function select(name) {
   if (state.name === name && state.demo) return
   history.replaceState(null, '', `#${name}`)
-  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.demo === name))
+  for (const a of document.querySelectorAll('.list a')) {
+    if (a.dataset.demo === name) a.setAttribute('aria-current', 'page')
+    else a.removeAttribute('aria-current')
+  }
+  notice.querySelector('.fallback')?.setAttribute('src', `screenshots/${name}.png`)
   const info = INFO[name]
   $('title').textContent = info.title
   $('summary').textContent = info.summary
@@ -141,11 +147,42 @@ function resize() {
   if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h]
 }
 
+// FPS and CPU time per frame, averaged over half a second; the graph shows the time between the last 60 frames.
+const stats = { since: 0, frames: 0, cpu: 0, gaps: [], last: 0 }
+const GRAPH_MS = 50
+
+function measure(now, cpu, draws, tick) {
+  if (stats.last) stats.gaps.push(now - stats.last)
+  if (stats.gaps.length > 60) stats.gaps.shift()
+  stats.last = now
+  stats.frames++
+  stats.cpu += cpu
+  $('tick').textContent = tick
+  if (now - stats.since >= 500) {
+    if (stats.since) {
+      $('fps').textContent = Math.round(stats.frames * 1000 / (now - stats.since))
+      $('cpu').textContent = `${(stats.cpu / stats.frames).toFixed(1)} ms`
+      $('draws').textContent = draws
+    }
+    Object.assign(stats, { since: now, frames: 0, cpu: 0 })
+  }
+  const g = $('graph').getContext('2d'), { width: w, height: h } = g.canvas, bar = w / 60
+  g.clearRect(0, 0, w, h)
+  stats.gaps.forEach((ms, i) => {
+    const tall = Math.min(ms / GRAPH_MS, 1) * h
+    g.fillStyle = ms > 20 ? '#dc1f3a' : '#6b7385'
+    g.fillRect(i * bar, h - tall, bar - 0.5, tall)
+  })
+  g.fillStyle = '#ffffff40'
+  g.fillRect(0, h - (1000 / 60 / GRAPH_MS) * h, w, 1)
+}
+
 function frame(now) {
   requestAnimationFrame(frame)
   const demo = state.demo
   if (!demo || state.failed) { state.last = now; return }
   try {
+    const began = performance.now()
     // Whole ticks of 1/60 s, as many as the clock is owed, so the speed does not follow the display's rate.
     state.owed = Math.min(state.owed + now - (state.last || now), TICK_MS * MAX_TICKS_PER_FRAME)
     state.last = now
@@ -156,8 +193,9 @@ function frame(now) {
       state.owed -= TICK_MS
     }
     resize()
-    state.renderer.draw(demo.frame(canvas.width / canvas.height))
-    $('tick').textContent = `tick ${demo.tick()}`
+    const picture = demo.frame(canvas.width / canvas.height)
+    state.renderer.draw(picture)
+    measure(now, performance.now() - began, picture.draws.length, demo.tick())
   } catch (err) {
     fail(err)
   }
@@ -208,18 +246,16 @@ function wireInput() {
 }
 
 async function start() {
-  renderTabs()
+  renderList()
   wireInput()
   const first = DEMOS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'scene'
+  window.addEventListener('hashchange', () => { if (DEMOS.includes(location.hash.slice(1))) select(location.hash.slice(1)) })
   await select(first)
   const device = await openGpu().catch(() => null)
   if (!device) {
-    show(`<img src="screenshots/${first}.png" alt="${escape(INFO[first].title)}, as the desktop build draws it">
-      <p>This browser has no WebGPU, so the demos cannot run here. They need a recent Chrome, Edge or Safari, or Firefox
-      with WebGPU turned on. Above is the same demo drawn by the desktop build.</p>`)
-    for (const b of document.querySelectorAll('.tabs button')) {
-      b.addEventListener('click', () => { notice.querySelector('img').src = `screenshots/${b.dataset.demo}.png` })
-    }
+    show(`<img class="fallback" src="screenshots/${first}.png" alt="The example as the desktop build draws it">
+      <p>This browser has no WebGPU, so the examples cannot run here; above is the desktop build's picture. WebGPU is in
+      current Chrome, Edge and Safari, and in Firefox when turned on.</p>`)
     return
   }
   device.lost.then((info) => { if (info.reason !== 'destroyed') fail(Error(`the GPU was lost: ${info.message}`)) })

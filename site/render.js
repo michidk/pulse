@@ -47,10 +47,13 @@ export class Renderer {
     this.canvas = canvas
     this.fetchText = fetchText
     this.context = canvas.getContext('webgpu')
-    // The picture is written in sRGB, as on the desktop: shaders work in linear light and the target encodes.
+    // The picture is written in sRGB, as on the desktop: shaders work in linear light and the target encodes. The
+    // target is a texture of our own, copied to the canvas byte for byte, because some browsers ignore an sRGB view
+    // of the canvas's texture and show the linear values, far too dark.
     const base = navigator.gpu.getPreferredCanvasFormat()
     this.format = `${base}-srgb`
-    this.context.configure({ device, format: base, viewFormats: [this.format], alphaMode: 'opaque' })
+    this.context.configure({ device, format: base, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' })
+    this.target = null
     this.shaders = new Map()
     this.pipelines = new Map()
     this.slots = new Map()
@@ -145,13 +148,17 @@ export class Renderer {
     const { width, height } = this.canvas
     if (!this.depth || this.depth.width !== width || this.depth.height !== height) {
       this.depth?.destroy()
+      this.target?.destroy()
       this.depth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT })
+      this.target = this.device.createTexture({
+        size: [width, height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      })
     }
     const encoder = this.device.createCommandEncoder()
     const [r, g, b, a] = frame.clear
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
-        view: this.context.getCurrentTexture().createView({ format: this.format }), loadOp: 'clear', storeOp: 'store', clearValue: { r, g, b, a },
+        view: this.target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r, g, b, a },
       }],
       depthStencilAttachment: { view: this.depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
     })
@@ -177,6 +184,7 @@ export class Renderer {
       }
     })
     pass.end()
+    encoder.copyTextureToTexture({ texture: this.target }, { texture: this.context.getCurrentTexture() }, [width, height])
     this.device.queue.submit([encoder.finish()])
   }
 }
