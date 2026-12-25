@@ -53,6 +53,16 @@ just verify                        # the acceptance checks
 
 `just capture` writes `triangle.png` and prints one JSON object with `"ok":true`; `just verify` prints one `pass` line per check and ends with `ok`. `just --list` shows every recipe. `pulse COMMAND --help` explains a command and `--schema` gives its arguments as JSON. Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
 
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Linux (X11, Wayland) | ✅ Vulkan |
+| Web | ✅ WebGPU ([live demo](https://michidk.github.io/pulse/)) |
+| Windows | To do: needs the newer bgpu (D3D12, Win32 windows), which needs Blood 0.0.22+ |
+| macOS | To do: needs the newer bgpu (Metal, macOS windows), which needs Blood 0.0.22+ |
+| Android, iOS | Blocked by bgpu: it has nothing for iOS or Android yet |
+
 ## Drive it from the command line
 
 A game runs in a named session and is driven by its own actions, one JSON result per call, with no network and no model in the loop. [docs/agents.md](docs/agents.md) is the reference; [`skills/`](skills) teaches an agent the workflow; [`consumers/harbor`](consumers/harbor) is a game outside the engine driven the same way.
