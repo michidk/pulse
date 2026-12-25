@@ -75,4 +75,4 @@ just test    # unit tests
 just all     # everything a change must pass
 ```
 
-The code is a Blood workspace: engine packages in [`pkg/`](pkg), demos in [`examples/`](examples), the web build in [`web/`](web) and [`site/`](site). [docs/architecture.md](docs/architecture.md) explains the layers, [STATUS.md](STATUS.md) lists every check with its command (and the [benchmark](STATUS.md#benchmark)), [CONTRIBUTING.md](CONTRIBUTING.md) has starter tasks, and [AGENTS.md](AGENTS.md) is the short version for coding agents.
+The code is a Blood workspace: engine packages in [`pkg/`](pkg), demos in [`examples/`](examples), the web build in [`web/`](web) and [`site/`](site). [docs/architecture.md](docs/architecture.md) explains the layers, [STATUS.md](STATUS.md) lists every check with its command (and the [benchmark](STATUS.md#benchmark)), [docs/acceptance.md](docs/acceptance.md) reports the final acceptance, [CONTRIBUTING.md](CONTRIBUTING.md) has starter tasks, and [AGENTS.md](AGENTS.md) is the short version for coding agents.

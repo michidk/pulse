@@ -32,7 +32,8 @@ pulse describe input --schema --json
 
 Each action has a namespaced `name`, `params` (kind, unit, min, max, default: a param without a default is
 required), an `example` that works, and `source`: `engine` actions exist in many games, `game` actions belong to
-that game alone. Never guess an action name or an argument key: take them from here.
+that game alone. Never guess an action name or an argument key: take them from here. `--game` knows only the
+examples built into pulse; a game of your own (one with a `pulse-game.json`) is described from a session, as below.
 
 ## 3. Look inside a running game
 
@@ -43,6 +44,8 @@ pulse describe state --session explore --json
 pulse inspect state --session explore --out artifacts/explore-state.json --json
 ```
 
+- A game of your own starts the same way by its name; add `--project DIR` when its `pulse-game.json` is not in the
+  current directory (the skills show `--project consumers/harbor`, the game in the Pulse repository).
 - In a session, each action also says whether it is `available` now, and the `reason` when it is not.
 - `describe state` gives the coverage (which parts of the state come from the engine, which from the game, which
   are opaque) and the order the game's systems run in each tick.
