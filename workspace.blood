@@ -8,5 +8,5 @@ Workspace {
         "third_party/bgpu/pkg/bgpu", "third_party/bgpu/pkg/bgpu-core", "third_party/bgpu/pkg/bgpu-hal", "third_party/bgpu/pkg/bgpu-types",
         "third_party/bgpu/pkg/bgpu-vk", "third_party/bgpu/pkg/bgpu-d3d12", "third_party/bgpu/pkg/bgpu-metal", "third_party/bgpu/pkg/bgpu-gl", "third_party/bgpu/pkg/bgpu-window", "third_party/bgpu/pkg/bnaga",
     ]
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
 }

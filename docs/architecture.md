@@ -86,7 +86,7 @@ control in `pulse verify`) without touching the example.
   Rendering reads a compact description extracted from that state, so a tick can be rendered exactly, without
   waiting for the clock.
 - **Shaders are files.** WGSL lives in `.wgsl` files beside the example, and a frame names them by path from the root of
-  the repository. Blood 0.0.22 has no way to embed a file, so `pulse` reads them at run time and must be started from
+  the repository. Blood 0.0.23 has no way to embed a file, so `pulse` reads them at run time and must be started from
   the root. Diagnostics name the file, line and column.
 - **Pulse declares the uniforms it writes.** `pulse.SHADER_PRELUDE` holds the structs `Object` and `Sprites`, which
   `pulse.object_bytes` and `pulse.sprite_bytes` fill, and goes after the text of every shader, on the desktop and on

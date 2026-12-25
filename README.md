@@ -6,7 +6,7 @@
 
 **The AI-native game engine.** A Vulkan-first 3D engine in [Blood](https://github.com/anomalyco/blood) that people and coding agents drive, inspect and test from the command line.
 
-[![Test](https://github.com/michidk/pulse/actions/workflows/test.yml/badge.svg)](https://github.com/michidk/pulse/actions/workflows/test.yml) [![Live demo](https://github.com/michidk/pulse/actions/workflows/pages.yml/badge.svg)](https://michidk.github.io/pulse/) [![Blood](https://img.shields.io/badge/Blood-0.0.22-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.22) [![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
+[![Test](https://github.com/michidk/pulse/actions/workflows/test.yml/badge.svg)](https://github.com/michidk/pulse/actions/workflows/test.yml) [![Live demo](https://github.com/michidk/pulse/actions/workflows/pages.yml/badge.svg)](https://michidk.github.io/pulse/) [![Blood](https://img.shields.io/badge/Blood-0.0.23-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.23) [![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
 
 ### [▶ Play the live demo](https://michidk.github.io/pulse/)
 
@@ -41,7 +41,7 @@ Pulse draws no 2D user interface yet: menus, toolbars and inventories exist as d
 
 ## Quick start
 
-You need Docker, [just](https://github.com/casey/just) and the [Blood 0.0.22](https://github.com/anomalyco/blood#get-started) toolchain. Everything runs in a container with Clang, the Vulkan loader, lavapipe and a virtual display.
+You need Docker, [just](https://github.com/casey/just) and the [Blood 0.0.23](https://github.com/anomalyco/blood#get-started) toolchain. Everything runs in a container with Clang, the Vulkan loader, lavapipe and a virtual display.
 
 ```sh
 git clone --recurse-submodules https://github.com/michidk/pulse && cd pulse

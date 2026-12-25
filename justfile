@@ -1,6 +1,6 @@
 # Pulse tooling. Every recipe but `assets` and `validate-assets` runs in the dev container (tools/bl), so no local
 # Clang, Vulkan driver or display is needed.
-# BLOOD_HOME names the Blood 0.0.22 toolchain directory (default: ../.blood).
+# BLOOD_HOME names the Blood 0.0.23 toolchain directory (default: ../.blood).
 
 bl := justfile_directory() / "tools/bl"
 pulse := "build/pulse"

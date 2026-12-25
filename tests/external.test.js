@@ -58,7 +58,7 @@ beforeAll(() => {
   for (const p of [...packages, ...bgpu, "LICENSE"]) cpSync(join(root, p), join(project, "third_party/pulse", p), { recursive: true });
   cpSync(join(root, "package.lock"), join(project, "package.lock"));
   const members = ["game", "host", ...[...packages, ...bgpu].map((p) => `third_party/pulse/${p}`)];
-  writeFileSync(join(project, "workspace.blood"), `Workspace {\n    members: [${members.map((m) => JSON.stringify(m)).join(", ")}]\n    toolchain: "0.0.22"\n}\n`);
+  writeFileSync(join(project, "workspace.blood"), `Workspace {\n    members: [${members.map((m) => JSON.stringify(m)).join(", ")}]\n    toolchain: "0.0.23"\n}\n`);
   mkdirSync(join(project, "scenarios"));
   writeFileSync(join(project, "scenarios/delivery.pulse"), readFileSync(join(root, "scenarios/harbor-delivery.pulse"), "utf8").replace("project ../consumers/harbor", "project .."));
   writeFileSync(join(project, "AGENTS.md"), "# Harbor\n\nOur own notes.\n");

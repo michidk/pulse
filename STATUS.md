@@ -19,10 +19,10 @@ Last verified 2026-12-24 in the `tools/docker` container on Linux x86-64, at the
 
 | What | Version |
 |---|---|
-| Blood | 0.0.22 (`#22a8a91f`, store vintage `#97d9c993`); binary sha256 `00ef5d447d5caaf6ee633e00cf645aeb4904c7fd9f0e381145721d99067bfc88` |
+| Blood | 0.0.23 (`#304e45c1`, store vintage `#ce5d0f30`); binary sha256 `94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654` |
 | bgpu | `7bcc2f3e5b127e0bac513595fb6d5782a4a56893`, submodule at `third_party/bgpu` |
 | Rapier | `rapier3d` 0.36.1 with `enhanced-determinism`, and its dependencies as pinned in `pkg/physics/native/Cargo.lock`; built with Rust 1.100.1 |
-| Blood `image` package | from Blood v0.0.22, pinned in `package.lock` |
+| Blood `image` package | from Blood v0.0.23, pinned in `package.lock` |
 | Container | `ubuntu:24.04` with clang-18, lld-18, libvulkan1, mesa-vulkan-drivers, vulkan-validationlayers, xvfb |
 | Vulkan driver | llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2), software |
 | Validation layer | `VK_LAYER_KHRONOS_validation` 1.3.275 |
@@ -190,7 +190,7 @@ What these numbers are, and are not:
 
 ## Known issues
 
-- Blood 0.0.22 cannot embed files, so `pulse` reads `.wgsl` files at run time and must be started from the root of
+- Blood 0.0.23 cannot embed files, so `pulse` reads `.wgsl` files at run time and must be started from the root of
   the repository.
 - `xvfb-run` hangs as the first process of a container; `tools/bl` passes `--init` for that reason.
 - Docker's own storage can be small. `tools/bl` keeps the container's `/tmp` on the mounted disk and drops the build
