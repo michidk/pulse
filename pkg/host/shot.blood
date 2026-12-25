@@ -66,15 +66,20 @@ pub fn Shot.at(s: Shot, x: u32, y: u32) -> [u8; 4] {
 pub fn Shot.write_png(s: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
     let encoded = try image.png_encode(image.Image { w: s.width, h: s.height, pixels: s.pixels.clone() })
     let .Ok(png) = encoded else { return .Some("cannot encode a ${s.width} x ${s.height} picture as PNG") }
-    if (try std.path.parent(path)) is .Ok(dir) { make_dirs(dir) }
+    if (try std.path.parent(path)) is .Ok(dir) { if make_dirs(dir) is .Some(why) { return .Some(why) } }
     std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => return .Some("cannot write $path") }
     .None
 }
 
-/// Makes a directory and those above it that are missing. One that cannot be made shows when the file is written.
-priv fn make_dirs(dir: str) needs { std.sys.Fs } {
-    if dir == "" || dir == "." || (try std.sys.Fs.list(dir)) is .Ok(_) { return }
-    if (try std.path.parent(dir)) is .Ok(up) { if up != dir { make_dirs(up) } }
-    std.sys.Fs.create_dir(dir) catch { std.sys.IoError { .. } => () }
+/// Makes a directory and those above it that are missing; says which one it could not make.
+priv fn make_dirs(dir: str) -> Option<str> needs { std.sys.Fs } {
+    if dir == "" || dir == "." || (try std.sys.Fs.list(dir)) is .Ok(_) { return .None }
+    if (try std.path.parent(dir)) is .Ok(up) { if up != dir { if make_dirs(up) is .Some(why) { return .Some(why) } } }
+    std.sys.Fs.create_dir(dir) catch { std.sys.IoError { .. } => {
+        // Another process may have made it meanwhile.
+        if (try std.sys.Fs.list(dir)) is .Ok(_) { return .None }
+        return .Some("cannot make the directory $dir")
+    } }
+    .None
 }
 
