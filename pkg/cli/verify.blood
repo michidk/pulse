@@ -321,7 +321,7 @@ priv fn verify_validation(demo: str, dir: str, mut v: Verify) needs { std.sys.Pr
 /// Shows an example in a window, resizes it on the way and closes it.
 priv fn verify_window(demo: str, mut v: Verify) needs { Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let name = "$demo.window"
-    if std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
+    if std.os.target() is std.os.Os.Linux && std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
         return v.skipped.push(Skipped { name, reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (just verify runs on a virtual one)" })
     }
     let r = run_demo(demo, RunOptions { frames: 20, resize_to: .Some((640, 480)) })

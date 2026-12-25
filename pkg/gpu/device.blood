@@ -14,19 +14,20 @@ pub linear struct Gpu {
 /// Two timestamps, the buffer they are resolved into and the one they are read from.
 @derive(Copy) priv struct PassClock { set: bgpu.QuerySet, resolved: bgpu.Buffer, staging: bgpu.Buffer }
 
-/// Opens the Vulkan adapter. Mistakes in later calls are kept for [[Gpu.check]] instead of stopping the program.
+/// Opens the adapter. Mistakes in later calls are kept for [[Gpu.check]] instead of stopping the program.
 pub fn Gpu.open(options: Options = Options {}) -> Gpu needs { Host } fails { Error } {
-    let instance = bgpu.Instance.new(instance_descriptor(options))
-    let adapter = try { instance.request_adapter(.{ backends: bgpu_types.Backends.VULKAN })? } catch { bgpu.Error { kind, message } => {
+    let backends = backends()
+    let instance = bgpu.Instance.new(instance_descriptor(options, backends))
+    let adapter = try { instance.request_adapter(.{ backends })? } catch { bgpu.Error { kind, message } => {
         instance.close()
         fail Error { kind: kind_of(kind), message }
     } }
-    Gpu.finish(move instance, move adapter)?
+    Gpu.finish(move instance, move adapter, backends)?
 }
 
 /// Checks the adapter and opens its device. Closes both if it cannot.
-fn Gpu.finish(move instance: bgpu.Instance, move adapter: bgpu.Adapter) -> Gpu needs { Host } fails { Error } {
-    let report = try { report_of(adapter.get_info())? } catch { e => {
+fn Gpu.finish(move instance: bgpu.Instance, move adapter: bgpu.Adapter, backends: u32) -> Gpu needs { Host } fails { Error } {
+    let report = try { report_of(adapter.get_info(), backends)? } catch { e => {
         adapter.close()
         instance.close()
         fail e

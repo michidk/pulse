@@ -19,14 +19,17 @@ pub linear struct Surface {
     pub configured: u32
 }
 
-/// Opens the Vulkan adapter that can show pictures in a window, and the surface to draw on.
+/// Opens the adapter that can show pictures in a window, and the surface to draw on.
 pub fn Gpu.open_window(source: SurfaceSource, width: u32, height: u32, options: Options = Options {}) -> (Gpu, Surface) needs { Host } fails { Error } {
-    let instance = bgpu.Instance.new(instance_descriptor(options))
+    let backends = backends()
+    // OpenGL on Linux can only show pictures in a window whose display the instance was made with.
+    let desc = instance_descriptor(options, backends)
+    let instance = bgpu.Instance.new(if source.handle.display is .Some(d) { desc.with_display_handle(d) } else { desc })
     let raw = try { instance.create_surface(source.handle)? } catch { bgpu.Error { kind, message } => {
         instance.close()
         fail Error { kind: kind_of(kind), message }
     } }
-    let adapter = try { instance.request_adapter(.{ backends: bgpu_types.Backends.VULKAN, compatible_surface: .Some(raw) })? } catch { bgpu.Error { kind, message } => {
+    let adapter = try { instance.request_adapter(.{ backends, compatible_surface: .Some(raw) })? } catch { bgpu.Error { kind, message } => {
         raw.close()
         instance.close()
         fail Error { kind: kind_of(kind), message }
@@ -35,13 +38,13 @@ pub fn Gpu.open_window(source: SurfaceSource, width: u32, height: u32, options: 
         raw.close()
         adapter.close()
         instance.close()
-        fail Error { kind: .Unavailable, message: "the Vulkan adapter cannot show pictures in this window" }
+        fail Error { kind: .Unavailable, message: "the adapter cannot show pictures in this window" }
     }
     // The surface may only take a format without sRGB encoding, but its pictures can be drawn on as if it had it, so
     // colors come out as they do off screen.
     let format = config.format.add_srgb_suffix()
     config.view_formats = [format]
-    let gpu = try { Gpu.finish(move instance, move adapter)? } catch { e => {
+    let gpu = try { Gpu.finish(move instance, move adapter, backends)? } catch { e => {
         raw.close()
         fail e
     } }

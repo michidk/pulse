@@ -1,0 +1,79 @@
+name: Windows and macOS
+
+# Builds pulse on Windows (Direct3D 12) and macOS (Metal) and runs the render checks there. The runners have no GPU:
+# Windows draws with WARP, Direct3D 12's software rasterizer, and macOS with the virtual Mac's paravirtual GPU. The
+# pictures the checks keep are uploaded, to look at.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.23
+  RUST_VERSION: 1.100.1
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            exe: build/pulse.exe
+            lib: pulse_physics.lib
+            blood_sha256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+          - os: macos-15
+            exe: build/pulse
+            lib: libpulse_physics.a
+            blood_sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      BLOOD_SHA256: ${{ matrix.blood_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Install Blood
+        run: sh third_party/bgpu/tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Build the physics library
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo "+$RUST_VERSION" build --release --locked --manifest-path pkg/physics/native/Cargo.toml
+          mkdir -p pkg/physics/native/lib
+          cp "pkg/physics/native/target/release/${{ matrix.lib }}" pkg/physics/native/lib/
+
+      - name: Fetch dependencies
+        run: blood pkg fetch
+
+      - name: Build pulse
+        run: blood build pulse.cli.main -o ${{ matrix.exe }} --release
+
+      - name: Doctor
+        run: ${{ matrix.exe }} doctor --json
+
+      - name: Render checks
+        run: ${{ matrix.exe }} verify --out build/verify
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: verify-${{ matrix.os }}
+          path: build/verify
+          if-no-files-found: ignore
+          retention-days: 14

@@ -181,7 +181,7 @@ priv fn pair(word: str, value: str) -> math.Vec2 fails { pulse.host.Invalid } {
     pub schema_version: u64
     pub command: str
     pub pulse_version: str
-    /// Whether a Vulkan adapter was found, which is all that drawing off screen needs.
+    /// Whether a GPU adapter was found, which is all that drawing off screen needs.
     pub ok: bool
     pub adapter: Option<pulse.gpu.AdapterReport>
     /// Why there is no adapter.
@@ -203,10 +203,10 @@ pub fn doctor() -> Doctor needs { Machine, std.sys.Env } {
 pub fn Doctor.text(d: Doctor) -> str {
     let out = "pulse ${d.pulse_version}\n"
     if d.adapter is .Some(a) {
-        out.push("vulkan   ok: ${a.name} (${a.device_type}), driver ${a.driver} ${a.driver_info}\n")
+        out.push("gpu      ok: ${a.name} (${a.device_type}) with ${a.backend}, driver ${a.driver} ${a.driver_info}\n")
         if a.is_software() { out.push("         software rasterizer: fine for checks, not for performance numbers\n") }
     }
-    if d.error is .Some(e) { out.push("vulkan   missing: $e\n") }
+    if d.error is .Some(e) { out.push("gpu      missing: $e\n") }
     out.push("x11      ${d.x11_display ?? "no display"}\n")
     out.push("wayland  ${d.wayland_display ?? "no display"}")
     out

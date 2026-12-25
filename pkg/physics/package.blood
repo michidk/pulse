@@ -9,5 +9,8 @@ Package {
     ffi: Ffi {
         symbols: ["pulse_physics_*"]
         linux: Link { libs: ["pulse_physics"], lib_dirs: ["native/lib"] }
+        macos: Link { libs: ["pulse_physics"], lib_dirs: ["native/lib"] }
+        // What Rust's standard library needs from Windows (`cargo rustc -- --print native-static-libs`).
+        windows: Link { libs: ["pulse_physics", "kernel32", "advapi32", "ntdll", "userenv", "ws2_32", "dbghelp", "bcrypt"], lib_dirs: ["native/lib"] }
     }
 }

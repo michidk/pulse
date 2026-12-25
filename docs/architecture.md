@@ -72,9 +72,9 @@ control in `pulse verify`) without touching the example.
 
 ## Decisions
 
-- **Vulkan only.** `pulse.gpu` asks bgpu for Vulkan adapters alone, ignoring `WGPU_BACKEND`, then checks that the
-  adapter it got reports Vulkan and refuses it otherwise. bgpu's HAL also contains Direct3D 12 code; it is compiled
-  as a dependency of bgpu and never selected.
+- **One backend per run.** `pulse.gpu` asks bgpu for the backends `WGPU_BACKEND` names (`vulkan`, `dx12`, `metal`,
+  `gl`), else for the system's own: Direct3D 12 on Windows, Metal on macOS, Vulkan elsewhere. It then checks that the
+  adapter it got is for one of those and refuses it otherwise, so a report always names the backend that drew.
 - **bgpu is a pinned submodule.** `third_party/bgpu` is the upstream repository at one revision, and `workspace.blood`
   lists the ten packages Pulse links as members. Nothing in it is edited.
 - **One draw path, two targets.** Off-screen and window rendering differ only in where the color target comes from

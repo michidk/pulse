@@ -89,7 +89,7 @@ pub fn commands() -> Vec<CommandSpec> {
             errors: ["invalid", "unavailable"], example: "pulse describe actions --game cube --json", runs: .Either,
         },
         CommandSpec {
-            name: "doctor", topic: "discovery", purpose: "Say whether this machine can draw: the Vulkan adapter, its driver and the displays.",
+            name: "doctor", topic: "discovery", purpose: "Say whether this machine can draw: the GPU adapter, its backend and driver, and the displays.",
             result: "ok, adapter, error, x11_display, wayland_display", errors: ["failed"], example: "pulse doctor --json",
         },
         CommandSpec {

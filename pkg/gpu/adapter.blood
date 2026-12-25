@@ -1,4 +1,5 @@
-/// `pulse.gpu`: Pulse's GPU adapter over bgpu. Vulkan is the only backend it accepts.
+/// `pulse.gpu`: Pulse's GPU adapter over bgpu. It draws with the backend `WGPU_BACKEND` names (`vulkan`, `dx12`, `metal` or
+/// `gl`), else with this system's own: Direct3D 12 on Windows, Metal on macOS, Vulkan elsewhere.
 ///
 /// Nothing in its public signatures is a bgpu or Vulkan type, so the packages above it do not depend on bgpu's API.
 namespace pulse.gpu
@@ -7,14 +8,14 @@ namespace pulse.gpu
 /// `provide { pulse.gpu.Driver, std.Log.Null } { .. }`.
 pub bundle Driver = { bgpu.Gpu }
 
-/// What a call into the GPU needs: the driver and somewhere to log.
-pub bundle Host = { Driver, std.Log }
+/// What a call into the GPU needs: the driver, somewhere to log, and `WGPU_BACKEND`.
+pub bundle Host = { Driver, std.Log, std.sys.Env }
 
 /// Why the GPU could not be used.
 @derive(Copy, Eq, Show) pub enum ErrorKind {
-    /// No Vulkan adapter on this machine: no loader, or no driver.
+    /// No adapter for the backend on this machine: no loader, or no driver.
     Unavailable,
-    /// An adapter was found, but it is not a Vulkan one.
+    /// An adapter was found, but for another backend than the one asked for.
     UnexpectedBackend,
     /// A call that breaks a rule of the GPU API.
     Validation,
@@ -30,14 +31,14 @@ pub bundle Host = { Driver, std.Log }
 
 /// How to open the GPU.
 @derive(Copy) pub struct Options {
-    /// Turns on bgpu's checks and asks for the Vulkan validation layers. For verification runs, not for timing.
+    /// Turns on bgpu's checks and asks for the backend's validation layers. For verification runs, not for timing.
     pub validation: bool = false
 }
 
 /// The adapter Pulse draws with, as evidence for reports.
 @derive(Eq, std.Json) pub struct AdapterReport {
     pub name: str
-    /// Always `"vulkan"`: any other adapter is refused before a report is made.
+    /// `"vulkan"`, `"dx12"`, `"metal"` or `"gl"`: one of those asked for, as any other adapter is refused.
     pub backend: str
     /// `"cpu"` for a software driver such as lavapipe, whose timings say nothing about hardware.
     pub device_type: str
@@ -50,25 +51,34 @@ pub bundle Host = { Driver, std.Log }
 /// Whether the adapter is a software rasterizer.
 pub fn AdapterReport.is_software(r: AdapterReport) -> bool { r.device_type == "cpu" }
 
-/// Finds the Vulkan adapter and reports it, without opening a device.
+/// Finds the adapter and reports it, without opening a device.
 pub fn probe(options: Options = Options {}) -> AdapterReport needs { Host } fails { Error } {
-    let instance = bgpu.Instance.new(instance_descriptor(options))
+    let backends = backends()
+    let instance = bgpu.Instance.new(instance_descriptor(options, backends))
     defer instance.close()
-    let adapter = try { instance.request_adapter(.{ backends: bgpu_types.Backends.VULKAN })? } catch { bgpu.Error { kind, message } => fail Error { kind: kind_of(kind), message } }
+    let adapter = try { instance.request_adapter(.{ backends })? } catch { bgpu.Error { kind, message } => fail Error { kind: kind_of(kind), message } }
     defer adapter.close()
-    report_of(adapter.get_info())?
+    report_of(adapter.get_info(), backends)?
 }
 
-/// Only Vulkan is asked for, whatever `WGPU_BACKEND` says.
-priv fn instance_descriptor(options: Options) -> bgpu_types.InstanceDescriptor {
+/// The backends to ask bgpu for, as its bits: those `WGPU_BACKEND` names, else this system's own.
+priv fn backends() -> u32 needs { std.sys.Env, std.Log } { bgpu_types.Backends.from_env() ?? bgpu_types.Backends.from_backend(native_backend()) }
+
+priv fn native_backend() -> bgpu_types.Backend {
+    if std.os.target() is std.os.Os.Windows { return .Dx12 }
+    if std.os.target() is std.os.Os.MacOs { return .Metal }
+    .Vulkan
+}
+
+priv fn instance_descriptor(options: Options, backends: u32) -> bgpu_types.InstanceDescriptor {
     let flags = if options.validation { bgpu_types.InstanceFlags.debugging() } else { bgpu_types.InstanceFlags.default() }
-    bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.VULKAN, flags }
+    bgpu_types.InstanceDescriptor { backends, flags }
 }
 
-/// The second check: what bgpu handed back must itself say it is Vulkan.
-priv fn report_of(info: bgpu_types.AdapterInfo) -> AdapterReport fails { Error } {
-    if !(info.backend is .Vulkan) {
-        fail Error { kind: .UnexpectedBackend, message: "Pulse draws with Vulkan only, and adapter '${info.name}' is ${info.backend.to_str()}" }
+/// The second check: what bgpu handed back must itself be for one of the backends asked for.
+priv fn report_of(info: bgpu_types.AdapterInfo, backends: u32) -> AdapterReport fails { Error } {
+    if bgpu_types.Backends.from_backend(info.backend) & backends == 0 {
+        fail Error { kind: .UnexpectedBackend, message: "Pulse asked for ${bgpu_types.Backends.text(backends)}, and adapter '${info.name}' is ${info.backend.to_str()}" }
     }
     let device_type = match info.device_type { .Other => "other", .IntegratedGpu => "integrated", .DiscreteGpu => "discrete", .VirtualGpu => "virtual", .Cpu => "cpu" }
     AdapterReport {

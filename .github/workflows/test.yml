@@ -65,6 +65,9 @@ jobs:
       - name: Render checks
         run: just verify
 
+      - name: Render checks on OpenGL
+        run: WGPU_BACKEND=gl just verify
+
       - name: Sessions, skills and the external game
         run: just test-session
 

@@ -23,7 +23,7 @@ Last verified 2026-12-24 in the `tools/docker` container on Linux x86-64, at the
 | bgpu | `7bcc2f3e5b127e0bac513595fb6d5782a4a56893`, submodule at `third_party/bgpu` |
 | Rapier | `rapier3d` 0.36.1 with `enhanced-determinism`, and its dependencies as pinned in `pkg/physics/native/Cargo.lock`; built with Rust 1.100.1 |
 | Blood `image` package | from Blood v0.0.23, pinned in `package.lock` |
-| Container | `ubuntu:24.04` with clang-18, lld-18, libvulkan1, mesa-vulkan-drivers, vulkan-validationlayers, xvfb |
+| Container | `ubuntu:24.04` with clang-18, lld-18, libvulkan1, mesa-vulkan-drivers, libegl1, libgl1-mesa-dri, vulkan-validationlayers, xvfb |
 | Vulkan driver | llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2), software |
 | Validation layer | `VK_LAYER_KHRONOS_validation` 1.3.275 |
 | Build flags | `blood build --release`, no others |
@@ -74,6 +74,7 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | Physics: the demo | `crates.pixels`, `crates.validation`, `crates.window` | pass: the ball moves crates by more than 0.3 m, the picture is the same twice, 22 draws for 22 bodies |
 | M3: mirrored and two-sided parts, a camera that frames any scene | `just test` (`pkg/pulse`, `pkg/gltf`) | pass |
 | M4: the pass is timed by the GPU's clock | `just test` (`pkg/gpu`), with validation on; `just bench` | pass: two timestamps in order, nothing reported by the validation layers |
+| Every check on OpenGL | `WGPU_BACKEND=gl just verify` (llvmpipe through EGL, Mesa 25.2.8) | pass: every check but the six `*.validation`, which are skipped because they read Vulkan's validation layer; the windows too, under Xvfb |
 | Web: every example runs in the page's modules | `just test-web` (Bun, no GPU) | pass: 7 of 7; all five examples on the page (every one but inventory) start, step 30 ticks, make frames that parse and reset; the crates move through the Rapier module the same way twice; a file that is not GLB is refused with the reader's message |
 | Web: the page draws what the desktop draws | `just verify-web` (Deno 2.9.10 WebGPU on llvmpipe) | pass: triangle (tick 0), cube (60), scene (0), particles (240, through bloom and tone mapping) and crates (45) each have 0 of 480,000 pixels unlike `pulse capture`; no validation error; the negative control (crates at tick 45 against tick 0) differs in 84,813 pixels |
 | Web: the byte layout | `just test` (`pkg/web`) | pass |

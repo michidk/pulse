@@ -1,27 +1,28 @@
 namespace pulse.gpu
 
-test "an adapter that is not Vulkan is refused" {
+test "an adapter for another backend than the one asked for is refused" {
     let dx12 = bgpu_types.AdapterInfo { name: "Some GPU", device_type: .DiscreteGpu, backend: .Dx12 }
-    let refused = try { report_of(dx12)?.backend.is_empty() } catch { Error { kind, .. } => kind == .UnexpectedBackend }
+    let refused = try { report_of(dx12, bgpu_types.Backends.VULKAN)?.backend.is_empty() } catch { Error { kind, .. } => kind == .UnexpectedBackend }
     assert refused
 }
 
 test "a Vulkan adapter is reported with its driver" {
     let info = bgpu_types.AdapterInfo { name: "llvmpipe", device_type: .Cpu, backend: .Vulkan, driver: "llvmpipe", driver_info: "Mesa" }
-    let r = report_of(info) catch { Error { .. } => return assert false }
+    let r = report_of(info, bgpu_types.Backends.VULKAN | bgpu_types.Backends.GL) catch { Error { .. } => return assert false }
     assert r.backend == "vulkan" && r.is_software() && r.driver == "llvmpipe"
 }
 
-test "only Vulkan is asked for, with checks on when validating" {
-    let d = instance_descriptor(Options { validation: true })
+test "Linux's own backend is Vulkan, with checks on when validating" {
+    assert native_backend() == .Vulkan
+    let d = instance_descriptor(Options { validation: true }, bgpu_types.Backends.VULKAN)
     assert d.backends == bgpu_types.Backends.VULKAN
     assert d.flags & bgpu_types.InstanceFlags.VALIDATION != 0
-    assert instance_descriptor(Options {}).flags & bgpu_types.InstanceFlags.VALIDATION == 0
+    assert instance_descriptor(Options {}, bgpu_types.Backends.VULKAN).flags & bgpu_types.InstanceFlags.VALIDATION == 0
 }
 
 /// Needs a Vulkan driver: run it inside `tools/bl`, where lavapipe is installed.
 test "this machine has a Vulkan adapter" {
-    provide { std.Unsafe } { provide { Driver, std.Log.Null } {
+    provide { std.Unsafe, std.sys.Host } { provide { Driver, std.Log.Null } {
         let r = probe() catch { Error { message, .. } => return std.test.fail_msg(message) }
         assert r.backend == "vulkan" && !r.name.is_empty()
     } }
@@ -36,7 +37,7 @@ test "an 800-pixel row is copied at 3,328 bytes and stripped to 3,200" {
 
 /// Needs a Vulkan driver with timestamp queries: run it inside `tools/bl`, where lavapipe has them.
 test "a timed pass is measured by the GPU's clock, with validation on" {
-    provide { std.Unsafe } { provide { Driver, std.Log.Null } {
+    provide { std.Unsafe, std.sys.Host } { provide { Driver, std.Log.Null } {
         let gpu = Gpu.open(Options { validation: true }) catch { Error { message, .. } => return std.test.fail_msg(message) }
         defer gpu.close()
         let target = gpu.create_target(64, 64)

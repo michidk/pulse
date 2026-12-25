@@ -55,13 +55,15 @@ just verify                        # the acceptance checks
 
 ## Platforms
 
-| Platform | Status |
-|---|---|
-| Linux (X11, Wayland) | ✅ Vulkan |
-| Web | ✅ WebGPU ([live demo](https://michidk.github.io/pulse/)) |
-| Windows | To do: needs the newer bgpu (D3D12, Win32 windows), which needs Blood 0.0.22+ |
-| macOS | To do: needs the newer bgpu (Metal, macOS windows), which needs Blood 0.0.22+ |
-| Android, iOS | Blocked by bgpu: it has nothing for iOS or Android yet |
+| Platform | Backend | Status |
+|---|---|---|
+| Linux (X11, Wayland) | Vulkan, or OpenGL with `WGPU_BACKEND=gl` | ✅ every check, on both |
+| Windows | Direct3D 12 | In progress: built and checked by the `Windows and macOS` workflow |
+| macOS | Metal | In progress: built and checked by the `Windows and macOS` workflow |
+| Web | WebGPU | ✅ [live demo](https://michidk.github.io/pulse/) |
+| Android, iOS | | Blocked by bgpu: it has nothing for iOS or Android yet |
+
+`WGPU_BACKEND` (`vulkan`, `dx12`, `metal`, `gl`) picks another backend where the system has it. Sessions (`pulse session`) need Unix sockets and `/proc`, so they run on Linux only for now.
 
 ## Drive it from the command line
 
