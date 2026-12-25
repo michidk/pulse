@@ -6,7 +6,7 @@
 
 const decoder = new TextDecoder()
 
-export const DEMOS = ['triangle', 'cube', 'scene', 'particles', 'crates']
+export const DEMOS = ['triangle', 'cube', 'scene', 'particles', 'crates', 'blocks']
 /// The GLB file an example reads, if it reads one.
 export const ASSETS = { scene: 'assets/demo.glb' }
 

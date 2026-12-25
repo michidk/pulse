@@ -136,6 +136,7 @@ priv fn static_specs(game: str) -> Option<Vec<pulse.ActionSpec>> {
         "particles" => particles.Show.actions(),
         "crates" => crates.Pile.actions(),
         "inventory" => inventory.Store.actions(),
+        "blocks" => blocks.World.actions(),
         _ => return .None,
     }
     .Some(specs)

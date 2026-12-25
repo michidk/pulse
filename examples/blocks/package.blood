@@ -1,0 +1,8 @@
+/// The voxel example: a small world of blocks to dig into and build on.
+Package {
+    name: "blocks"
+    src: "."
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
+    caps: []
+    test_caps: [.Scheduler]
+}

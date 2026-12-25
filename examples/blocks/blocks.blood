@@ -1,0 +1,367 @@
+/// A small world of blocks: hills of grass over dirt and stone, sandy hollows and a few trees. Point at a block and
+/// press 1 to dig it out or 2 to build on it; 3 drops sand, which falls until it lands; 4 to 9 choose what 2 builds.
+/// The arrow keys turn the camera and the wheel zooms. Agents dig and build with `block.break` and `block.place`.
+///
+/// The world is one draw: every block with an open face is an instance of a cube the shader makes. Falling sand is a
+/// system that runs on slabs of the world at once ([[pulse.App.split]]); what was dug and built goes out as events.
+namespace blocks
+
+pub const SHADER: str = "examples/blocks/blocks.wgsl"
+pub const SKY: pulse.Color = pulse.Color { r: 0.38, g: 0.62, b: 0.95 }
+
+/// Blocks along x, up and along z.
+pub const WIDTH: u64 = 32
+pub const HEIGHT: u64 = 16
+pub const DEPTH: u64 = 32
+pub const SEED: u64 = 7
+
+/// How many columns along x one part of the falling sand holds.
+pub const SLAB: u64 = 8
+
+pub const AIR: u8 = 0
+pub const GRASS: u8 = 1
+pub const DIRT: u8 = 2
+pub const STONE: u8 = 3
+pub const SAND: u8 = 4
+pub const WOOD: u8 = 5
+pub const LEAVES: u8 = 6
+
+pub const NAMES: [str; 7] = ["air", "grass", "dirt", "stone", "sand", "wood", "leaves"]
+
+/// The color of each kind, in linear light.
+priv const COLORS: [math.Vec3; 7] = [
+    math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, math.Vec3 { x: 0.16, y: 0.5, z: 0.08 }, math.Vec3 { x: 0.3, y: 0.16, z: 0.07 },
+    math.Vec3 { x: 0.3, y: 0.3, z: 0.32 }, math.Vec3 { x: 0.85, y: 0.72, z: 0.38 }, math.Vec3 { x: 0.24, y: 0.13, z: 0.05 },
+    math.Vec3 { x: 0.06, y: 0.3, z: 0.05 },
+]
+
+/// What the number keys 4 to 9 choose for building.
+priv const CHOICES: [u8; 6] = [STONE, DIRT, GRASS, WOOD, LEAVES, SAND]
+
+/// A place in the grid.
+@derive(Copy, Eq, std.Json) pub struct Cell {
+    pub x: i64
+    pub y: i64
+    pub z: i64
+}
+
+/// What `block.placed` and `block.broken` tell.
+@derive(std.Json) pub struct Change {
+    pub x: i64
+    pub y: i64
+    pub z: i64
+    pub kind: str
+}
+
+/// The block the pointer is on, and the empty cell in front of the face it points at.
+@derive(Copy, Eq) pub struct Aim {
+    pub block: Cell
+    pub before: Cell
+}
+
+/// The world. A part that [[pulse.App.split]] makes holds `columns` columns of it from x = `first`.
+pub struct World {
+    /// The kind of each block, a column of [[HEIGHT]] after another, z inside x: see [[World.index]].
+    pub cells: Vec<u8>
+    pub first: u64 = 0
+    pub columns: u64 = WIDTH
+    pub seed: u64
+    pub orbit: pulse.Orbit = pulse.Orbit { target: math.Vec3 { x: 0.0, y: 4.0, z: 0.0 }, yaw: 0.7, pitch: 0.6, distance: 42.0 }
+    pub aim: Option<Aim> = .None
+    /// What 2 builds.
+    pub held: u8 = STONE
+    pub placed: pulse.Events<Change> = pulse.Events.new()
+    pub broken: pulse.Events<Change> = pulse.Events.new()
+}
+
+/// The place of a block of this part in [[World.cells]].
+pub fn World.index(w: World, x: u64, y: u64, z: u64) -> u64 { ((x - w.first) * DEPTH + z) * HEIGHT + y }
+
+pub fn inside(c: Cell) -> bool { c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x < WIDTH.to_i64() && c.y < HEIGHT.to_i64() && c.z < DEPTH.to_i64() }
+
+/// The kind at a cell; air outside the world.
+pub fn World.at(w: World, c: Cell) -> u8 { if inside(c) { w.cells[w.index(c.x.to_u64(), c.y.to_u64(), c.z.to_u64())] } else { AIR } }
+
+priv fn World.put(mut w: World, c: Cell, kind: u8) {
+    let i = w.index(c.x.to_u64(), c.y.to_u64(), c.z.to_u64())
+    w.cells[i] = kind
+}
+
+/// A number from 0 up to 1 for a point of the grid and a seed.
+@overflow(wrap) priv fn hash(x: i64, z: i64, seed: u64) -> f32 {
+    let h = x.to_u64() * 0x9E3779B97F4A7C15 ^ z.to_u64() * 0xC2B2AE3D27D4EB4F ^ seed * 0x165667B19E3779F9
+    h ^= h >> 29
+    h *= 0xBF58476D1CE4E5B9
+    h ^= h >> 32
+    (h >> 40).to_f32() / 16777216.0
+}
+
+/// Smooth noise from 0 to 1 that changes over `cell` blocks.
+priv fn noise(x: i64, z: i64, cell: i64, seed: u64) -> f32 {
+    let (gx, gz) = (x / cell, z / cell)
+    let fx = (x - gx * cell).to_f32() / cell.to_f32()
+    let fz = (z - gz * cell).to_f32() / cell.to_f32()
+    let sx = fx * fx * (3.0 - 2.0 * fx)
+    let sz = fz * fz * (3.0 - 2.0 * fz)
+    let top = hash(gx, gz, seed) + (hash(gx + 1, gz, seed) - hash(gx, gz, seed)) * sx
+    let bottom = hash(gx, gz + 1, seed) + (hash(gx + 1, gz + 1, seed) - hash(gx, gz + 1, seed)) * sx
+    top + (bottom - top) * sz
+}
+
+/// How many blocks high the ground stands in a column.
+pub fn ground(x: i64, z: i64, seed: u64) -> i64 { 3 + (noise(x, z, 8, seed) * 6.0 + noise(x, z, 4, seed + 1) * 3.0).to_i64() }
+
+/// Hills of grass over three blocks of dirt over stone, sand in the hollows, and a tree where the hash says so.
+pub fn World.seeded(seed: u64) -> World {
+    let cells: Vec<u8> = []
+    cells.resize_u8(WIDTH * DEPTH * HEIGHT, AIR)
+    let w = World { cells, seed }
+    for x in 0..WIDTH.to_i64() {
+        for z in 0..DEPTH.to_i64() {
+            let top = ground(x, z, seed)
+            for y in 0..top {
+                let kind = if y == top - 1 { if top <= 5 { SAND } else { GRASS } } else if y >= top - 4 { if top <= 5 { SAND } else { DIRT } } else { STONE }
+                w.put(Cell { x, y, z }, kind)
+            }
+        }
+    }
+    // Trees stand on grass, away from the edges, apart from each other.
+    for x in 2..(WIDTH.to_i64() - 2) {
+        for z in 2..(DEPTH.to_i64() - 2) {
+            let top = ground(x, z, seed)
+            if top <= 5 || top + 6 > HEIGHT.to_i64() || hash(x, z, seed + 2) < 0.975 { continue }
+            for y in (top - 1)..(top + 6) {
+                let ring: i64 = if y >= top + 3 { 1 } else { 0 }
+                for dx in (0 - ring)..(ring + 1) { for dz in (0 - ring)..(ring + 1) {
+                    let c = Cell { x: x + dx, y, z: z + dz }
+                    if w.at(c) == AIR { w.put(c, LEAVES) }
+                } }
+                if y >= top && y < top + 4 { w.put(Cell { x, y, z }, WOOD) }
+            }
+            w.put(Cell { x, y: top + 5, z }, LEAVES)
+        }
+    }
+    w
+}
+
+/// Where a block's middle is in the world: the world stands around x = 0 and z = 0 on the ground plane.
+pub fn middle(c: Cell) -> math.Vec3 { math.Vec3.new(c.x.to_f32() - WIDTH.to_f32() * 0.5 + 0.5, c.y.to_f32() + 0.5, c.z.to_f32() - DEPTH.to_f32() * 0.5 + 0.5) }
+
+/// The first block a ray from `from` along `along` (of length one, in the world) meets, stepping cell by cell.
+pub fn World.cast(w: World, from: math.Vec3, along: math.Vec3) -> Option<Aim> {
+    // Into grid units, where cell (x, y, z) spans x to x + 1.
+    let p = from.add(math.Vec3.new(WIDTH.to_f32() * 0.5, 0.0, DEPTH.to_f32() * 0.5))
+    let cell = Cell { x: std.f32.floor(p.x).to_i64(), y: std.f32.floor(p.y).to_i64(), z: std.f32.floor(p.z).to_i64() }
+    let step = Cell { x: if along.x > 0.0 { 1 } else { -1 }, y: if along.y > 0.0 { 1 } else { -1 }, z: if along.z > 0.0 { 1 } else { -1 } }
+    let far: f32 = 1000000.0
+    let delta = math.Vec3.new(if along.x != 0.0 { std.f32.abs(1.0 / along.x) } else { far }, if along.y != 0.0 { std.f32.abs(1.0 / along.y) } else { far }, if along.z != 0.0 { std.f32.abs(1.0 / along.z) } else { far })
+    let next = math.Vec3.new(
+        if along.x > 0.0 { (cell.x.to_f32() + 1.0 - p.x) * delta.x } else { (p.x - cell.x.to_f32()) * delta.x },
+        if along.y > 0.0 { (cell.y.to_f32() + 1.0 - p.y) * delta.y } else { (p.y - cell.y.to_f32()) * delta.y },
+        if along.z > 0.0 { (cell.z.to_f32() + 1.0 - p.z) * delta.z } else { (p.z - cell.z.to_f32()) * delta.z },
+    )
+    let before = cell
+    for _ in 0..200 {
+        if w.at(cell) != AIR { return .Some(Aim { block: cell, before }) }
+        before = cell
+        if next.x <= next.y && next.x <= next.z { cell.x += step.x; next.x += delta.x } else if next.y <= next.z { cell.y += step.y; next.y += delta.y } else { cell.z += step.z; next.z += delta.z }
+    }
+    .None
+}
+
+/// Digs out a block, if there is one, and tells.
+pub fn World.dig(mut w: World, c: Cell, tick: u64) {
+    let kind = w.at(c)
+    if kind == AIR { return }
+    w.put(c, AIR)
+    w.broken.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: NAMES[kind.to_u64()] })
+}
+
+/// Puts a block into an empty cell of the world, and tells.
+pub fn World.build(mut w: World, c: Cell, kind: u8, tick: u64) {
+    if !inside(c) || w.at(c) != AIR || kind == AIR || kind.to_u64() >= NAMES.len() { return }
+    w.put(c, kind)
+    w.placed.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: NAMES[kind.to_u64()] })
+}
+
+priv fn cell_of(a: pulse.Action) -> Cell { Cell { x: a.integer("x"), y: a.integer("y"), z: a.integer("z") } }
+
+/// Why an action cannot apply to this world, if it cannot.
+pub fn World.refusal(w: World, a: pulse.Action) -> Option<str> {
+    let c = cell_of(a)
+    match a.name {
+        "block.break" => {
+            if !inside(c) { return .Some("(${c.x}, ${c.y}, ${c.z}) is outside the world") }
+            if w.at(c) == AIR { return .Some("there is no block at (${c.x}, ${c.y}, ${c.z})") }
+        },
+        "block.place" => {
+            if !inside(c) { return .Some("(${c.x}, ${c.y}, ${c.z}) is outside the world") }
+            if w.at(c) != AIR { return .Some("(${c.x}, ${c.y}, ${c.z}) holds ${NAMES[w.at(c).to_u64()]}") }
+        },
+        _ => (),
+    }
+    .None
+}
+
+/// Points at what the pointer is on, if it is in the picture.
+priv fn aim(mut w: World, step: pulse.Step) {
+    let .Some(p) = step.input.pointer else { return }
+    let .Some((from, along)) = w.orbit.camera(step.input.aspect).ray(p) else { return }
+    w.aim = w.cast(from, along)
+}
+
+/// The number keys and the actions of the tick.
+priv fn act(mut w: World, step: pulse.Step) {
+    if step.input.choice is .Some(n) {
+        match n {
+            1 => if w.aim is .Some(a) { w.dig(a.block, step.tick) },
+            2 => if w.aim is .Some(a) { w.build(a.before, w.held, step.tick) },
+            3 => if w.aim is .Some(a) { w.build(Cell { x: a.block.x, y: HEIGHT.to_i64() - 1, z: a.block.z }, SAND, step.tick) },
+            _ => if n >= 4 && n <= 9 { w.held = CHOICES[n.to_u64() - 4] },
+        }
+    }
+    for a in step.actions {
+        // Checked again: the world may have changed since the host asked.
+        if w.refusal(a).is_some() { continue }
+        match a.name {
+            "block.break" => w.dig(cell_of(a), step.tick),
+            "block.place" => w.build(cell_of(a), a.integer("kind").to_u8(), step.tick),
+            _ => (),
+        }
+    }
+}
+
+/// Sand with air under it falls one block a tick. Each column falls by itself, so parts of the world fall at once.
+priv fn fall(mut w: World) {
+    for x in w.first..(w.first + w.columns) {
+        for z in 0..DEPTH {
+            for y in 1..HEIGHT {
+                let i = w.index(x, y, z)
+                if w.cells[i] == SAND && w.cells[i - 1] == AIR {
+                    w.cells[i - 1] = SAND
+                    w.cells[i] = AIR
+                }
+            }
+        }
+    }
+}
+
+/// How many blocks of each kind there are, as `pulse inspect state` shows them.
+@derive(std.Json) pub struct Counts {
+    pub grass: u64 = 0
+    pub dirt: u64 = 0
+    pub stone: u64 = 0
+    pub sand: u64 = 0
+    pub wood: u64 = 0
+    pub leaves: u64 = 0
+}
+
+/// The state as `pulse inspect state` shows it.
+@derive(std.Json) pub struct Summary {
+    pub size: Vec<u64>
+    pub seed: u64
+    pub held: str
+    pub blocks: Counts
+    /// The block the pointer is on, and where 2 would build: null when it points at none.
+    pub aimed: Option<Cell>
+    pub build_at: Option<Cell>
+}
+
+pub fn World.counts(w: World) -> Counts {
+    let n: [u64; 7] = [0; 7]
+    for k in w.cells { n[k.to_u64()] += 1 }
+    Counts { grass: n[1], dirt: n[2], stone: n[3], sand: n[4], wood: n[5], leaves: n[6] }
+}
+
+/// Every block with a face open to the air, as an instance of a cube: the rest cannot be seen.
+pub fn World.instances(w: World) -> pulse.Instances {
+    let out = pulse.Instances { count: 0, bytes: [] }
+    let sides: [Cell; 6] = [Cell { x: 1, y: 0, z: 0 }, Cell { x: -1, y: 0, z: 0 }, Cell { x: 0, y: 1, z: 0 }, Cell { x: 0, y: -1, z: 0 }, Cell { x: 0, y: 0, z: 1 }, Cell { x: 0, y: 0, z: -1 }]
+    for x in 0..WIDTH.to_i64() { for z in 0..DEPTH.to_i64() { for y in 0..HEIGHT.to_i64() {
+        let c = Cell { x, y, z }
+        let kind = w.at(c)
+        if kind == AIR { continue }
+        let open = false
+        for s in sides { if w.at(Cell { x: x + s.x, y: y + s.y, z: z + s.z }) == AIR && (y + s.y >= 0) { open = true } }
+        if !open { continue }
+        // A little difference from block to block, so a field of one kind does not look flat.
+        let tint = 0.9 + 0.2 * hash(x * 31 + y, z, 99)
+        let lit = if w.aim is .Some(a) && a.block == c { 1.8 } else { 1.0 }
+        let color = COLORS[kind.to_u64()].scale(tint * lit)
+        out.push(middle(c), 1.0, math.Vec4.new(color.x, color.y, color.z, 1.0))
+    } } }
+    out
+}
+
+impl pulse.App for World {
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> World { World.seeded(SEED) }
+    fn seeded(_scene: pulse.Scene, seed: u64) -> World { World.seeded(seed) }
+    fn meshes(_w: World) -> Vec<pulse.Mesh> { [] }
+    fn textures(_w: World) -> Vec<pulse.Texture> { [] }
+    fn bodies(_w: World) -> Vec<pulse.Body> { [] }
+    fn systems() -> Vec<str> { ["orbit", "aim", "act", "fall"] }
+    fn access() -> Vec<pulse.SystemAccess> {
+        [
+            pulse.SystemAccess { system: "orbit", writes: ["orbit"] },
+            pulse.SystemAccess { system: "aim", reads: ["orbit", "cells"], writes: ["aim"] },
+            pulse.SystemAccess { system: "act", reads: ["aim"], writes: ["cells", "held", "placed", "broken"] },
+            pulse.SystemAccess { system: "fall", writes: ["cells"] },
+        ]
+    }
+    fn actions() -> Vec<pulse.ActionSpec> {
+        let own = pulse.input_actions_named(["camera.orbit", "camera.zoom", "pointer.move", "choice.select"])
+        let at: Vec<pulse.Param> = [
+            pulse.Param { name: "x", kind: .Integer, help: "along x, from 0", min: .Some(0.0), max: .Some((WIDTH - 1).to_f64()) },
+            pulse.Param { name: "y", kind: .Integer, help: "up, from 0 at the bottom", min: .Some(0.0), max: .Some((HEIGHT - 1).to_f64()) },
+            pulse.Param { name: "z", kind: .Integer, help: "along z, from 0", min: .Some(0.0), max: .Some((DEPTH - 1).to_f64()) },
+        ]
+        own.push(pulse.ActionSpec { name: "block.break", purpose: "Dig out the block at a cell.", params: at.clone(), effects: "blocks", example: "{\"x\":16,\"y\":6,\"z\":16}" })
+        let place = at.clone()
+        place.push(pulse.Param { name: "kind", kind: .Integer, help: "1 grass, 2 dirt, 3 stone, 4 sand, 5 wood, 6 leaves", default: .Some(3.0), min: .Some(1.0), max: .Some(6.0) })
+        own.push(pulse.ActionSpec { name: "block.place", purpose: "Put a block into an empty cell; sand then falls.", params: place, effects: "blocks", example: "{\"x\":16,\"y\":12,\"z\":16,\"kind\":4}" })
+        own
+    }
+    fn denied(w: World, action: pulse.Action) -> Option<str> { w.refusal(action) }
+    fn state(w: World) -> std.json.Value {
+        let (aimed, build_at): (Option<Cell>, Option<Cell>) = if w.aim is .Some(a) { (.Some(a.block), .Some(a.before)) } else { (.None, .None) }
+        pulse.reflect(Summary { size: [WIDTH, HEIGHT, DEPTH], seed: w.seed, held: NAMES[w.held.to_u64()], blocks: w.counts(), aimed, build_at })
+    }
+    fn event_names() -> Vec<str> { ["block.placed", "block.broken"] }
+    fn take_events(mut w: World) -> Vec<pulse.Event> {
+        let out = w.placed.drain_named("block.placed")
+        for e in w.broken.drain_named("block.broken") { out.push(e.clone()) }
+        out
+    }
+    fn update(mut w: World, system: str, step: pulse.Step) {
+        match system {
+            "orbit" => w.orbit.follow(step.input),
+            "aim" => aim(mut w, step),
+            "act" => act(mut w, step),
+            "fall" => fall(mut w),
+            _ => (),
+        }
+    }
+    // The falling sand runs on slabs of SLAB columns at once.
+    fn split(mut w: World, system: str) -> Vec<World> {
+        if system != "fall" || w.columns != WIDTH { return [] }
+        let all = std.mem.take(mut w.cells)
+        let per = SLAB * DEPTH * HEIGHT
+        let parts: Vec<World> = []
+        let first = 0
+        while first < WIDTH {
+            let from = first * DEPTH * HEIGHT
+            parts.push(World { cells: all.slice(from, from + per), first, columns: SLAB, seed: w.seed })
+            first += SLAB
+        }
+        parts
+    }
+    fn join(mut w: World, _system: str, mut parts: Vec<World>) {
+        for p in mut parts { w.cells.append_move(move std.mem.take(mut p.cells)) }
+    }
+    fn frame(w: World, aspect: f32) -> pulse.Frame {
+        let frame = pulse.Frame { clear: SKY, camera: w.orbit.camera(aspect) }
+        frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(w.instances()) })
+        frame
+    }
+}

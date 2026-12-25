@@ -16,6 +16,7 @@ Package {
         Dep { name: "scene" }
         Dep { name: "particles" }
         Dep { name: "crates" }
+        Dep { name: "blocks" }
     ]
     caps: [.Scheduler]
     ffi: Ffi {

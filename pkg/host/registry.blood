@@ -61,7 +61,7 @@ priv fn text(name: str, help: str) -> ArgSpec { ArgSpec { name: name.clone(), he
 
 priv fn named_session() -> ArgSpec { ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true } }
 
-priv fn demo_arg() -> ArgSpec { ArgSpec { name: "example", help: "an example: triangle, cube, scene, particles, crates or inventory", positional: true, required: true } }
+priv fn demo_arg() -> ArgSpec { ArgSpec { name: "example", help: "an example: triangle, cube, scene, particles, crates, blocks or inventory", positional: true, required: true } }
 
 /// The statuses and their exit codes.
 pub fn exit_code(status: str) -> u8 {

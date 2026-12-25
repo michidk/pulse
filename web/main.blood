@@ -11,6 +11,7 @@ priv enum Running {
     Scene(pulse.physics.Stage<scene.Viewer>),
     Particles(pulse.physics.Stage<particles.Show>),
     Crates(pulse.physics.Stage<crates.Pile>),
+    Blocks(pulse.physics.Stage<blocks.World>),
     /// Why the example did not start.
     Failed(str),
 }
@@ -28,11 +29,12 @@ priv fn start(demo: u32, scene: pulse.Scene) -> Running needs { pulse.physics.En
         2 => .Scene(pulse.physics.Stage.new(scene)),
         3 => .Particles(pulse.physics.Stage.new(scene)),
         4 => .Crates(pulse.physics.Stage.new(scene)),
+        5 => .Blocks(pulse.physics.Stage.new(scene)),
         _ => .Failed("there is no example $demo"),
     }
 }
 
-/// Starts example `demo`: 0 triangle, 1 cube, 2 scene, 3 particles, 4 crates. `asset` is the GLB file of an example
+/// Starts example `demo`: 0 triangle, 1 cube, 2 scene, 3 particles, 4 crates, 5 blocks. `asset` is the GLB file of an example
 /// that reads one (the page fetches it), else empty. Returns a handle; [[pulse_web_error]] says whether it started.
 @export("pulse_web_open")
 pub fn pulse_web_open(demo: u32, asset: [u8]) -> u64 {
@@ -54,6 +56,7 @@ pub fn pulse_web_close(handle: u64) {
             .Scene(t) => t.close(),
             .Particles(t) => t.close(),
             .Crates(t) => t.close(),
+            .Blocks(t) => t.close(),
             .Failed(_) => (),
         }
     } }
@@ -105,6 +108,7 @@ pub fn pulse_web_assets(handle: u64) -> u32 {
         .Scene(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
         .Particles(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
         .Crates(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Blocks(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
         .Failed(_) => [],
     }
     s.out.len().to_u32()
@@ -130,6 +134,7 @@ pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, lig
             .Scene(t) => { t.step(input); .Scene(t) },
             .Particles(t) => { t.step(input); .Particles(t) },
             .Crates(t) => { t.step(input); .Crates(t) },
+            .Blocks(t) => { t.step(input); .Blocks(t) },
             other => other,
         }
     } }
@@ -147,6 +152,7 @@ pub fn pulse_web_reset(handle: u64) {
             .Scene(t) => { t.reset(); .Scene(t) },
             .Particles(t) => { t.reset(); .Particles(t) },
             .Crates(t) => { t.reset(); .Crates(t) },
+            .Blocks(t) => { t.reset(); .Blocks(t) },
             other => other,
         }
     } }
@@ -163,6 +169,7 @@ pub fn pulse_web_tick(handle: u64) -> u64 {
         .Scene(t) => t.sim.tick,
         .Particles(t) => t.sim.tick,
         .Crates(t) => t.sim.tick,
+        .Blocks(t) => t.sim.tick,
         .Failed(_) => 0,
     }
 }
@@ -179,6 +186,7 @@ pub fn pulse_web_frame(handle: u64, width: u32, height: u32) -> u32 {
         .Scene(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
         .Particles(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
         .Crates(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
+        .Blocks(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
         .Failed(_) => [],
     }
     s.out.len().to_u32()

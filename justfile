@@ -81,6 +81,7 @@ screenshots: build
     {{bl}} {{pulse}} capture scene --out docs/screenshots/scene.png
     {{bl}} {{pulse}} capture particles --tick 240 --out docs/screenshots/particles.png
     {{bl}} {{pulse}} capture crates --tick 45 --out docs/screenshots/crates.png
+    {{bl}} {{pulse}} capture blocks --out docs/screenshots/blocks.png
 
 # Build the web page into build/site: both WebAssembly modules, the page, shaders and assets.
 web:

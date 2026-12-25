@@ -81,7 +81,8 @@ result per call with `--json`, no network and no model.
   parses every command a skill shows).
 - Write `pub` or `priv` on every item. A method that another file of the same package calls stays bare.
 - Examples and gameplay code (`consumers/*/game` too) get no `ffi` and no capabilities; `tests/boundary.test.js` lists
-  the packages that may, and widening that list is a decision for review.
+  the packages that may, and widening that list is a decision for review. The thread pool is not system access: a
+  test may get it through `test_caps: [.Scheduler]`, and a program root provides `std.tasks.PoolTasks`.
 - `consumers/harbor` is a game outside the engine: it may use only what `pulse` and `pulse.host` export. If it needs
   something more, that is a gap in the public API: add it there, not a special case for harbor.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.

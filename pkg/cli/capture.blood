@@ -2,7 +2,7 @@
 namespace pulse.cli
 
 /// The examples by name.
-pub const DEMOS: str = "triangle, cube, scene, particles, crates, inventory"
+pub const DEMOS: str = "triangle, cube, scene, particles, crates, blocks, inventory"
 
 /// The GLB file an example loads unless another is named.
 pub fn asset_of(demo: str) -> str {
@@ -31,6 +31,7 @@ pub fn shoot_demo(demo: str, tick: u64, width: u32, height: u32, validation: boo
         "particles" => .Some(shoot_app<particles.Show>(tick, width, height, validation, scene, first)?),
         "crates" => .Some(shoot_app<crates.Pile>(tick, width, height, validation, scene, first)?),
         "inventory" => .Some(shoot_app<inventory.Store>(tick, width, height, validation, scene, first)?),
+        "blocks" => .Some(shoot_app<blocks.World>(tick, width, height, validation, scene, first)?),
         _ => .None,
     }
 }
@@ -44,6 +45,7 @@ pub fn systems_of(demo: str) -> Vec<str> {
         "particles" => particles.Show.systems(),
         "crates" => crates.Pile.systems(),
         "inventory" => inventory.Store.systems(),
+        "blocks" => blocks.World.systems(),
         _ => [],
     }
 }

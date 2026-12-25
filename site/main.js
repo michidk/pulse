@@ -1,4 +1,4 @@
-// The examples page: a list of the five examples, the same keys as `pulse run`, and dragging to turn the camera.
+// The examples page: a list of the six examples, the same keys as `pulse run`, and dragging to turn the camera.
 import { ASSETS, DEMOS, Demo, loadEngine, trapOf } from './engine.js'
 import { Renderer, openGpu } from './render.js'
 
@@ -29,6 +29,11 @@ const INFO = {
     title: 'Crates', tag: 'Rapier physics',
     summary: 'Rigid bodies simulated by Rapier, which runs as a second WebAssembly module. A ball knocks down a wall of 20 crates.',
     keys: `${ORBIT_KEYS} · <kbd>R</kbd> to throw again`,
+  },
+  blocks: {
+    title: 'Blocks', tag: 'Voxels, parallel systems',
+    summary: 'A world of blocks drawn as one instanced draw of every block with an open face. Falling sand is a system that runs on slabs of the world at once.',
+    keys: `Point at a block · <kbd>1</kbd> to dig · <kbd>2</kbd> to build · <kbd>3</kbd> to drop sand · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · ${ORBIT_KEYS}`,
   },
 }
 

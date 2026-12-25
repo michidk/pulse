@@ -54,6 +54,7 @@ pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run nee
         "particles" => run_app<particles.Show>(demo, o, scene),
         "crates" => run_app<crates.Pile>(demo, o, scene),
         "inventory" => run_app<inventory.Store>(demo, o, scene),
+        "blocks" => run_app<blocks.World>(demo, o, scene),
         _ => {
             let r = Run.new(demo, o)
             r.error = .Some("no example is called '$demo'; there is: $DEMOS")

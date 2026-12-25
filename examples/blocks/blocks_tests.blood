@@ -1,0 +1,64 @@
+namespace blocks
+
+priv fn act_on(mut w: World, tick: u64, name: str, json: str) {
+    let args = std.json.decode<std.json.Value>(json) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let step = pulse.Step { tick, actions: [pulse.Action { name: name.clone(), args }] }
+    for system in pulse.App.systems<World>() { pulse.App.update(mut w, system, step) }
+}
+
+priv fn top_of(w: World, x: i64, z: i64) -> i64 {
+    let y = HEIGHT.to_i64() - 1
+    while y >= 0 && w.at(Cell { x, y, z }) == AIR { y -= 1 }
+    y
+}
+
+test "the same seed grows the same world, and only blocks with an open face are drawn" {
+    let (a, b, c) = (World.seeded(SEED), World.seeded(SEED), World.seeded(SEED + 1))
+    assert a.cells == b.cells && a.cells != c.cells
+    let n = a.counts()
+    assert n.grass > 0 && n.dirt > 0 && n.stone > 0 && n.wood > 0 && n.leaves > 0
+    let solid = n.grass + n.dirt + n.stone + n.sand + n.wood + n.leaves
+    let drawn = a.instances().count.to_u64()
+    assert drawn > WIDTH * DEPTH && drawn < solid
+}
+
+test "a ray straight down meets the top block of its column, and the cell above it is where a block would go" {
+    let w = World.seeded(SEED)
+    let top = top_of(w, 10, 20)
+    let .Some(hit) = w.cast(middle(Cell { x: 10, y: 0, z: 20 }).add(math.Vec3.new(0.0, 30.0, 0.0)), math.Vec3.new(0.0, -1.0, 0.0)) else { assert false; return }
+    assert hit.block == Cell { x: 10, y: top, z: 20 } && hit.before == Cell { x: 10, y: top + 1, z: 20 }
+    assert w.cast(math.Vec3.new(0.0, 30.0, 0.0), math.Vec3.new(0.0, 1.0, 0.0)).is_none()
+}
+
+test "digging and building change the world, are refused where they cannot apply, and are told as events" {
+    let w = World.seeded(SEED)
+    let top = top_of(w, 5, 5)
+    assert w.refusal(pulse.Action { name: "block.break", args: std.json.decode<std.json.Value>("{\"x\":5,\"y\":15,\"z\":5}") catch { std.json.Bad { .. } => std.json.Value.Null } }).is_some()
+    act_on(mut w, 1, "block.break", "{\"x\":5,\"y\":${top},\"z\":5}")
+    assert top_of(w, 5, 5) == top - 1
+    act_on(mut w, 2, "block.place", "{\"x\":5,\"y\":${top},\"z\":5,\"kind\":3}")
+    assert w.at(Cell { x: 5, y: top, z: 5 }) == STONE
+    let told = w.take_events()
+    assert told.len() == 2 && told[0].name == "block.placed" && told[1].name == "block.broken"
+    assert pulse.value_at(told[0].data, "kind").encode() == "\"stone\""
+    assert pulse.value_at(w.state(), "blocks.stone").encode() == "${w.counts().stone}"
+}
+
+test "sand falls a block a tick until it lands, in slabs at once, as it would on one core" {
+    provide { std.tasks.PoolTasks } {
+        let s = pulse.Sim { app: World.seeded(SEED), scene: pulse.Scene {}, tick: 0, paused: false, seed: .None }
+        let ground_top = top_of(s.app, 20, 9)
+        s.step(pulse.Input {}, [], [pulse.Action { name: "block.place", args: std.json.decode<std.json.Value>("{\"x\":20,\"y\":15,\"z\":9,\"kind\":4}") catch { std.json.Bad { .. } => std.json.Value.Null } }])
+        assert s.app.at(Cell { x: 20, y: 14, z: 9 }) == SAND
+        let serial = World.seeded(SEED)
+        serial.cells = s.app.cells.clone()
+        for _ in 0..20 {
+            s.step()
+            pulse.App.update(mut serial, "fall", pulse.Step { tick: 0 })
+        }
+        assert s.app.at(Cell { x: 20, y: ground_top + 1, z: 9 }) == SAND && top_of(s.app, 20, 9) == ground_top + 1
+        assert s.app.cells == serial.cells
+        let probe = World.seeded(SEED)
+        assert pulse.App.split(mut probe, "fall").len() == (WIDTH / SLAB) && probe.cells.is_empty()
+    }
+}
