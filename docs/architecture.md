@@ -206,6 +206,26 @@ same arithmetic in the same order. The run fails unless both end with the same c
 position, so a speed difference is never bought with a different result. The report carries the adapter and a
 `software` flag; on a CPU rasterizer the numbers say nothing about graphics hardware.
 
+## A game's own data
+
+A game adds what the world does not know, in three pieces. The [inventory example](../examples/inventory) uses all
+three.
+
+- **Components.** `pulse.Components<T>` gives entities a component of any type: `insert`, `remove`, `get`, `update`,
+  `each`. `pulse.query(a, b, f)` visits the entities that have both, and `pulse.query_mut` may change the second. A
+  component kept beside the world needs no registration: it is a field of the game's state. `add_to_rows` puts a
+  component into the rows `pulse query` and `pulse inspect entity` print.
+- **Events.** `pulse.Events<T>` is a bus of one type. A system sends with `send(step.tick, event)`; each reader keeps a
+  `pulse.Cursor` and sees every event once. An event lives for its tick and the next, so the bus never grows.
+  `drain_named` gives the events `pulse` has not yet shown, which is all `App.take_events` needs. An observer, which
+  acts the moment something happens, is a plain function the system calls from a list:
+  `for f in observers { f(mut state, event) }`.
+- **Reflection.** `pulse.reflect(value)` turns any value whose type derives `std.Json` into a tree of fields.
+  `reflect_fields` lists their paths and kinds, `reflect_get` reads one, and `reflect_set` writes one and refuses a
+  path that is not there or a value of the wrong kind. A game builds what `pulse inspect state` prints with it.
+
+Systems still run one after another, in the order `App.systems` gives.
+
 ## Simulation
 
 An application implements `pulse.App`: the GLB file it wants loaded (the host reads it; an example has no right to

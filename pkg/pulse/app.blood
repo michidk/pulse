@@ -146,10 +146,16 @@ pub struct Write {
     pub tick: u64 = 0
 }
 
-/// The value at a dot path of object keys (`boat.x`), or null.
+/// The value at a dot path of object keys and list places (`boat.x`, `walkers.0.x`), or null.
 pub fn value_at(v: std.json.Value, path: str) -> std.json.Value {
     let here = v.clone()
     for part in path.split(".") {
+        if here is std.json.Value.List { items } {
+            let i = std.text.parse_u64(part) catch { std.Malformed { .. } | std.Overflow { .. } => return std.json.Value.Null }
+            if i >= items.len() { return std.json.Value.Null }
+            here = items.get(i).clone()
+            continue
+        }
         let .Some(x) = here.get_view(part) else { return std.json.Value.Null }
         here = x.to_owned()
     }

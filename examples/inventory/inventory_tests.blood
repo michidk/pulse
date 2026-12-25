@@ -1,0 +1,33 @@
+namespace inventory
+
+priv fn send(mut s: Store, tick: u64, name: str, json: str) {
+    let args = std.json.decode<std.json.Value>(json) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let step = pulse.Step { tick, actions: [pulse.Action { name: name.clone(), args, player: 1 }] }
+    for system in pulse.App.systems<Store>() { pulse.App.update(mut s, system, step) }
+}
+
+test "a walker takes what lies under it: its pack, the floor, the entities and the events all show it" {
+    let s: Store = pulse.App.new(pulse.Scene {})
+    // The lamp lies at (-2, 0); the first walker starts at (-1, -2).
+    send(mut s, 1, "walker.move", "{\"dx\":-1,\"dz\":1}")
+    send(mut s, 2, "walker.move", "{\"dx\":0,\"dz\":1}")
+    assert s.entities().len() == 5
+    assert s.take_events().is_empty()
+    send(mut s, 3, "item.take", "{}")
+    send(mut s, 4, "inventory.equip", "{\"slot\":0,\"walker\":0}")
+    let state = s.state()
+    assert pulse.value_at(state, "walkers.w1.items.0").encode() == "\"lamp\""
+    assert pulse.value_at(state, "walkers.w1.equipped").encode() == "\"lamp\""
+    assert pulse.value_at(state, "walkers.w1.x").encode() == "-2"
+    assert pulse.value_at(state, "floor.0.name").encode() == "\"key\""
+    assert pulse.value_at(state, "floor.1.name").encode() == "\"rope\""
+    // The lamp left the grid; the walker's row moved with it and still has its tag.
+    let rows = s.entities()
+    assert rows.len() == 4
+    assert pulse.value_at(rows[0].components, "transform.position.0").encode() == "-2.0"
+    assert pulse.value_at(rows[0].components, "tags.0").encode() == "\"walker\""
+    let told = s.take_events()
+    assert told.len() == 2 && told[0].name == "item.taken" && told[1].name == "item.equipped"
+    assert told[0].data.encode() == "{\"walker\":1,\"item\":\"lamp\"}"
+    assert s.take_events().is_empty()
+}

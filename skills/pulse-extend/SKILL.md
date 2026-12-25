@@ -23,11 +23,13 @@ In the game's `impl pulse.App`:
 
 ## Tell what happens, and what there is
 
-- Events: keep them in the game's state, give them back from `take_events`, and name them all in `event_names`.
-- State: `state(game)` returns JSON. Whatever it leaves out, `pulse inspect state` marks as not covered.
+- Events: keep a `pulse.Events<T>` in the game's state, `send` to it from a system, give `drain_named("my.event")`
+  back from `take_events`, and name them all in `event_names`.
+- State: `state(game)` returns JSON; `pulse.reflect(value)` makes it from any value whose type derives `std.Json`.
+  Whatever it leaves out, `pulse inspect state` marks as not covered.
 - Entities: `entities(game)` gives `pulse.EntityRow`s (index, generation, name, components). When a place in a table
   is reused, raise its generation: older references then answer `conflict` instead of naming the wrong thing. A game
-  with a `pulse.World` can return `world.rows()`.
+  with a `pulse.World` can return `world.rows()`, and add its own `pulse.Components<T>` with `add_to_rows`.
 - Draws: set `entity` on each `pulse.Draw` of an entity to its index, so `pulse capture` and `pulse pick` name it.
 - Schedule: `access()` names what each system reads and writes.
 - Menus: `ui(game)` returns a tree of nodes (`id`, `role`, `label`, `enabled`, `visible`, `bounds`, `action`,

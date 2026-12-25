@@ -15,28 +15,53 @@ pub const STRIDE: f32 = 0.29
 /// The things on the grid at the start, and where.
 pub const THINGS: [(str, i64, i64); 3] = [("key", 2, 0), ("lamp", -2, 0), ("rope", 0, 2)]
 
-/// A walker: where it is, what it carries, and what it holds.
-pub struct Walker {
+/// Where an entity stands on the grid.
+@derive(Copy, Eq, std.Json) pub struct Cell {
     pub x: i64
     pub z: i64
+}
+
+/// What a walker carries and what it holds.
+@derive(std.Json) pub struct Pack {
     pub items: Vec<str> = []
     pub equipped: str = ""
 }
 
-/// A thing on the grid, until a walker takes it.
-pub struct Thing {
+/// A walker and what it has, as `pulse inspect state` shows it.
+@derive(std.Json) pub struct WalkerState {
+    pub x: i64
+    pub z: i64
+    pub items: Vec<str>
+    pub equipped: str
+}
+
+/// A thing on the floor, as `pulse inspect state` shows it.
+@derive(std.Json) pub struct FloorThing {
     pub name: str
     pub x: i64
     pub z: i64
-    pub taken: bool = false
 }
 
+/// What `item.taken` and `item.equipped` tell.
+@derive(std.Json) pub struct ItemEvent {
+    pub walker: u64
+    pub item: str
+}
+
+/// The walkers and things are entities of a [[pulse.World]]; where they stand, what they carry and what can be picked up
+/// are components. Walkers are the first entities, in player order, then the things in the order of [[THINGS]].
 pub struct Store {
-    pub walkers: Vec<Walker>
-    pub things: Vec<Thing>
+    pub world: pulse.World
+    pub walkers: Vec<pulse.Entity> = []
+    pub cells: pulse.Components<Cell> = pulse.Components.new()
+    pub packs: pulse.Components<Pack> = pulse.Components.new()
+    /// The things that can be picked up, by name. A taken thing keeps its entity but leaves the floor: it loses its cell.
+    pub items: pulse.Components<str> = pulse.Components.new()
+    pub tags: pulse.Components<Vec<str>> = pulse.Components.new()
     /// How far the held arrow keys have turned the orbit since the first walker's last step, along x and z.
     pub stride: math.Vec2 = math.Vec2.ZERO
-    pub events: Vec<pulse.Event> = []
+    pub taken: pulse.Events<ItemEvent> = pulse.Events.new()
+    pub equipped: pulse.Events<ItemEvent> = pulse.Events.new()
 }
 
 /// The walker an action moves: the sender's, and the first for an action no player sent.
@@ -45,24 +70,35 @@ pub fn walker_of(a: pulse.Action) -> u64 { if a.player > 0 { a.player } else { 1
 /// The walker `inventory.equip` names: the one it names, or the sender's own.
 pub fn named(a: pulse.Action) -> u64 { if a.integer("walker") > 0 { a.integer("walker").to_u64() } else { walker_of(a) } }
 
-/// The place in [[Store.things]] of the thing under a walker, if one lies there.
-pub fn Store.under(s: Store, walker: u64) -> Option<u64> {
-    let w = s.walkers[walker - 1]
-    for i in 0..s.things.len() { if !s.things[i].taken && s.things[i].x == w.x && s.things[i].z == w.z { return .Some(i) } }
-    .None
+/// The thing on the floor under a walker, if one lies there.
+pub fn Store.under(s: Store, walker: u64) -> Option<pulse.Entity> {
+    let .Some(at) = s.cells.get(s.walkers[walker - 1]) else { return .None }
+    let found: Option<pulse.Entity> = .None
+    pulse.query(s.items, s.cells, { (e: pulse.Entity, _name: str, c: Cell) -> () => if found.is_none() && c == at { found = .Some(e) } })
+    found
 }
 
-priv fn Store.tell(mut s: Store, name: str, walker: u64, item: str) {
-    let d = std.json.object()
-    d.push("walker", std.json.Value.from_u64(walker))
-    d.push("item", std.json.Value.Str { value: item.clone() })
-    s.events.push(pulse.Event { name: name.clone(), data: d.finish() })
-}
+/// What the walker carries, or nothing.
+pub fn Store.pack(s: Store, walker: u64) -> Pack { s.packs.get(s.walkers[walker - 1]) ?? Pack {} }
 
 priv fn Store.step_to(mut s: Store, walker: u64, dx: i64, dz: i64) {
-    let w = walker - 1
-    s.walkers[w].x = std.num.max(0 - REACH, std.num.min(REACH, s.walkers[w].x + dx))
-    s.walkers[w].z = std.num.max(0 - REACH, std.num.min(REACH, s.walkers[w].z + dz))
+    let _ = s.cells.update(s.walkers[walker - 1], { (mut c: Cell) -> () => {
+        c.x = std.num.max(0 - REACH, std.num.min(REACH, c.x + dx))
+        c.z = std.num.max(0 - REACH, std.num.min(REACH, c.z + dz))
+    } })
+}
+
+/// A thing picked up, found by [[Store.under]].
+@derive(Copy) priv struct Pickup {
+    walker: u64
+    thing: pulse.Entity
+}
+
+/// The observer of a pickup: the thing leaves the floor and goes into the walker's pack.
+priv fn pick_up(mut s: Store, p: Pickup) {
+    let _ = s.cells.remove(p.thing)
+    let name = s.items.get(p.thing) ?? ""
+    let _ = s.packs.update(s.walkers[p.walker - 1], { (mut pack: Pack) -> () => pack.items.push(name.clone()) })
 }
 
 /// The actions of the tick, checked again: the world may have changed since the host asked [[pulse.App.denied]].
@@ -72,18 +108,22 @@ priv fn act(mut s: Store, step: pulse.Step) {
             "walker.move" => s.step_to(walker_of(a), a.integer("dx"), a.integer("dz")),
             "item.take" => {
                 let walker = walker_of(a)
-                if s.under(walker) is .Some(i) {
-                    s.things[i].taken = true
-                    s.walkers[walker - 1].items.push(s.things[i].name.clone())
-                    s.tell("item.taken", walker, s.things[i].name)
+                let found = s.under(walker)
+                if found is .Some(thing) {
+                    // The observers of a pickup run at once, in order, before the event is sent.
+                    let observers: [fn(mut Store, Pickup) -> ()] = [pick_up]
+                    for f in observers { f(mut s, Pickup { walker, thing }) }
+                    s.taken.send(step.tick, ItemEvent { walker, item: s.items.get(thing) ?? "" })
                 }
             },
             "inventory.equip" => {
                 let walker = named(a)
                 let slot = a.integer("slot").to_u64()
-                if (a.player == 0 || a.player == walker) && slot < s.walkers[walker - 1].items.len() {
-                    s.walkers[walker - 1].equipped = s.walkers[walker - 1].items[slot].clone()
-                    s.tell("item.equipped", walker, s.walkers[walker - 1].equipped)
+                let pack = s.pack(walker)
+                if (a.player == 0 || a.player == walker) && slot < pack.items.len() {
+                    let item = pack.items[slot].clone()
+                    let _ = s.packs.update(s.walkers[walker - 1], { (mut p: Pack) -> () => p.equipped = item.clone() })
+                    s.equipped.send(step.tick, ItemEvent { walker, item })
                 }
             },
             _ => (),
@@ -101,27 +141,17 @@ priv fn walk(mut s: Store, step: pulse.Step) {
     if dx != 0 || dz != 0 { s.step_to(1, dx, dz) }
 }
 
-priv fn walker_json(w: Walker) -> std.json.Value {
-    let o = std.json.object()
-    o.push("x", std.json.Value.from_i64(w.x))
-    o.push("z", std.json.Value.from_i64(w.z))
-    let items: Vec<std.json.Value> = []
-    for i in w.items { items.push(std.json.Value.Str { value: i.clone() }) }
-    o.push("items", pulse.list_of(move items))
-    o.push("equipped", std.json.Value.Str { value: w.equipped.clone() })
-    o.finish()
+/// Each entity with a cell stands on it in the world: walkers a little higher than the things.
+priv fn place(mut s: Store, _step: pulse.Step) {
+    let locals = std.mem.take(mut s.world.locals)
+    s.cells.each { (e: pulse.Entity, c: Cell) -> () => {
+        let y = if s.packs.has(e) { 0.5 } else { 0.2 }
+        locals[e.index.to_u64()] = math.Mat4.from_translation(cell(c.x, c.z, y))
+    } }
+    s.world.locals = locals
 }
 
 priv fn cell(x: i64, z: i64, y: f32) -> math.Vec3 { math.Vec3.new(x.to_f32(), y, z.to_f32()) }
-
-priv fn tagged(position: math.Vec3, tag: str) -> std.json.Value {
-    let t = std.json.object()
-    t.push("position", pulse.vec3_json(position))
-    let c = std.json.object()
-    c.push("transform", t.finish())
-    c.push("tags", pulse.list_of([std.json.Value.Str { value: tag.clone() }]))
-    c.finish()
-}
 
 priv fn box(mut draws: Vec<pulse.Draw>, at: math.Vec3, size: math.Vec3, color: math.Vec4, entity: Option<u64> = .None) {
     let transform = math.Mat4.from_translation(at).mul(math.Mat4.from_scale(size))
@@ -131,14 +161,34 @@ priv fn box(mut draws: Vec<pulse.Draw>, at: math.Vec3, size: math.Vec3, color: m
 impl pulse.App for Store {
     fn asset() -> str { "" }
     fn new(_scene: pulse.Scene) -> Store {
-        let things: Vec<Thing> = []
-        for (name, x, z) in THINGS { things.push(Thing { name: name.clone(), x, z }) }
-        Store { walkers: [Walker { x: -1, z: -2 }, Walker { x: 1, z: -2 }], things }
+        let s = Store { world: pulse.World {} }
+        let starts: [(i64, i64); 2] = [(-1, -2), (1, -2)]
+        for (x, z) in starts {
+            let e = s.world.spawn("walker", math.Mat4.from_translation(cell(x, z, 0.5)))
+            s.walkers.push(e)
+            s.cells.insert(e, Cell { x, z })
+            s.packs.insert(e, Pack {})
+            s.tags.insert(e, ["walker"])
+        }
+        for (name, x, z) in THINGS {
+            let e = s.world.spawn(name, math.Mat4.from_translation(cell(x, z, 0.2)))
+            s.cells.insert(e, Cell { x, z })
+            s.items.insert(e, name.clone())
+            s.tags.insert(e, ["thing"])
+        }
+        s
     }
     fn meshes(_s: Store) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(0.5, [math.Vec3.ONE; 6])] }
     fn textures(_s: Store) -> Vec<pulse.Texture> { [pulse.Texture.solid("white", [255, 255, 255, 255])] }
     fn bodies(_s: Store) -> Vec<pulse.Body> { [] }
-    fn systems() -> Vec<str> { ["act", "walk"] }
+    fn systems() -> Vec<str> { ["act", "walk", "place"] }
+    fn access() -> Vec<pulse.SystemAccess> {
+        [
+            pulse.SystemAccess { system: "act", reads: ["items"], writes: ["cells", "packs", "taken", "equipped"] },
+            pulse.SystemAccess { system: "walk", writes: ["cells", "stride"] },
+            pulse.SystemAccess { system: "place", reads: ["cells", "packs"], writes: ["world"] },
+        ]
+    }
     fn players() -> u64 { 2 }
     fn actions() -> Vec<pulse.ActionSpec> {
         let own = pulse.input_actions_named(["camera.orbit"])
@@ -167,7 +217,7 @@ impl pulse.App for Store {
             "inventory.equip" => {
                 let walker = named(action)
                 if action.player > 0 && walker != action.player { return .Some("walker $walker belongs to player $walker") }
-                let carried = s.walkers[walker - 1].items.len()
+                let carried = s.pack(walker).items.len()
                 if action.integer("slot").to_u64() >= carried { return .Some("walker $walker carries $carried thing(s)") }
             },
             _ => (),
@@ -178,32 +228,35 @@ impl pulse.App for Store {
     fn hidden_for(player: u64) -> Vec<str> { if player == 1 { ["game.walkers.w2.items"] } else { ["game.walkers.w1.items"] } }
     fn state(s: Store) -> std.json.Value {
         let w = std.json.object()
-        for i in 0..s.walkers.len() { w.push("w${i + 1}", walker_json(s.walkers[i])) }
-        let floor: Vec<std.json.Value> = []
-        for t in s.things {
-            if t.taken { continue }
-            let o = std.json.object()
-            o.push("name", std.json.Value.Str { value: t.name.clone() })
-            o.push("x", std.json.Value.from_i64(t.x))
-            o.push("z", std.json.Value.from_i64(t.z))
-            floor.push(o.finish())
+        for i in 0..s.walkers.len() {
+            let at = s.cells.get(s.walkers[i]) ?? Cell { x: 0, z: 0 }
+            let pack = s.pack(i + 1)
+            w.push("w${i + 1}", pulse.reflect(WalkerState { x: at.x, z: at.z, items: pack.items.clone(), equipped: pack.equipped.clone() }))
         }
+        let floor: Vec<std.json.Value> = []
+        pulse.query(s.items, s.cells, { (_e: pulse.Entity, name: str, c: Cell) -> () => floor.push(pulse.reflect(FloorThing { name: name.clone(), x: c.x, z: c.z })) })
         let o = std.json.object()
         o.push("walkers", w.finish())
         o.push("floor", pulse.list_of(move floor))
         o.finish()
     }
     fn event_names() -> Vec<str> { ["item.taken", "item.equipped"] }
-    fn take_events(mut s: Store) -> Vec<pulse.Event> { std.mem.take(mut s.events) }
+    fn take_events(mut s: Store) -> Vec<pulse.Event> {
+        let out = s.taken.drain_named("item.taken")
+        for e in s.equipped.drain_named("item.equipped") { out.push(e.clone()) }
+        out
+    }
     fn entities(s: Store) -> Vec<pulse.EntityRow> {
+        // A thing that was taken has no cell, and is not on the grid to be found.
         let rows: Vec<pulse.EntityRow> = []
-        for i in 0..s.walkers.len() { rows.push(pulse.EntityRow { index: i, name: "walker", components: tagged(cell(s.walkers[i].x, s.walkers[i].z, 0.5), "walker") }) }
-        for i in 0..s.things.len() { if !s.things[i].taken { rows.push(pulse.EntityRow { index: 2 + i, name: s.things[i].name.clone(), components: tagged(cell(s.things[i].x, s.things[i].z, 0.2), "thing") }) } }
+        for r in s.world.rows() { if s.cells.has(pulse.Entity { index: r.index.to_u32() }) { rows.push(r.clone()) } }
+        s.tags.add_to_rows("tags", mut rows)
+        s.cells.add_to_rows("cell", mut rows)
         rows
     }
     fn objectives(s: Store) -> Vec<pulse.Objective> {
         let out: Vec<pulse.Objective> = []
-        for i in 0..s.walkers.len() { out.push(pulse.Objective { label: "Walker ${i + 1} holds something", done: !s.walkers[i].equipped.is_empty() }) }
+        for i in 0..s.walkers.len() { out.push(pulse.Objective { label: "Walker ${i + 1} holds something", done: !s.pack(i + 1).equipped.is_empty() }) }
         out
     }
     fn actor(_s: Store) -> Option<u64> { .Some(0) }
@@ -211,6 +264,7 @@ impl pulse.App for Store {
         match system {
             "act" => act(mut s, step),
             "walk" => walk(mut s, step),
+            "place" => place(mut s, step),
             _ => (),
         }
     }
@@ -219,8 +273,10 @@ impl pulse.App for Store {
         let side = (2 * REACH + 1).to_f32()
         box(mut draws, math.Vec3.new(0.0, -0.05, 0.0), math.Vec3.new(side, 0.1, side), math.Vec4.new(0.25, 0.27, 0.3, 1.0))
         let colors = [math.Vec4.new(0.9, 0.25, 0.2, 1.0), math.Vec4.new(0.2, 0.45, 0.95, 1.0)]
-        for i in 0..s.walkers.len() { box(mut draws, cell(s.walkers[i].x, s.walkers[i].z, 0.5), math.Vec3.new(0.7, 1.0, 0.7), colors[i], .Some(i)) }
-        for i in 0..s.things.len() { if !s.things[i].taken { box(mut draws, cell(s.things[i].x, s.things[i].z, 0.2), math.Vec3.splat(0.4), math.Vec4.new(0.95, 0.8, 0.2, 1.0), .Some(2 + i)) } }
+        s.cells.each { (e: pulse.Entity, c: Cell) -> () => {
+            let id = e.index.to_u64()
+            if s.packs.has(e) { box(mut draws, cell(c.x, c.z, 0.5), math.Vec3.new(0.7, 1.0, 0.7), colors[id], .Some(id)) } else { box(mut draws, cell(c.x, c.z, 0.2), math.Vec3.splat(0.4), math.Vec4.new(0.95, 0.8, 0.2, 1.0), .Some(id)) }
+        } }
         let camera = pulse.Orbit { yaw: 0.0, pitch: 0.9, distance: 10.0 }
         let sun = math.Mat4.from_rotation_y(0.4).mul(math.Mat4.from_rotation_x(-1.0)).transform_vector3(math.Vec3.Z.neg())
         pulse.Frame { clear: BACKGROUND, camera: camera.camera(aspect), light: pulse.Light { direction: sun, color: math.Vec3.ONE, ambient: math.Vec3.splat(0.3) }, draws }

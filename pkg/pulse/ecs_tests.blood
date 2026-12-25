@@ -1,0 +1,64 @@
+namespace pulse
+
+@derive(Copy, Eq, std.Json) priv struct Speed { pub x: f32 = 0.0 }
+@derive(std.Json) priv struct Pack { pub items: Vec<str> = [], pub equipped: str = "" }
+@derive(std.Json) priv struct Hero { pub name: str = "a", pub pack: Pack = Pack {}, pub level: u64 = 1 }
+
+
+test "components: insert, replace, remove, and a query visits only entities with both" {
+    let w = World {}
+    let (a, b, c) = (w.spawn("a"), w.spawn("b"), w.spawn("c"))
+    let speed: Components<Speed> = Components {}
+    let packs: Components<Pack> = Components {}
+    speed.insert(a, Speed { x: 1.0 })
+    speed.insert(c, Speed { x: 3.0 })
+    speed.insert(a, Speed { x: 2.0 })
+    packs.insert(c, Pack { items: ["rope"] })
+    assert speed.len() == 2 && speed.get(a) == .Some(Speed { x: 2.0 }) && !speed.has(b)
+    let seen: Vec<u32> = []
+    query_mut(speed, mut packs, { (e: Entity, _s: Speed, mut p: Pack) -> () => {
+        seen.push(e.index)
+        p.equipped = "rope"
+    } })
+    assert seen == [2] && packs.get(c).map { move p => p.equipped } == .Some("rope")
+    speed.each_mut { (_e: Entity, mut s: Speed) -> () => s.x = s.x * 10.0 }
+    assert speed.remove(a) == .Some(Speed { x: 20.0 }) && speed.get(c) == .Some(Speed { x: 30.0 }) && speed.remove(a).is_none()
+    // The last one moved into the gap and is still found.
+    speed.insert(b, Speed { x: 5.0 })
+    assert speed.get(b) == .Some(Speed { x: 5.0 }) && speed.get(c) == .Some(Speed { x: 30.0 })
+}
+
+test "components appear in an entity's row, as reflection shows them" {
+    let w = World {}
+    let a = w.spawn("a")
+    let packs: Components<Pack> = Components {}
+    packs.insert(a, Pack { items: ["key"] })
+    let rows = w.rows()
+    packs.add_to_rows("pack", mut rows)
+    assert value_at(rows[0].components, "pack.items.0").as_str() == .Some("key")
+    assert !value_at(rows[0].components, "transform").is_null()
+}
+
+test "events: each reader sees each event once, and events older than the last tick go" {
+    let e: Events<u64> = Events {}
+    let (r1, r2) = (Cursor {}, Cursor {})
+    e.send(1, 10)
+    e.send(1, 11)
+    assert e.read(mut r1) == [10, 11] && e.read(mut r1).is_empty()
+    e.send(2, 12)
+    assert e.read(mut r1) == [12] && e.read(mut r2) == [10, 11, 12]
+    e.send(4, 13)
+    assert e.len() == 1 && e.read(mut r1) == [13]
+    let named = e.drain_named("hit")
+    assert named.len() == 1 && named[0].name == "hit" && named[0].data.as_u64() == .Some(13) && e.drain_named("hit").is_empty()
+}
+
+test "reflection reads, lists and writes a value's fields by path" {
+    let h = Hero { pack: Pack { items: ["key", "lamp"] } }
+    assert reflect_get(h, "pack.items.1").as_str() == .Some("lamp")
+    assert reflect_fields(h)[0] == Field { path: "name", kind: "text" }
+    assert reflect_fields(h).len() == 7
+    assert reflect_set(mut h, "pack.equipped", std.json.Value.Str { value: "lamp" }).is_none() && h.pack.equipped == "lamp"
+    assert reflect_set(mut h, "level", std.json.Value.Str { value: "high" }).is_some() && h.level == 1
+    assert reflect_set(mut h, "pack.colour", std.json.Value.Null) == .Some("there is no field pack.colour")
+}

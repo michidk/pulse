@@ -1,0 +1,97 @@
+/// Reflection: a value whose type derives `std.Json` can be read as a tree, read and written field by field through a
+/// dot path, and listed with the kind of each field, with no code written for its type. `pulse inspect state`,
+/// `pulse query` and `pulse edit` can then show and change a game's own types as they are.
+namespace pulse
+
+/// One field of a reflected value: its dot path (`walkers.0.x` for a list's first item) and what kind of value it holds:
+/// `number`, `text`, `bool`, `list`, `object` or `null`.
+@derive(Eq, Show) pub struct Field {
+    pub path: str
+    pub kind: str
+}
+
+/// The value as a tree of objects, lists, numbers, text and booleans, field names as in its type.
+pub fn reflect<T: std.Json>(v: T) -> std.json.Value {
+    std.json.decode<std.json.Value>(std.json.encode(v)) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+/// The field at a dot path, or null when there is none.
+pub fn reflect_get<T: std.Json>(v: T, path: str) -> std.json.Value { value_at(reflect(v), path) }
+
+/// Sets the field at a dot path. Gives why it cannot, such as a path that is not there or a value of the wrong kind,
+/// and then leaves the value as it was.
+pub fn reflect_set<T: std.Json>(mut v: T, path: str, value: std.json.Value) -> Option<str> {
+    let tree = reflect(v)
+    let parts: Vec<str> = []
+    for p in path.split(".") { parts.push(p.clone()) }
+    let .Some(changed) = set_at(tree, parts, 0, value) else { return .Some("there is no field $path") }
+    let back = std.json.decode<T>(changed.encode()) catch { std.json.Bad { .. } => return .Some("$path cannot hold ${value.encode()}") }
+    v = back
+    .None
+}
+
+/// Every field, depth first, in the order of the type: objects and lists, then what they hold.
+pub fn reflect_fields<T: std.Json>(v: T) -> Vec<Field> {
+    let out: Vec<Field> = []
+    fields_of(reflect(v), "", mut out)
+    out
+}
+
+priv fn kind_of(v: std.json.Value) -> str {
+    if v.is_object() { return "object" }
+    if v.is_array() { return "list" }
+    if v is std.json.Value.Number { .. } { return "number" }
+    if v is std.json.Value.Str { .. } { return "text" }
+    if v is std.json.Value.Bool { .. } { return "bool" }
+    "null"
+}
+
+priv fn fields_of(v: std.json.Value, prefix: str, mut out: Vec<Field>) {
+    if v is std.json.Value.Object { keys, values } {
+        for i in 0..keys.len() {
+            let path = if prefix.is_empty() { keys.get(i).clone() } else { "$prefix.${keys.get(i)}" }
+            out.push(Field { path: path.clone(), kind: kind_of(values.get(i)) })
+            fields_of(values.get(i).clone(), path, mut out)
+        }
+    } else if v is std.json.Value.List { items } {
+        for i in 0..items.len() {
+            let path = if prefix.is_empty() { "$i" } else { "$prefix.$i" }
+            out.push(Field { path: path.clone(), kind: kind_of(items.get(i)) })
+            fields_of(items.get(i).clone(), path, mut out)
+        }
+    }
+}
+
+/// The tree with the value at `parts[at..]` replaced, or `.None` when that path is not in it.
+priv fn set_at(tree: std.json.Value, parts: Vec<str>, at: u64, value: std.json.Value) -> Option<std.json.Value> {
+    if at == parts.len() { return .Some(value.clone()) }
+    if tree is std.json.Value.Object { keys, values } {
+        let out = std.json.object()
+        let found = false
+        for i in 0..keys.len() {
+            if keys.get(i) == parts[at] {
+                let .Some(inner) = set_at(values.get(i).clone(), parts, at + 1, value) else { return .None }
+                out.push(keys.get(i), inner)
+                found = true
+            } else {
+                out.push(keys.get(i), values.get(i).clone())
+            }
+        }
+        return if found { .Some(out.finish()) } else { .None }
+    }
+    if tree is std.json.Value.List { items } {
+        let index = std.text.parse_u64(parts[at]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        if index >= items.len() { return .None }
+        let out: Vec<std.json.Value> = []
+        for i in 0..items.len() {
+            if i == index {
+                let .Some(inner) = set_at(items.get(i).clone(), parts, at + 1, value) else { return .None }
+                out.push(inner)
+            } else {
+                out.push(items.get(i).clone())
+            }
+        }
+        return .Some(list_of(move out))
+    }
+    .None
+}

@@ -1,0 +1,54 @@
+/// Events between systems: a bus of one type that systems send to and read from.
+///
+/// An observer, which acts on an event the moment it happens, needs no engine code: it is a function taking the state
+/// and the event, and the system calls each one in a list: `for f in observers { f(mut state, event) }`. Blood 0.0.23
+/// refuses a generic helper for that loop (it cannot hand a `mut` state on to a callback), so the loop stays in the game.
+namespace pulse
+
+/// Events of one type. Each reader keeps its own [[Cursor]] and sees every event sent after it once. An event is kept
+/// for the tick it was sent in and the next, so a reader that reads every tick misses none, and the bus never grows.
+pub struct Events<T> {
+    /// Each event with the tick it was sent in, oldest first.
+    priv sent: Vec<(u64, T)> = []
+    /// The number of events ever sent before `sent[0]`.
+    priv dropped: u64 = 0
+    /// Where `pulse` reads, for [[Events.drain_named]].
+    priv told: Cursor = Cursor {}
+}
+
+/// Where one reader of an [[Events]] is.
+@derive(Copy, Eq) pub struct Cursor { priv next: u64 = 0 }
+
+/// Nothing was sent yet.
+pub fn Events.new<T>() -> Events<T> { Events {} }
+
+/// Sends an event at a tick (`step.tick`), and lets go of those sent before the tick before it.
+pub fn Events.send<T>(mut e: Events<T>, tick: u64, move event: T) {
+    let keep = 0
+    while keep < e.sent.len() && e.sent[keep].0 + 1 < tick { keep += 1 }
+    // shortcut: Blood 0.0.23 refuses drop_front on a Vec of a generic type, so the kept ones are taken one by one.
+    for _ in 0..keep { let _ = e.sent.try_remove(0) }
+    e.dropped += keep
+    e.sent.push((tick, event))
+}
+
+/// The events sent since the cursor last read, oldest first, and moves the cursor past them.
+pub fn Events.read<T: std.Clone>(e: Events<T>, mut cursor: Cursor) -> Vec<T> {
+    let out: Vec<T> = []
+    let from = if cursor.next > e.dropped { cursor.next - e.dropped } else { 0 }
+    for i in from..e.sent.len() { out.push(e.sent[i].1.clone()) }
+    cursor.next = e.dropped + e.sent.len()
+    out
+}
+
+/// How many events were sent and are still kept.
+pub fn Events.len<T>(e: Events<T>) -> u64 { e.sent.len() }
+
+/// The events `pulse` has not seen yet, named, with their data as [[reflect]] shows it: what [[App.take_events]] gives.
+pub fn Events.drain_named<T: std.Json + std.Clone>(mut e: Events<T>, name: str) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let told = e.told
+    for v in e.read(mut told) { out.push(Event { name: name.clone(), data: reflect(v) }) }
+    e.told = told
+    out
+}

@@ -1,0 +1,100 @@
+/// A game's own components: any type, kept for the entities of a [[World]] that have one, and queried alone or two at a
+/// time. A game keeps a `Components<T>` for each type it has, beside its world; its other fields are its resources.
+namespace pulse
+
+/// The components of one type: a sparse set, so finding an entity's is one step and a query visits only the entities
+/// that have one. A query visits them in the order they got it; a removal moves the last one into the gap.
+pub struct Components<T> {
+    /// For each entity index, its place in `values` plus one, or 0 for none.
+    priv slots: Vec<u32> = []
+    priv owners: Vec<Entity> = []
+    priv values: Vec<T> = []
+}
+
+/// No entity has it yet.
+pub fn Components.new<T>() -> Components<T> { Components {} }
+
+/// Gives the entity this component, in place of the one it had.
+pub fn Components.insert<T>(mut c: Components<T>, e: Entity, move value: T) {
+    let i = e.index.to_u64()
+    if c.slots.len() <= i {
+        c.slots.reserve(i + 1 - c.slots.len())
+        while c.slots.len() <= i { c.slots.push(0) }
+    }
+    if c.slots[i] > 0 {
+        c.values[c.slots[i].to_u64() - 1] = value
+        return
+    }
+    c.owners.push(e)
+    c.values.push(value)
+    c.slots[i] = c.values.len().to_u32()
+}
+
+/// Takes the entity's component away and gives it, if it had one.
+pub fn Components.remove<T>(mut c: Components<T>, e: Entity) -> Option<T> {
+    let .Some(at) = c.place(e) else { return .None }
+    let last = c.values.len() - 1
+    let value = c.values.swap_remove(at) catch { std.NotFound => return .None }
+    let _ = c.owners.swap_remove(at) catch { std.NotFound => return .None }
+    if at < last { c.slots[c.owners[at].index.to_u64()] = (at + 1).to_u32() }
+    c.slots[e.index.to_u64()] = 0
+    .Some(value)
+}
+
+/// Where the entity's component is in `values`.
+fn Components.place<T>(c: Components<T>, e: Entity) -> Option<u64> {
+    let i = e.index.to_u64()
+    if i >= c.slots.len() || c.slots[i] == 0 { return .None }
+    .Some(c.slots[i].to_u64() - 1)
+}
+
+pub fn Components.has<T>(c: Components<T>, e: Entity) -> bool { c.place(e).is_some() }
+
+/// A copy of the entity's component.
+pub fn Components.get<T: std.Clone>(c: Components<T>, e: Entity) -> Option<T> {
+    let .Some(at) = c.place(e) else { return .None }
+    .Some(c.values[at].clone())
+}
+
+/// How many entities have one.
+pub fn Components.len<T>(c: Components<T>) -> u64 { c.values.len() }
+
+/// Changes the entity's component in place; false when it has none.
+pub fn Components.update<T>(mut c: Components<T>, e: Entity, f: (mut T) -> ()) -> bool {
+    let .Some(at) = c.place(e) else { return false }
+    f(mut c.values[at])
+    true
+}
+
+/// Visits each entity that has one, with its component.
+pub fn Components.each<T>(c: Components<T>, f: (Entity, T) -> ()) { for i in 0..c.values.len() { f(c.owners[i], c.values[i]) } }
+
+/// Visits each entity that has one, and may change its component.
+pub fn Components.each_mut<T>(mut c: Components<T>, f: (Entity, mut T) -> ()) { for i in 0..c.values.len() { f(c.owners[i], mut c.values[i]) } }
+
+/// Visits each entity that has both, with both, in the order of `a`.
+pub fn query<A, B>(a: Components<A>, b: Components<B>, f: (Entity, A, B) -> ()) {
+    for i in 0..a.values.len() {
+        if b.place(a.owners[i]) is .Some(at) { f(a.owners[i], a.values[i], b.values[at]) }
+    }
+}
+
+/// Visits each entity that has both, with both, and may change the second, in the order of `a`.
+pub fn query_mut<A, B>(a: Components<A>, mut b: Components<B>, f: (Entity, A, mut B) -> ()) {
+    for i in 0..a.values.len() {
+        if b.place(a.owners[i]) is .Some(at) { f(a.owners[i], a.values[i], mut b.values[at]) }
+    }
+}
+
+/// Adds each component to its entity's row, under `name`, as [[reflect]] shows it, so `pulse query` and
+/// `pulse inspect entity` show a game's own components with no code for them.
+pub fn Components.add_to_rows<T: std.Json>(c: Components<T>, name: str, mut rows: Vec<EntityRow>) {
+    for r in 0..rows.len() {
+        let .Some(at) = c.place(Entity { index: rows[r].index.to_u32() }) else { continue }
+        let o = std.json.object()
+        let had = rows[r].components.clone()
+        if had is std.json.Value.Object { keys, values } { for k in 0..keys.len() { o.push(keys.get(k), values.get(k).clone()) } }
+        o.push(name, reflect(c.values[at]))
+        rows[r].components = o.finish()
+    }
+}
