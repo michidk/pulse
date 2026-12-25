@@ -1,6 +1,7 @@
 /// Harbor: a small game built on Pulse from outside the engine, through its public API only. A boat carries crates
-/// from the home pier (west) to the east pier. It has its own actions (steer, trim the sail, load and unload, a menu),
-/// its own events, its own entity table with generations, and a menu it reports as a UI tree.
+/// from the home pier (west) to the east pier. It has its own actions (steer, trim the sail, load and unload, a menu,
+/// fit a lantern, open the warehouse gate), its own events, its own entity table with generations, a menu it reports as
+/// a UI tree, a voyage timer, and a crate the harbor master will inspect, which only a developer may see.
 namespace harbor
 
 /// Read from the game's own directory: `pulse session start` runs the game there.
@@ -52,6 +53,14 @@ pub struct Harbor {
     /// The pier the boat is docked at: 0 home, 1 east.
     pub docked: Option<u64> = .None
     pub delivered: u64 = 0
+    /// Ticks with a crate on board: the voyage's own timer.
+    pub voyage: u64 = 0
+    /// The crate (1 to 3, in loading order) the harbor master will inspect. Hidden from players.
+    pub inspection: u64 = 2
+    /// Whether the boat carries its lantern: fitted only at the home pier.
+    pub lantern: bool = false
+    /// The warehouse gate on the east pier: locked until a crate is delivered.
+    pub gate_open: bool = false
     pub orbit: pulse.Orbit = pulse.Orbit { target: math.Vec3.ZERO, yaw: 0.6, pitch: 0.55, distance: 30.0 }
     priv events: Vec<pulse.Event> = []
 }
@@ -95,6 +104,8 @@ priv fn apply_actions(mut h: Harbor, step: pulse.Step) {
                 if a.integer("item") == 2 { h.boat.anchored = !h.boat.anchored }
                 h.menu_open = false
             }
+            "boat.equip" => h.lantern = true,
+            "gate.open" => h.gate_open = true,
             "cargo.load" => if first_at(h, .Dock) is .Some(slot) {
                 let to = move_crate(mut h, slot, .Hold)
                 let d = std.json.object()
@@ -119,6 +130,7 @@ priv fn apply_actions(mut h: Harbor, step: pulse.Step) {
 priv fn sail(mut h: Harbor) {
     let target = if h.boat.anchored || h.boat.aground { 0.0 } else { h.boat.trim * FULL_SPEED }
     h.boat.speed += (target - h.boat.speed) * 0.05
+    if count_at(h, .Hold) > 0 { h.voyage += 1 }
     if h.boat.speed < 0.001 { h.boat.speed = 0.0 }
 }
 
@@ -196,8 +208,8 @@ impl pulse.App for Harbor {
     fn systems() -> Vec<str> { ["actions", "sail", "steer", "dock", "orbit"] }
     fn access() -> Vec<pulse.SystemAccess> {
         [
-            pulse.SystemAccess { system: "actions", reads: ["step.actions", "cargo"], writes: ["boat.rudder", "boat.trim", "boat.anchored", "menu", "cargo", "delivered", "events"] },
-            pulse.SystemAccess { system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground"], writes: ["boat.speed"] },
+            pulse.SystemAccess { system: "actions", reads: ["step.actions", "cargo"], writes: ["boat.rudder", "boat.trim", "boat.anchored", "menu", "cargo", "delivered", "lantern", "gate_open", "events"] },
+            pulse.SystemAccess { system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground", "cargo"], writes: ["boat.speed", "voyage"] },
             pulse.SystemAccess { system: "steer", reads: ["boat.rudder", "boat.speed"], writes: ["boat.heading", "boat.x", "boat.z", "boat.aground", "events"] },
             pulse.SystemAccess { system: "dock", reads: ["boat.x", "boat.z", "boat.speed"], writes: ["docked", "events"] },
             pulse.SystemAccess { system: "orbit", reads: ["step.input.orbit"], writes: ["orbit"] },
@@ -217,6 +229,8 @@ impl pulse.App for Harbor {
         })
         all.push(pulse.ActionSpec { name: "cargo.load", purpose: "Load a crate from the home pier onto the boat.", effects: "moves a crate: its old reference goes stale", example: "{}" })
         all.push(pulse.ActionSpec { name: "cargo.unload", purpose: "Unload a crate from the boat onto the east pier.", effects: "moves a crate and counts it as delivered", example: "{}" })
+        all.push(pulse.ActionSpec { name: "boat.equip", purpose: "Fit the lantern. Only at the home pier.", effects: "lantern", example: "{}" })
+        all.push(pulse.ActionSpec { name: "gate.open", purpose: "Open the warehouse gate on the east pier. It is locked until a crate is delivered.", effects: "gate_open", example: "{}" })
         all.push(pulse.ActionSpec { name: "menu.open", purpose: "Open the menu. Sailing and cargo wait until it is closed.", effects: "menu", example: "{}" })
         all.push(pulse.ActionSpec {
             name: "menu.choose", purpose: "Choose an item of the open menu: see pulse inspect ui.",
@@ -264,6 +278,14 @@ impl pulse.App for Harbor {
         if action == "camera.orbit" { return .None }
         if h.menu_open { return .Some("the menu is open: menu.choose with item 1 to resume") }
         if h.boat.aground && (action == "boat.steer" || action == "sail.trim") { return .Some("the boat is on the rocks") }
+        if action == "boat.equip" {
+            if h.lantern { return .Some("the lantern is fitted already") }
+            if h.docked != .Some(0) { return .Some("the lantern is fitted only at the home pier") }
+        }
+        if action == "gate.open" {
+            if h.gate_open { return .Some("the gate is open already") }
+            if h.delivered == 0 { return .Some("the warehouse gate is locked until a crate is delivered") }
+        }
         if action == "cargo.load" {
             if h.docked != .Some(0) { return .Some("the boat is not docked at the home pier") }
             if first_at(h, .Dock).is_none() { return .Some("there is no crate left on the home pier") }
@@ -316,9 +338,14 @@ impl pulse.App for Harbor {
         o.push("on_dock", std.json.Value.from_u64(count_at(h, .Dock)))
         o.push("in_hold", std.json.Value.from_u64(count_at(h, .Hold)))
         o.push("delivered", std.json.Value.from_u64(h.delivered))
+        o.push("voyage", std.json.Value.from_u64(h.voyage))
+        o.push("inspection", std.json.Value.from_u64(h.inspection))
+        o.push("lantern", std.json.Value.Bool { value: h.lantern })
+        o.push("gate_open", std.json.Value.Bool { value: h.gate_open })
         o.push("orbit", pulse.orbit_json(h.orbit))
         o.finish()
     }
+    fn hidden() -> Vec<str> { ["game.inspection"] }
     fn event_names() -> Vec<str> { ["boat.docked", "boat.aground", "cargo.loaded", "cargo.delivered"] }
     fn take_events(mut h: Harbor) -> Vec<pulse.Event> { std.mem.take(mut h.events) }
     fn entities(h: Harbor) -> Vec<pulse.EntityRow> {

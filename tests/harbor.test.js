@@ -37,11 +37,11 @@ describe("harbor, a game outside the engine", () => {
     const games = ok("games", "list", "--project", project).result.games;
     expect(games.find((g) => g.name === "harbor").source).toBe(`${project}/pulse-game.json`);
     const actions = at("describe", "actions").result;
-    expect(actions.map((a) => a.name)).toEqual(["camera.orbit", "boat.steer", "sail.trim", "cargo.load", "cargo.unload", "menu.open", "menu.choose"]);
+    expect(actions.map((a) => a.name)).toEqual(["camera.orbit", "boat.steer", "sail.trim", "cargo.load", "cargo.unload", "boat.equip", "gate.open", "menu.open", "menu.choose"]);
     expect(actions.find((a) => a.name === "sail.trim")).toMatchObject({ source: "game", available: true });
     expect(actions.find((a) => a.name === "cargo.unload")).toMatchObject({ available: false, reason: "the boat is not docked at the east pier" });
     const schedule = at("describe", "state").result.schedule;
-    expect(schedule.find((x) => x.system === "sail")).toEqual({ system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground"], writes: ["boat.speed"] });
+    expect(schedule.find((x) => x.system === "sail")).toEqual({ system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground", "cargo"], writes: ["boat.speed", "voyage"] });
   });
 
   test("its checks are the game's: a trim out of range is invalid, unloading at home is unavailable", () => {

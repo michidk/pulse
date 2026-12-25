@@ -253,8 +253,10 @@ The host has already checked `amount` against its range when the system sees it.
 ## A game outside the engine
 
 [`consumers/harbor`](../consumers/harbor) is a game that is not built into `pulse`: a boat that carries crates
-between two piers, with its own actions (`boat.steer`, `sail.trim`, `cargo.load`, `cargo.unload`, `menu.open`,
-`menu.choose`), events, entities with generations, a declared schedule and a menu. Its gameplay package uses only
+between two piers, with its own actions (`boat.steer`, `sail.trim`, `cargo.load`, `cargo.unload`, `boat.equip`,
+`gate.open`, `menu.open`, `menu.choose`), events, entities with generations, a declared schedule, a menu, a voyage
+timer, a warehouse gate that is locked until a crate is delivered, and a crate the harbor master will inspect, which
+it lists in `pulse.App.hidden`. Its gameplay package uses only
 Pulse's public API and has no capabilities; a small host package provides the GPU and physics services and calls
 `pulse.host.serve<harbor.Harbor>`. Its `pulse-game.json` names that binary, so
 `pulse session start harbor --project consumers/harbor` starts it like any example. `just harbor` builds it;
