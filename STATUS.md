@@ -66,6 +66,7 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M4: validation and window | `particles.validation`, `particles.window` | pass |
 | Physics: bodies fall, rest and repeat | `just test` (`pkg/physics`) | pass: a crate dropped from 2 m rests at a height of 0.5; the same bodies and steps give bit-equal poses |
 | Physics: the Rapier seam refuses what it cannot trust | `just test` (`cargo test` in `pkg/physics/native`) | pass: freed, stale and made-up handles do nothing, closing twice too; a reused slot is not reached by an old handle; NaN, infinite, zero or negative sizes, a zero rotation, negative density and a wrong length are refused, and the bodies after a refused one keep their numbers |
+| Shaders compile, and the prelude matches the bytes Pulse writes | `just test` (`pkg/render/shaders_tests.blood`) | pass: every shader of the examples and of harbor compiles with `pulse.SHADER_PRELUDE` under bnaga; `Object` is 256 bytes with fields at 0, 64, 128, 192, 208, 224 and 240, `Sprites` 96 bytes at 0, 64 and 80, as `object_bytes` and `sprite_bytes` write; a shader that declares `Object` again is refused at its line |
 | The safety boundary | `tests/boundary.test.js` | pass: only the six trusted packages declare `ffi`, only they and `pulse.render` and `pulse.host` have `allow_ffi`, only the six system packages hold capabilities; giving the cube a capability fails it |
 | Physics: Rapier's poses reach the pixels | `crates.poses`, `crates.poses_negative_control` | pass: five crates show their colors where Rapier has them at ticks 0, 20 and 240; the picture at tick 240 fails all 5 checks of the poses at tick 0 |
 | Physics: the demo | `crates.pixels`, `crates.validation`, `crates.window` | pass: the ball moves crates by more than 0.3 m, the picture is the same twice, 22 draws for 22 bodies |
@@ -174,7 +175,8 @@ What these numbers are, and are not:
 - **The web page in a browser.** No browser with a WebGPU adapter has opened it: the browser here has none, and it
   showed the page's fallback (the desktop screenshot and a message). Chrome compiles WGSL with Tint, not with naga as
   Deno and bgpu do, so a shader Tint refuses would only show there. Keys, dragging and the pointer were not tried.
-- **Shader diagnostics** are reported as `file:line:column: message`, but no test feeds a broken shader yet.
+- **Shader diagnostics** are reported as `file:line:column: message`. bnaga's are tested
+  (`pkg/render/shaders_tests.blood`); no test feeds a broken shader to `Gpu.create_pipeline` yet.
 - **Local commands outside the checkout.** `pulse bench`, `capture`, `run` and `verify` read the examples' shaders by
   paths from the root of the checkout, so they work only from there; sessions do not have this limit.
 - **Recordings over a minute long.** A session started with `--record` keeps the changes of 3600 ticks; after that a

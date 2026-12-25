@@ -3,7 +3,7 @@
 /// alone sees what it carries. The arrow keys, which give the engine's `camera.orbit`, walk the first walker.
 namespace inventory
 
-pub const SHADER: str = "examples/inventory/inventory.wgsl"
+pub const SHADER: str = "examples/scene/scene.wgsl"
 pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.02, g: 0.02, b: 0.03 }
 
 /// The grid goes from -REACH to REACH cells on both axes.

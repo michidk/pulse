@@ -62,6 +62,13 @@ control in `pulse verify`) without touching the example.
   number but stays out of the simulation, at the origin. The only `unsafe` left reads the `(pointer, length)` slices
   Blood's ABI hands over. Its tests (`cargo test`, part of `just test`) feed it freed, stale and invented handles and
   each kind of bad number. What this cannot cover: bugs inside Rapier, bgpu or the Vulkan driver.
+- **The GPU calls are checked by bgpu.** bgpu is a Blood port of wgpu and checks every call as wgpu does, with or
+  without `Options.validation` (which only adds the Vulkan layers): a write past the end of a buffer and a draw that
+  reads past its vertices, instances or indices are refused, shaders read buffers with bounds checks, and the device
+  asks for `robustBufferAccess`. `pulse.gpu` keeps every bgpu object private behind linear Pulse types. The one raw
+  value it takes, the window handle in `SurfaceSource.of`, needs a dependency with `allow_ffi` to name.
+- **The page's exports take handles, not pointers.** `pulse.wasm` keeps each example in a `std.hot` box, which refuses a
+  closed or made-up handle, and checks the numbers the page passes (a non-positive aspect becomes 1).
 
 ## Decisions
 
@@ -82,6 +89,12 @@ control in `pulse verify`) without touching the example.
 - **Shaders are files.** WGSL lives in `.wgsl` files beside the example, and a frame names them by path from the root of
   the repository. Blood 0.0.19 has no way to embed a file, so `pulse` reads them at run time and must be started from
   the root. Diagnostics name the file, line and column.
+- **Pulse declares the uniforms it writes.** `pulse.SHADER_PRELUDE` holds the structs `Object` and `Sprites`, which
+  `pulse.object_bytes` and `pulse.sprite_bytes` fill, and goes after the text of every shader, on the desktop and on
+  the page; a shader uses them and must not declare them again. After, because WGSL lets a declaration follow its use
+  and the line numbers of a shader's errors stay those of its file. It is plain WGSL, so it can become an imported
+  module once a WESL linker exists. `pkg/render/shaders_tests.blood` compiles every shader with bnaga and checks that
+  the structs lie where the Blood code writes them.
 - **Colors are linear.** Shaders and `pulse.Color` are in linear light. Targets are sRGB encoded, off screen
   (`Rgba8UnormSrgb`) and in a window (the surface's format seen as sRGB), so both show the same picture.
 - **Acceptance checks live in the host.** The probes of `pulse verify` are in `pkg/cli/verify.blood`, not in the

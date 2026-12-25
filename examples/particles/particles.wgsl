@@ -1,11 +1,6 @@
 // Draws each instance as a round dot on a square that faces the camera. The colors are added to the picture.
 
-struct Sprites {
-    clip_from_world: mat4x4<f32>,
-    // The directions that are right and up in the picture, in the world.
-    camera_right: vec4<f32>,
-    camera_up: vec4<f32>,
-}
+// `Sprites` is the uniform `pulse.sprite_bytes` writes; Pulse adds its declaration (`pulse.SHADER_PRELUDE`).
 @group(0) @binding(0) var<uniform> sprites: Sprites;
 
 struct Corner {

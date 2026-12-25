@@ -4,16 +4,7 @@
 // no highlights, no metal or roughness, no shadows and no tone mapping; a color brighter than 1 is cut off at 1.
 // The texture is sRGB encoded and read in linear light, and the target encodes the result again.
 
-struct Object {
-    clip_from_local: mat4x4<f32>,
-    world_from_local: mat4x4<f32>,
-    normal_from_local: mat4x4<f32>,
-    base_color: vec4<f32>,
-    // Points from the surface to the far light.
-    to_light: vec4<f32>,
-    light_color: vec4<f32>,
-    ambient: vec4<f32>,
-}
+// `Object` is the uniform `pulse.object_bytes` writes; Pulse adds its declaration (`pulse.SHADER_PRELUDE`).
 @group(0) @binding(0) var<uniform> object: Object;
 @group(0) @binding(1) var base_texture: texture_2d<f32>;
 @group(0) @binding(2) var base_sampler: sampler;

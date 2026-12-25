@@ -141,10 +141,13 @@ pub fn object_bytes(clip_from_world: math.Mat4, d: Draw, light: Light) -> Vec<u8
     out
 }
 
+/// How many bytes the uniform of instances takes: a matrix and two vectors.
+pub const SPRITES_SIZE: u64 = 96
+
 /// What a shader for instances reads as its uniform: `clip_from_world`, then the directions that are right and up
 /// in the picture, so that each square can face the camera.
 pub fn sprite_bytes(camera: Camera) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(96)
+    let out: Vec<u8> = Vec.with_capacity(SPRITES_SIZE)
     let m = camera.clip_from_world()
     let v = camera.view
     for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis, math.Vec4.new(v.x_axis.x, v.y_axis.x, v.z_axis.x, 0.0), math.Vec4.new(v.x_axis.y, v.y_axis.y, v.z_axis.y, 0.0)] {
@@ -152,3 +155,29 @@ pub fn sprite_bytes(camera: Camera) -> Vec<u8> {
     }
     out
 }
+
+/// The WGSL every shader gets: the uniforms [[object_bytes]] and [[sprite_bytes]] write, as the structs `Object` and
+/// `Sprites`. It goes after the shader's own text, because WGSL lets a declaration follow its use; so a shader names
+/// them without declaring them, and the line numbers in its errors stay those of its file.
+pub const SHADER_PRELUDE: str = """
+// Added by Pulse: pulse.SHADER_PRELUDE.
+struct Object {
+    clip_from_local: mat4x4<f32>,
+    world_from_local: mat4x4<f32>,
+    normal_from_local: mat4x4<f32>,
+    base_color: vec4<f32>,
+    // Points from the surface to the far light.
+    to_light: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient: vec4<f32>,
+}
+struct Sprites {
+    clip_from_world: mat4x4<f32>,
+    // The directions that are right and up in the picture, in the world.
+    camera_right: vec4<f32>,
+    camera_up: vec4<f32>,
+}
+"""
+
+/// What the GPU compiles for the text of a shader file: the file, then [[SHADER_PRELUDE]].
+pub fn shader_source(file: str) -> str { "${file}\n${SHADER_PRELUDE}" }

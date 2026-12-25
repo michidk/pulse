@@ -41,7 +41,15 @@ export async function loadEngine(fetchBytes) {
   }
   pulse = (await WebAssembly.instantiate(await fetchBytes('pulse.wasm'), { env })).instance.exports
   if (typeof pulse.__wasm_call_ctors === 'function') pulse.__wasm_call_ctors()
-  return { pulse, physics }
+  // What goes after the text of every shader file, as on the desktop: see `pulse.shader_source`.
+  const n = pulse.pulse_web_prelude(0, 0) >>> 0
+  const ptr = pulse.blood_alloc(n, 16) >>> 0
+  let prelude
+  try {
+    pulse.pulse_web_prelude(ptr, n)
+    prelude = decoder.decode(new Uint8Array(pulse.memory.buffer, ptr, n))
+  } finally { pulse.blood_free(ptr, n) }
+  return { pulse, physics, prelude }
 }
 
 /// Says where Blood stopped, after a trap.

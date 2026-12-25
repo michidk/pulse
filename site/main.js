@@ -270,7 +270,7 @@ async function start() {
   device.addEventListener('uncapturederror', (e) => fail(Error(e.error.message)))
   try {
     state.engine = await loadEngine(fetchBytes)
-    state.renderer = new Renderer(device, canvas, fetchText)
+    state.renderer = new Renderer(device, canvas, fetchText, state.engine.prelude)
   } catch (err) {
     fail(err)
     return

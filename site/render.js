@@ -41,11 +41,12 @@ export async function openGpu() {
 }
 
 export class Renderer {
-  /// `fetchText(path)` reads a shader of the site.
-  constructor(device, canvas, fetchText) {
+  /// `fetchText(path)` reads a shader of the site, and `prelude` goes after it (the engine's `prelude`).
+  constructor(device, canvas, fetchText, prelude) {
     this.device = device
     this.canvas = canvas
     this.fetchText = fetchText
+    this.prelude = prelude
     this.context = canvas.getContext('webgpu')
     // The picture is written in sRGB, as on the desktop: shaders work in linear light and the target encodes.
     const base = navigator.gpu.getPreferredCanvasFormat()
@@ -87,7 +88,7 @@ export class Renderer {
   async prepare(frame) {
     for (const d of frame.draws) {
       if (this.shaders.has(d.shader)) continue
-      const code = await this.fetchText(d.shader)
+      const code = (await this.fetchText(d.shader)) + this.prelude
       const module = this.device.createShaderModule({ label: d.shader, code })
       const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
       if (errors.length) throw Error(errors.map((m) => `${d.shader}:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))

@@ -1,0 +1,54 @@
+/// The shaders compile as the GPU gets them, and the prelude's structs are the bytes Pulse writes. Checked with bnaga,
+/// the compiler behind bgpu, so no GPU is needed.
+namespace pulse.render
+
+/// The module that a shader file's text compiles to, prelude and all, or the error as the compiler words it.
+priv fn compiled(path: str, file: str) -> Result<bnaga.Module, str> {
+    let src = pulse.shader_source(file)
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => return .Err(e.render(src, path)) }
+    let _ = try { bnaga.validate(m, bnaga.ValidationOptions {})? } catch { e => return .Err(e.report().render(src, path)) }
+    .Ok(m)
+}
+
+/// The size of struct `name` and the offset of each of its fields, in bytes.
+priv fn layout(m: bnaga.Module, name: str) -> (u32, Vec<u32>) {
+    for t in m.types.items {
+        if t.name != .Some(name.clone()) { continue }
+        let .Struct { members, span } = t.inner else { continue }
+        return (span, [m.types.member(members, i).offset for i in 0..members.len])
+    }
+    (0, [])
+}
+
+test "the prelude's structs lie where object_bytes and sprite_bytes write" {
+    let .Ok(m) = compiled("prelude", "") else { return assert false }
+    // Three matrices, then four vectors; one matrix, then two vectors.
+    assert layout(m, "Object") == (pulse.OBJECT_SIZE.to_u32(), [0, 64, 128, 192, 208, 224, 240])
+    assert layout(m, "Sprites") == (pulse.SPRITES_SIZE.to_u32(), [0, 64, 80])
+    let d = pulse.Draw { material: pulse.Material { shader: "s.wgsl" } }
+    assert pulse.object_bytes(math.Mat4.IDENTITY, d, pulse.Light {}).len() == pulse.OBJECT_SIZE
+    assert pulse.sprite_bytes(pulse.Camera {}).len() == pulse.SPRITES_SIZE
+}
+
+test "every shader of the examples and of harbor compiles with the prelude" {
+    provide { std.sys.Host } {
+        let paths: Vec<str> = ["consumers/harbor/harbor.wgsl"]
+        for dir in std.sys.Fs.list("examples") ?? [] {
+            for f in std.sys.Fs.list("examples/${dir.name}") ?? [] { if f.name.ends_with(".wgsl") { paths.push("examples/${dir.name}/${f.name}") } }
+        }
+        // Run from the root of the repository; fewer would mean the files were not found.
+        assert paths.len() >= 5
+        for p in paths {
+            let read: Option<str> = try std.sys.Fs.read_text(p)
+            let .Some(file) = read else { return assert false }
+            // A failure shows the compiler's message.
+            if compiled(p, file) is .Err(why) { assert why == "" }
+        }
+    }
+}
+
+test "a shader that declares a struct of the prelude again does not compile, and the error shows its line" {
+    let .Err(why) = compiled("old.wgsl", "// An old shader.\n\nstruct Object { clip_from_local: mat4x4<f32> }") else { return assert false }
+    // The prelude's declaration is the one refused; the shader's own shows at its line, as the first.
+    assert why.contains("redefinition of `Object`") && why.contains("3 | struct Object { clip_from_local")
+}

@@ -78,6 +78,15 @@ pub fn pulse_web_read(handle: u64, mut out: [u8]) -> u32 {
     n.to_u32()
 }
 
+/// Copies what the page adds to the end of every shader file, `pulse.shader_source("")`, into `out`, as much as fits.
+/// Returns its whole length, so a call with no room asks how much room it needs.
+@export("pulse_web_prelude")
+pub fn pulse_web_prelude(mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(pulse.shader_source(""))
+    for i in 0..std.num.min(out.len(), bytes.len()) { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}
+
 /// The meshes and textures of the example, in the order its frames name them. See [[pulse.web.assets_bytes]].
 @export("pulse_web_assets")
 pub fn pulse_web_assets(handle: u64) -> u32 {

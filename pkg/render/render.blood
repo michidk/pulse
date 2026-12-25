@@ -66,7 +66,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
                 vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, instance: if d.instances.is_some() { [.F32x4, .F32x4] } else { [] },
                 depth: m.depth, depth_write: m.blend is .Opaque, cull_back: m.cull_back, front_cw: m.mirrored, blend: blend_of(m.blend),
             }
-            r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, wgsl, r.format, options)?)
+            r.pipelines.insert(key.clone(), gpu.create_pipeline(m.shader, pulse.shader_source(wgsl), r.format, options)?)
         }
         let pipeline = r.pipelines.get(key) catch { NotFound { .. } => continue }
         if d.instances is .Some(batch) {
@@ -80,7 +80,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame)
             let slot = used.lookup(key) ?? 0
             used.insert(key.clone(), slot + 1)
             if slot >= pool.len() {
-                pool.push(gpu.create_uniform(pipeline, 96))
+                pool.push(gpu.create_uniform(pipeline, pulse.SPRITES_SIZE))
                 r.uniforms.insert(key.clone(), pool.clone())
             }
             gpu.write_uniform(pool[slot], pulse.sprite_bytes(frame.camera))

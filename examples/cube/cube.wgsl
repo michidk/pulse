@@ -1,9 +1,6 @@
 // Draws a mesh with the color of each vertex, unlit.
 
-struct Object {
-    clip_from_local: mat4x4<f32>,
-    world_from_local: mat4x4<f32>,
-}
+// `Object` is the uniform `pulse.object_bytes` writes; Pulse adds its declaration (`pulse.SHADER_PRELUDE`).
 @group(0) @binding(0) var<uniform> object: Object;
 
 struct Corner {

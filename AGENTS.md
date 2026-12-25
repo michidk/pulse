@@ -64,6 +64,8 @@ result per call with `--json`, no network and no model.
   the `match`es in `web/main.blood`, `DEMOS` and `INFO` in `site/`, and `TICKS` in `site/webgpu_check.js`. A change
   to the byte layout of `pkg/web/wire.blood` changes `site/engine.js` in the same commit. The page draws what Blood
   hands it: put new drawing logic in Blood, not in JavaScript.
+- A shader uses the uniform structs `Object` and `Sprites` from `pulse.SHADER_PRELUDE` and never declares them. A
+  change to `object_bytes` or `sprite_bytes` changes the prelude and `pkg/render/shaders_tests.blood` with it.
 - The files in `assets/` are written by `tools/make_assets.py`. Change the script and run `just assets`, then
   `just validate-assets`; never edit a `.glb` by hand or add a model from elsewhere without its license.
 - Never state a benchmark number without the adapter it ran on. `llvmpipe` is a CPU: its numbers are not GPU

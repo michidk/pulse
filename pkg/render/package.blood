@@ -6,6 +6,8 @@ Package {
         Dep { name: "pulse" }
         Dep { name: "math", source: .Blood }
         Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+        // Only its tests use it: they compile the shaders without a GPU.
+        Dep { name: "bnaga" }
     ]
     caps: [.Env, .Fs]
 }

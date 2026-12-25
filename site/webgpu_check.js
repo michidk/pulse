@@ -55,7 +55,7 @@ const pictures = {}
 console.log(`adapter: ${adapter.info.description || adapter.info.device}`)
 for (const [i, name] of DEMOS.entries()) {
   const demo = new Demo(engine, i, ASSETS[name] ? await fetchBytes(ASSETS[name]) : undefined)
-  const renderer = new Renderer(device, canvas, fetchText)
+  const renderer = new Renderer(device, canvas, fetchText, engine.prelude)
   renderer.upload(demo.assets())
   for (let t = 0; t < TICKS[name]; t++) demo.step()
   const frame = demo.frame(W / H)
