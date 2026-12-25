@@ -132,13 +132,11 @@ pub fn layer_was_loaded(stderr: str) -> bool {
 
 /// Vulkan's validation messages go straight to the standard error, so this runs the game's own binary as a child to
 /// capture `game` with validation on and the loader's log turned up, and reads what it wrote.
-pub fn check_validation(game: str, dir: str, mut v: Verify) needs { std.sys.Process } {
+pub fn check_validation(game: str, dir: str, mut v: Verify) needs { std.sys.Process, std.sys.Env } {
     let name = "$game.validation"
     let picture = "$dir/$game-validated.png"
-    // The shell's parent is this program, which Linux names under /proc.
-    let cmd = std.sys.command("sh")
-    for a in ["-c", "VK_LOADER_DEBUG=layer exec /proc/$$PPID/exe \"$$@\"", "pulse", "capture", game.clone(), "--tick", "30", "--validation", "--out", picture.clone()] { std.sys.arg(mut cmd, a) }
-    std.sys.timeout(mut cmd, 120_000_000_000)
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return v.skipped.push(Skipped { name, reason: "could not locate this game's executable for a validation capture" }) }
+    let cmd = validation_command(program, game, picture, std.sys.Env.vars())
     let out = std.sys.run_bytes(cmd, 0) catch { std.sys.IoError { .. } => return v.skipped.push(Skipped { name, reason: "could not run a capture as a child process" }) }
     let stderr = std.text.from_utf8_slice(out.stderr) catch { std.Malformed { .. } => return v.skipped.push(Skipped { name, reason: "what the capture wrote to the standard error is not text" }) }
     if !layer_was_loaded(stderr) { return v.skipped.push(Skipped { name, reason: "$LAYER is not installed, or the loader did not load it" }) }
@@ -146,6 +144,19 @@ pub fn check_validation(game: str, dir: str, mut v: Verify) needs { std.sys.Proc
     let ran = out.status == std.sys.Exit.Code { code: 0 }
     let detail = if !ran { "the capture with validation on failed" } else if messages.is_empty() { "$LAYER was loaded and reported nothing" } else { std.text.join(messages, "; ") }
     v.add(name, ran && messages.is_empty(), detail, .Some(picture))
+}
+
+priv fn validation_command(program: str, game: str, picture: str, inherited: [(str, str)]) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for word in ["capture", game.clone(), "--tick", "30", "--validation", "--out", picture.clone()] { std.sys.arg(mut cmd, word) }
+    let environment: Vec<str> = []
+    for entry in inherited {
+        if entry.0 != "VK_LOADER_DEBUG" { environment.push("${entry.0}=${entry.1}") }
+    }
+    environment.push("VK_LOADER_DEBUG=layer")
+    cmd.env = .Some(environment)
+    std.sys.timeout(mut cmd, 120_000_000_000)
+    cmd
 }
 
 /// Shows a game in a window, resizes it on the way and closes it. `asset` is the GLB file it loads, empty for none.

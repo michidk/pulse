@@ -1,6 +1,7 @@
 /// The M3 example: a scene from a GLB file, with textures and one far light, seen by a camera that can orbit it.
 Package {
     name: "scene"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

@@ -38,9 +38,11 @@ control in `pulse verify`) without touching the example.
 
 - **bgpu stays private.** Only `pulse.gpu` and `pulse.platform` depend on bgpu packages. The one bgpu type in a public
   signature is the window handle that `pulse.gpu.SurfaceSource.of` takes from `pulse.platform`; nothing else names one. Moving the bgpu pin, or replacing bgpu, changes `pkg/gpu` and nothing else.
-- **One native host.** Calling the GPU needs the service bundle `pulse.gpu.Host`. Providing its driver half,
+- **Native hosts only at executable roots.** Calling the GPU needs the service bundle `pulse.gpu.Host`. Providing its driver half,
   `pulse.gpu.Driver` (and `pulse.platform.System` for windows), takes `provide { std.Unsafe }`, which Blood allows only at the root of a package that declares
-  `ffi`. `pulse.cli` is that package, and its `main` is the only place that does it, without naming bgpu. Engine and example functions state `needs { pulse.gpu.Host }`
+  `ffi`. The roots are `pulse.cli`, each `examples/*/host`, and `consumers/harbor/host`; their `main` installs the
+  providers without naming bgpu. These empty `ffi: Ffi {}` declarations authorize provider installation, not extra
+  C symbols. Engine and example functions state `needs { pulse.gpu.Host }`
   and cannot call C themselves.
 - **Examples hold no rights.** An example package has no `ffi` field and `caps: []`. It cannot open files, read the
   environment or reach the driver, only describe frames. `pulse run` and `pulse capture` run it.
@@ -51,7 +53,8 @@ control in `pulse verify`) without touching the example.
 - **Capabilities are listed.** Every `package.blood` states its `caps`. `pulse.gpu` has `.Env` only because bgpu's
   types read the `WGPU_*` variables.
 - **The safety boundary is in the manifests.** Only `pulse.gpu` and `pulse.platform` (bgpu, Vulkan, the window),
-  `pulse.physics` (Rapier), `pulse.wasm` (the page's imports) and the program roots `pulse.cli` and `harbor.host`
+  `pulse.physics` (Rapier), `pulse.wasm` (the page's imports) and the program roots `pulse.cli`, `harbor.host` and
+  `examples/*/host`
   declare `ffi`; `pulse.render` and `pulse.host` only wrap them. Everything else, `pulse`, `pulse.gltf`, `pulse.web`,
   the examples and harbor's gameplay, is pure Blood with `caps: []`. `tests/boundary.test.js` reads every manifest and
   fails when a package outside these lists gains `ffi`, `allow_ffi` or a capability.
@@ -81,8 +84,8 @@ control in `pulse verify`) without touching the example.
 - **One draw path, two targets.** Off-screen and window rendering differ only in where the color target comes from
   and whether the frame ends in a readback or a present. The window is optional: everything that is tested must run
   without one.
-- **One binary, one CLI.** Examples are libraries that the `pulse` command links, so `pulse run triangle` and
-  `pulse capture triangle` share a host, and there is one place that produces JSON.
+- **One binary per game, one command registry.** The `pulse` command links no game. Each game's own host uses
+  `pulse.host` to answer the same commands and produce JSON.
 - **Simulation is separate from drawing.** Systems advance state in fixed steps and never touch GPU handles.
   Rendering reads a compact description extracted from that state, so a tick can be rendered exactly, without
   waiting for the clock.
@@ -104,7 +107,9 @@ control in `pulse verify`) without touching the example.
   `examples/NAME/host/checks.blood`, apart from the game package, and each has a negative control that must fail.
 - **Validation is watched from outside.** The Vulkan layers write to the standard error from inside the driver, where
   no Blood service can catch them. `pulse verify GAME` runs the game's binary for a capture as a child with the loader's log on, confirms the
-  layer was inserted and fails on any warning or error it wrote.
+  layer was inserted and fails on any warning or error it wrote. It resolves its own executable through
+  `std.sys.Process.self_path`, passes arguments directly and sets `VK_LOADER_DEBUG` in the child's environment,
+  without a shell or Linux-specific `/proc` path.
 - **Nothing ahead of need.** No render graph, no second hardware abstraction, no per-entity dynamic dispatch. Each
   milestone adds the interface its example needs: target, pipeline, clear, draw, submit, readback and present in M1;
   buffers, indexed draws and depth in M2; textures and material bindings in M3; instance buffers and blending in M4.

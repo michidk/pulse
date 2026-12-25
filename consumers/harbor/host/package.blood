@@ -2,6 +2,7 @@
 /// gameplay is the `harbor` package, which has no capabilities.
 Package {
     name: "harbor.host"
+    version: "0.1.0"
     src: "."
     entry: "harbor.host.main"
     deps: [

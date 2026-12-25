@@ -1,8 +1,8 @@
 namespace pulse.host
 
 priv fn parsed(text: str) -> std.json.Value {
-    try { parse_scenario(text, "s.pulse")? } catch { Invalid { message } => {
-        dbg(message)
+    try { parse_scenario(text, "s.pulse")? } catch { Invalid { .. } => {
+        assert false
         std.json.Value.Null
     } }
 }

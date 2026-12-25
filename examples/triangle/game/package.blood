@@ -1,6 +1,7 @@
 /// The M1 example: one triangle with a red, a green and a blue corner.
 Package {
     name: "triangle"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

@@ -3,6 +3,7 @@
 /// capabilities.
 Package {
     name: "crates.host"
+    version: "0.1.0"
     src: "."
     entry: "crates.host.main"
     deps: [

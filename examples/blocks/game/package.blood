@@ -1,6 +1,7 @@
 /// The voxel example: a small world of blocks to dig into and build on.
 Package {
     name: "blocks"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

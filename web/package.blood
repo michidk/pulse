@@ -4,6 +4,7 @@
 /// leaves them undefined. That linker flag is why this is a package of its own: nothing native links it.
 Package {
     name: "pulse.wasm"
+    version: "0.1.0"
     src: "."
     deps: [
         Dep { name: "pulse" }

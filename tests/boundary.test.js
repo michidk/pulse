@@ -17,6 +17,17 @@ const WRAPS_FFI = [...FFI, "pulse.render", "pulse.host"];
 /** Packages that reach the system: files, the environment, sockets, processes, the clock. */
 const CAPS = ["pulse.gpu", "pulse.platform", "pulse.render", "pulse.host", "pulse.cli", "harbor.host", ...EXAMPLE_HOSTS];
 
+const NATIVE_DEPENDENCIES = {
+  "pulse.gpu": ["bgpu", "bgpu_core"],
+  "pulse.platform": ["pulse.gpu", "bgpu_window"],
+  "pulse.render": ["pulse.gpu"],
+  "pulse.host": ["pulse.gpu", "pulse.render", "pulse.physics", "pulse.platform"],
+  "pulse.cli": ["pulse.gpu", "pulse.render", "pulse.platform", "pulse.physics", "pulse.host"],
+  "pulse.wasm": ["pulse.physics"],
+  "harbor.host": ["pulse.host", "pulse.gpu", "pulse.physics", "pulse.platform"],
+  ...Object.fromEntries(EXAMPLE_HOSTS.map((name) => [name, ["pulse.host", "pulse.gpu", "pulse.render", "pulse.physics", "pulse.platform"]])),
+};
+
 function manifests(dir) {
   const out = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -26,13 +37,19 @@ function manifests(dir) {
   return out;
 }
 
+function nativeDependencies(text) {
+  return [...text.matchAll(/Dep\s*\{\s*name:\s*"([^"]+)"[^}]*\ballow_(?:ffi:\s*true|callbacks:\s*\[\s*[^\s\]])/g)].map((match) => match[1]);
+}
+
 const packages = manifests(root).map((file) => {
   const text = readFileSync(file, "utf8").replace(/\/\/.*$/gm, "");
   return {
     file: relative(root, file),
     name: text.match(/name:\s*"([^"]+)"/)[1],
+    version: text.match(/version:\s*"([^"]+)"/)?.[1],
     ffi: /\bffi:\s*Ffi\b/.test(text),
     allowFfi: /\ballow_ffi:\s*true\b/.test(text),
+    nativeDeps: nativeDependencies(text),
     // The thread pool (`.Scheduler`) reaches no file, socket, process or clock, so it does not count.
     deps: [...text.matchAll(/Dep\s*\{\s*name:\s*"([^"]+)"/g)].map((m) => m[1]),
     caps: ((text.match(/\bcaps:\s*\[([^\]]*)\]/) ?? [])[1] ?? "").split(",").some((c) => c.trim() && c.trim() !== ".Scheduler"),
@@ -40,6 +57,24 @@ const packages = manifests(root).map((file) => {
 });
 
 describe("the safety boundary", () => {
+  test("every owned package declares the engine version", () => {
+    const version = readFileSync(join(root, "pkg/host/registry.blood"), "utf8").match(/pub const VERSION: str = "([^"]+)"/)[1];
+    for (const owned of packages) expect(owned.version).toBe(version);
+  });
+
+  test("native grants name only the reviewed dependencies", () => {
+    const unexpected = [];
+    for (const owned of packages) {
+      for (const dependency of owned.nativeDeps) {
+        if (!(NATIVE_DEPENDENCIES[owned.name] ?? []).includes(dependency)) unexpected.push(`${owned.file}: ${dependency}`);
+      }
+    }
+    expect(unexpected).toEqual([]);
+    expect(nativeDependencies('Dep { name: "unreviewed", allow_callbacks: ["callback"] }')).toEqual(["unreviewed"]);
+    expect(nativeDependencies('Dep { name: "unreviewed", allow_ffi: true }')).toEqual(["unreviewed"]);
+    expect(nativeDependencies('Dep { name: "safe", allow_ffi: false, allow_callbacks: [] }')).toEqual([]);
+  });
+
   test("every package of the engine, the examples and harbor is checked", () => {
     const names = packages.map((p) => p.name);
     for (const n of ["pulse", "pulse.physics", "pulse.host", "pulse.cli", "pulse.wasm", "harbor", "harbor.host", "cube", "inventory"]) expect(names).toContain(n);

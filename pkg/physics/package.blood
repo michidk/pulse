@@ -3,6 +3,7 @@
 /// The Rust side is `native/`, a small crate that builds `libpulse_physics.a`; `just native` puts it in `native/lib`.
 Package {
     name: "pulse.physics"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

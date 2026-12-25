@@ -88,6 +88,26 @@ just all     # everything a change must pass
 
 The code is a Blood workspace: engine packages in [`pkg/`](pkg), demos in [`examples/`](examples), the web build in [`web/`](web) and [`site/`](site). [docs/architecture.md](docs/architecture.md) explains the layers, [CONTRIBUTING.md](CONTRIBUTING.md) has starter tasks, and [AGENTS.md](AGENTS.md) is the short version for coding agents.
 
+## Native code, child processes and checksums
+
+Pulse is a development engine, not a sandbox for untrusted games or projects. Its native boundary is limited to
+bgpu and the graphics/window drivers (`pulse.gpu`, `pulse.platform`), Rapier (`pulse.physics`), browser imports
+(`pulse.wasm`), and each executable's entry point. Those entry points declare `ffi: Ffi {}` only to install native
+providers inside `provide { std.Unsafe }`; gameplay and the engine's pure packages receive no such authority.
+`allow_ffi` grants are limited to these dependencies and their wrappers, checked by `tests/boundary.test.js`.
+The [architecture guide](docs/architecture.md#rules-the-compiler-enforces) describes the checks and remaining trust.
+
+The CLI starts the local game binary named in a project's `pulse-game.json` to run a game or serve a session.
+Verification starts that same game's executable directly for a validation capture, with `VK_LOADER_DEBUG=layer`
+in its child environment and a two-minute timeout. Executable paths and arguments are passed separately, never
+interpreted by a shell. Only open projects, manifests and game binaries you trust: a child program runs with your
+user's access, not inside Blood's capability boundary.
+
+The `sha256:` values in state, instance buffers, assets and recordings are reproducibility checksums, not signatures,
+password hashes or proof that a file or peer is trustworthy. They use Blood's unaudited `std.crypto` and must not
+protect secrets or authenticate data. Session access is checked through local socket permissions and peer credentials,
+not these digests. Do not treat Pulse's native dependencies or checksum implementation as audited security software.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). bgpu, Rapier and the other third-party code keep their own licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

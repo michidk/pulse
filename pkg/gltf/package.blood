@@ -1,6 +1,7 @@
 /// `pulse.gltf`: reads a binary glTF 2.0 file (`.glb`) into a `pulse.Scene`. Knows nothing of the GPU.
 Package {
     name: "pulse.gltf"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }, Dep { name: "image", source: .Blood }]
     caps: []

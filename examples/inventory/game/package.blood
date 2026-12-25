@@ -1,6 +1,7 @@
 /// The inventory example: two walkers on a grid, one for each local player, who pick things up and carry them.
 Package {
     name: "inventory"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

@@ -3,6 +3,7 @@
 /// capabilities.
 Package {
     name: "triangle.host"
+    version: "0.1.0"
     src: "."
     entry: "triangle.host.main"
     deps: [

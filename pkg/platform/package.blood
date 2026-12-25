@@ -1,6 +1,7 @@
 /// `pulse.platform`: the optional window and its input, on X11 or Wayland.
 Package {
     name: "pulse.platform"
+    version: "0.1.0"
     src: "."
     deps: [
         Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }

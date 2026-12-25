@@ -2,6 +2,7 @@
 /// examples too, is its own binary that `pulse` finds through its `pulse-game.json`.
 Package {
     name: "pulse.cli"
+    version: "0.1.0"
     src: "."
     entry: "pulse.cli.main"
     deps: [

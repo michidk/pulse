@@ -5,8 +5,8 @@ priv fn orbit_spec() -> ActionSpec { input_actions_named(["camera.orbit"])[0].cl
 priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 
 test "checking fills in defaults and keeps the parameters in the spec's order" {
-    let args = try { orbit_spec().check(parsed("{\"pitch\":5}"))? } catch { BadArgs { message } => {
-        dbg(message)
+    let args = try { orbit_spec().check(parsed("{\"pitch\":5}"))? } catch { BadArgs { .. } => {
+        assert false
         std.json.Value.Null
     } }
     assert args.encode() == "{\"yaw\":0.0,\"pitch\":5}"

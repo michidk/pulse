@@ -3,6 +3,7 @@
 /// capabilities.
 Package {
     name: "blocks.host"
+    version: "0.1.0"
     src: "."
     entry: "blocks.host.main"
     deps: [

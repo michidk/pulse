@@ -3,6 +3,7 @@
 /// be driven the same way as the examples (see `consumers/harbor`).
 Package {
     name: "pulse.host"
+    version: "0.1.0"
     src: "."
     deps: [
         Dep { name: "pulse" }

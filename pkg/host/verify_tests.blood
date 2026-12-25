@@ -24,6 +24,18 @@ test "validation errors and warnings are found in what a run wrote" {
     assert validation_messages("ERROR VALIDATION [VUID-x (0x1)]\n\tbad\nWARN VALIDATION [y (0x2)]\n").len() == 2
 }
 
+test "validation captures pass literal arguments and preserve the child environment" {
+    let program = "/games/a host; not a shell"
+    let game = "cube; $$(touch unwanted)"
+    let picture = "/captures/a picture; $$HOME.png"
+    let cmd = validation_command(program, game, picture, [("PATH", "/tools"), ("VK_LOADER_DEBUG", "none"), ("VK_ICD_FILENAMES", "/drivers/software.json")])
+    assert cmd.program == program
+    assert cmd.args == ["capture", game, "--tick", "30", "--validation", "--out", picture]
+    assert cmd.env == .Some(["PATH=/tools", "VK_ICD_FILENAMES=/drivers/software.json", "VK_LOADER_DEBUG=layer"])
+    assert cmd.timeout_ns == 120_000_000_000
+    assert cmd.stdout == .Capture && cmd.stderr == .Capture
+}
+
 test "linear light is encoded as sRGB" {
     assert srgb8(0.0) == 0 && srgb8(1.0) == 255 && srgb8(0.05) == 63 && srgb8(0.3333) == 156
 }

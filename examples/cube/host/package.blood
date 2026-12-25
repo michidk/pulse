@@ -3,6 +3,7 @@
 /// capabilities.
 Package {
     name: "cube.host"
+    version: "0.1.0"
     src: "."
     entry: "cube.host.main"
     deps: [

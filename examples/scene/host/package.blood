@@ -3,6 +3,7 @@
 /// capabilities.
 Package {
     name: "scene.host"
+    version: "0.1.0"
     src: "."
     entry: "scene.host.main"
     deps: [

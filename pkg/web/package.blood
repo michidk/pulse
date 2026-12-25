@@ -1,6 +1,7 @@
 /// `pulse.web`: the bytes the web page reads, made from `pulse` data. The module itself is `web/` (`pulse.wasm`).
 Package {
     name: "pulse.web"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

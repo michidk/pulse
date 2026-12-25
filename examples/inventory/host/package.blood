@@ -3,6 +3,7 @@
 /// capabilities.
 Package {
     name: "inventory.host"
+    version: "0.1.0"
     src: "."
     entry: "inventory.host.main"
     deps: [

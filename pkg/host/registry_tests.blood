@@ -14,8 +14,7 @@ test "every command's example parses, as the command it belongs to" {
         names.push(c.name.clone())
         let w = words_of(c.example)
         assert w[0] == "pulse"
-        let p = try { parse(w[1..w.len()])? } catch { Invalid { message } => {
-            dbg("${c.name}: $message")
+        let p = try { parse(w[1..w.len()])? } catch { Invalid { .. } => {
             return assert false
         } }
         assert p.spec.name == c.name && !p.help

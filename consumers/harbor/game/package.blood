@@ -2,6 +2,7 @@
 /// `pulse-game.json`. Gameplay code: no capabilities.
 Package {
     name: "harbor"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []

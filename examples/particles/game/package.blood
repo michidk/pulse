@@ -1,6 +1,7 @@
 /// The M4 example: a cloud of glowing particles pulled around by the pointer, simulated on the CPU.
 Package {
     name: "particles"
+    version: "0.1.0"
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []
