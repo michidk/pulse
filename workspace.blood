@@ -5,7 +5,7 @@
 /// listed here as members. Its tests, examples and benchmarks stay out.
 Workspace {
     members: [
-        "pkg/*", "examples/*", "web",
+        "pkg/*", "examples/*", "web", "consumers/harbor/game", "consumers/harbor/host",
         "third_party/bgpu/pkg/bgpu", "third_party/bgpu/pkg/bgpu-core", "third_party/bgpu/pkg/bgpu-hal", "third_party/bgpu/pkg/bgpu-types",
         "third_party/bgpu/pkg/bgpu-vk", "third_party/bgpu/pkg/bgpu-d3d12", "third_party/bgpu/pkg/bgpu-window", "third_party/bgpu/pkg/bnaga",
     ]

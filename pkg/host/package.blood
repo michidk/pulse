@@ -1,6 +1,6 @@
 /// `pulse.host`: runs a game for the `pulse` command. The command registry, sessions that later commands attach to over
 /// a private Unix socket, the state a session reports, and drawing a frame off screen. A game's own binary links it to
-/// be driven the same way as the examples (see `examples/external`).
+/// be driven the same way as the examples (see `consumers/harbor`).
 Package {
     name: "pulse.host"
     src: "."

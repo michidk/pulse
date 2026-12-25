@@ -1,0 +1,324 @@
+/// Harbor: a small game built on Pulse from outside the engine, through its public API only. A boat carries crates
+/// from the home pier (west) to the east pier. It has its own actions (steer, trim the sail, load and unload, a menu),
+/// its own events, its own entity table with generations, and a menu it reports as a UI tree.
+namespace harbor
+
+/// Read from the game's own directory: `pulse session start` runs the game there.
+pub const SHADER: str = "harbor.wgsl"
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.45, g: 0.62, b: 0.8 }
+
+/// The piers' x, and how close and how slow a boat must be to be docked there.
+pub const HOME_X: f32 = -12.0
+pub const EAST_X: f32 = 12.0
+pub const DOCK_RANGE: f32 = 2.5
+pub const DOCK_SPEED: f32 = 0.8
+/// Past this |z| the boat is on the rocks.
+pub const ROCKS_Z: f32 = 8.0
+/// Speed with the sail pulled all the way in, in meters a second.
+pub const FULL_SPEED: f32 = 4.0
+pub const CRATES: u64 = 3
+
+/// Where a crate is.
+@derive(Copy, Eq) pub enum Place { Dock, Hold, Delivered }
+
+priv fn place_name(p: Place) -> str { match p { .Dock => "dock", .Hold => "hold", .Delivered => "delivered" } }
+
+/// A place in the cargo table. A crate that moves is despawned and spawned again, which reuses the first free place
+/// with a higher generation: references to what was there before go stale.
+pub struct Slot {
+    pub generation: u64 = 1
+    pub alive: bool = true
+    pub place: Place = .Dock
+}
+
+pub struct Boat {
+    pub x: f32 = -10.5
+    pub z: f32 = 0.0
+    /// Radians from +X toward -Z: 0 points east.
+    pub heading: f32 = 0.0
+    pub speed: f32 = 0.0
+    /// -1 (full left) to 1 (full right).
+    pub rudder: f32 = 0.0
+    /// 0 (let out) to 1 (pulled in).
+    pub trim: f32 = 0.0
+    pub anchored: bool = false
+    pub aground: bool = false
+}
+
+pub struct Harbor {
+    pub boat: Boat = Boat {}
+    pub cargo: Vec<Slot> = []
+    pub menu_open: bool = false
+    /// The pier the boat is docked at: 0 home, 1 east.
+    pub docked: Option<u64> = .None
+    pub delivered: u64 = 0
+    pub orbit: pulse.Orbit = pulse.Orbit { target: math.Vec3.ZERO, yaw: 0.6, pitch: 0.55, distance: 30.0 }
+    priv events: Vec<pulse.Event> = []
+}
+
+priv fn number(x: f32) -> std.json.Value { pulse.f32_json(x) }
+
+priv fn event(mut h: Harbor, name: str, move data: std.json.Value) { h.events.push(pulse.Event { name: name.clone(), data }) }
+
+/// Despawns the crate in `slot` and spawns one at `to`, in the first free place. Gives that place.
+priv fn move_crate(mut h: Harbor, slot: u64, to: Place) -> u64 {
+    h.cargo[slot].alive = false
+    let free: u64 = 0
+    while free < h.cargo.len() && h.cargo[free].alive { free += 1 }
+    if free == h.cargo.len() { h.cargo.push(Slot { generation: 0 }) }
+    h.cargo[free] = Slot { generation: h.cargo[free].generation + 1, place: to }
+    free
+}
+
+/// The first live crate at this place.
+priv fn first_at(h: Harbor, place: Place) -> Option<u64> {
+    for i in 0..h.cargo.len() { if h.cargo[i].alive && h.cargo[i].place == place { return .Some(i) } }
+    .None
+}
+
+priv fn count_at(h: Harbor, place: Place) -> u64 {
+    let n: u64 = 0
+    for s in h.cargo { if s.alive && s.place == place { n += 1 } }
+    n
+}
+
+/// The reference a crate has in `pulse query`: index 1 and up (the boat is 0).
+priv fn crate_index(slot: u64) -> u64 { slot + 1 }
+
+priv fn apply_actions(mut h: Harbor, step: pulse.Step) {
+    for a in step.actions {
+        match a.name {
+            "boat.steer" => h.boat.rudder = a.number("rudder").to_f32(),
+            "sail.trim" => h.boat.trim = a.number("amount").to_f32(),
+            "menu.open" => h.menu_open = true,
+            "menu.choose" => {
+                if a.integer("item") == 2 { h.boat.anchored = !h.boat.anchored }
+                h.menu_open = false
+            }
+            "cargo.load" => if first_at(h, .Dock) is .Some(slot) {
+                let to = move_crate(mut h, slot, .Hold)
+                let d = std.json.object()
+                d.push("index", std.json.Value.from_u64(crate_index(to)))
+                d.push("generation", std.json.Value.from_u64(h.cargo[to].generation))
+                event(mut h, "cargo.loaded", d.finish())
+            },
+            "cargo.unload" => if first_at(h, .Hold) is .Some(slot) {
+                let to = move_crate(mut h, slot, .Delivered)
+                h.delivered += 1
+                let d = std.json.object()
+                d.push("index", std.json.Value.from_u64(crate_index(to)))
+                d.push("delivered", std.json.Value.from_u64(h.delivered))
+                event(mut h, "cargo.delivered", d.finish())
+            },
+            _ => (),
+        }
+    }
+}
+
+/// The sail sets the speed the boat moves toward; the anchor and the rocks hold it still.
+priv fn sail(mut h: Harbor) {
+    let target = if h.boat.anchored || h.boat.aground { 0.0 } else { h.boat.trim * FULL_SPEED }
+    h.boat.speed += (target - h.boat.speed) * 0.05
+    if h.boat.speed < 0.001 { h.boat.speed = 0.0 }
+}
+
+/// The rudder turns the boat as far as it moves; then it moves.
+priv fn steer_and_move(mut h: Harbor, dt: f32) {
+    if h.boat.aground { return }
+    h.boat.heading -= h.boat.rudder * h.boat.speed * 0.4 * dt
+    h.boat.x += std.f32.cos(h.boat.heading) * h.boat.speed * dt
+    h.boat.z -= std.f32.sin(h.boat.heading) * h.boat.speed * dt
+    if std.f32.abs(h.boat.z) > ROCKS_Z {
+        h.boat.aground = true
+        h.boat.speed = 0.0
+        let d = std.json.object()
+        d.push("x", number(h.boat.x))
+        d.push("z", number(h.boat.z))
+        event(mut h, "boat.aground", d.finish())
+    }
+}
+
+/// Docked: near a pier and slow. Telling when it changes.
+priv fn dock(mut h: Harbor) {
+    let at: Option<u64> = .None
+    if h.boat.speed < DOCK_SPEED && std.f32.abs(h.boat.z) < DOCK_RANGE {
+        if std.f32.abs(h.boat.x - HOME_X) < DOCK_RANGE { at = .Some(0) }
+        if std.f32.abs(h.boat.x - EAST_X) < DOCK_RANGE { at = .Some(1) }
+    }
+    if at != h.docked && at is .Some(pier) {
+        let d = std.json.object()
+        d.push("pier", std.json.Value.Str { value: if pier == 0 { "home" } else { "east" } })
+        event(mut h, "boat.docked", d.finish())
+    }
+    h.docked = at
+}
+
+priv fn orbit(mut h: Harbor, step: pulse.Step) { h.orbit.turn(step.input.orbit.x, step.input.orbit.y) }
+
+/// Where a crate is drawn: in a row on its pier, or on the deck.
+priv fn crate_position(h: Harbor, slot: u64) -> math.Vec3 {
+    let n = slot.to_f32()
+    match h.cargo[slot].place {
+        .Dock => math.Vec3.new(HOME_X - 2.5, 0.9, -1.2 + n * 1.2),
+        .Delivered => math.Vec3.new(EAST_X + 2.5, 0.9, -1.2 + n * 1.2),
+        .Hold => math.Vec3.new(h.boat.x - 0.6 + n * 0.6, 0.9, h.boat.z),
+    }
+}
+
+priv fn item(id: i64, label: str, enabled: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("role", std.json.Value.Str { value: "button" })
+    o.push("label", std.json.Value.Str { value: label.clone() })
+    o.push("enabled", std.json.Value.Bool { value: enabled })
+    o.push("action", std.json.Value.Str { value: "menu.choose" })
+    let args = std.json.object()
+    args.push("item", std.json.Value.from_i64(id))
+    o.push("args", args.finish())
+    o.push("children", pulse.list_of([]))
+    o.finish()
+}
+
+priv fn box(mut draws: Vec<pulse.Draw>, at: math.Vec3, size: math.Vec3, color: math.Vec4, turn: f32 = 0.0) {
+    let transform = math.Mat4.from_translation(at).mul(math.Mat4.from_rotation_y(turn)).mul(math.Mat4.from_scale(size))
+    draws.push(pulse.Draw { material: pulse.Material { shader: SHADER, base_color: color, texture: .Some(pulse.TextureId { index: 0 }) }, mesh: .Some(pulse.MeshId { index: 0 }), transform })
+}
+
+impl pulse.App for Harbor {
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> Harbor {
+        let cargo: Vec<Slot> = []
+        for _ in 0..CRATES { cargo.push(Slot {}) }
+        Harbor { cargo }
+    }
+    fn meshes(_h: Harbor) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(0.5, [math.Vec3.ONE; 6])] }
+    fn textures(_h: Harbor) -> Vec<pulse.Texture> { [pulse.Texture.solid("white", [255, 255, 255, 255])] }
+    fn bodies(_h: Harbor) -> Vec<pulse.Body> { [] }
+    fn systems() -> Vec<str> { ["actions", "sail", "steer", "dock", "orbit"] }
+    fn access() -> Vec<pulse.SystemAccess> {
+        [
+            pulse.SystemAccess { system: "actions", reads: ["step.actions", "cargo"], writes: ["boat.rudder", "boat.trim", "boat.anchored", "menu", "cargo", "delivered", "events"] },
+            pulse.SystemAccess { system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground"], writes: ["boat.speed"] },
+            pulse.SystemAccess { system: "steer", reads: ["boat.rudder", "boat.speed"], writes: ["boat.heading", "boat.x", "boat.z", "boat.aground", "events"] },
+            pulse.SystemAccess { system: "dock", reads: ["boat.x", "boat.z", "boat.speed"], writes: ["docked", "events"] },
+            pulse.SystemAccess { system: "orbit", reads: ["step.input.orbit"], writes: ["orbit"] },
+        ]
+    }
+    fn actions() -> Vec<pulse.ActionSpec> {
+        let all = pulse.input_actions_named(["camera.orbit"])
+        all.push(pulse.ActionSpec {
+            name: "boat.steer", purpose: "Set the rudder. It turns the boat as long as it moves.",
+            params: [pulse.Param { name: "rudder", help: "from full left (-1) to full right (1); 0 holds the course", min: .Some(-1.0), max: .Some(1.0) }],
+            effects: "boat.rudder, and so the heading while the boat moves", example: "{\"rudder\":0.3}",
+        })
+        all.push(pulse.ActionSpec {
+            name: "sail.trim", purpose: "Pull the sail in or let it out.",
+            params: [pulse.Param { name: "amount", help: "from let out (0) to pulled in (1)", min: .Some(0.0), max: .Some(1.0) }],
+            effects: "boat.trim, and so the speed the boat picks up", example: "{\"amount\":0.5}",
+        })
+        all.push(pulse.ActionSpec { name: "cargo.load", purpose: "Load a crate from the home pier onto the boat.", effects: "moves a crate: its old reference goes stale", example: "{}" })
+        all.push(pulse.ActionSpec { name: "cargo.unload", purpose: "Unload a crate from the boat onto the east pier.", effects: "moves a crate and counts it as delivered", example: "{}" })
+        all.push(pulse.ActionSpec { name: "menu.open", purpose: "Open the menu. Sailing and cargo wait until it is closed.", effects: "menu", example: "{}" })
+        all.push(pulse.ActionSpec {
+            name: "menu.choose", purpose: "Choose an item of the open menu: see pulse inspect ui.",
+            params: [pulse.Param { name: "item", kind: .Integer, help: "1 resumes, 2 drops or weighs the anchor", min: .Some(1.0), max: .Some(2.0) }],
+            effects: "menu, boat.anchored", example: "{\"item\":1}",
+        })
+        all
+    }
+    fn unavailable(h: Harbor, action: str) -> Option<str> {
+        if action == "menu.open" { return if h.menu_open { .Some("the menu is open already") } else { .None } }
+        if action == "menu.choose" { return if h.menu_open { .None } else { .Some("the menu is closed: menu.open first") } }
+        if action == "camera.orbit" { return .None }
+        if h.menu_open { return .Some("the menu is open: menu.choose with item 1 to resume") }
+        if h.boat.aground && (action == "boat.steer" || action == "sail.trim") { return .Some("the boat is on the rocks") }
+        if action == "cargo.load" {
+            if h.docked != .Some(0) { return .Some("the boat is not docked at the home pier") }
+            if first_at(h, .Dock).is_none() { return .Some("there is no crate left on the home pier") }
+        }
+        if action == "cargo.unload" {
+            if h.docked != .Some(1) { return .Some("the boat is not docked at the east pier") }
+            if first_at(h, .Hold).is_none() { return .Some("there is no crate on the boat") }
+        }
+        .None
+    }
+    fn update(mut h: Harbor, system: str, step: pulse.Step) {
+        match system {
+            "actions" => apply_actions(mut h, step),
+            "sail" => sail(mut h),
+            "steer" => steer_and_move(mut h, step.dt),
+            "dock" => dock(mut h),
+            "orbit" => orbit(mut h, step),
+            _ => (),
+        }
+    }
+    fn frame(h: Harbor, aspect: f32) -> pulse.Frame {
+        let draws: Vec<pulse.Draw> = []
+        box(mut draws, math.Vec3.new(0.0, -0.1, 0.0), math.Vec3.new(40.0, 0.2, 20.0), math.Vec4.new(0.1, 0.3, 0.55, 1.0))
+        for z in [0.0 - ROCKS_Z - 1.0, ROCKS_Z + 1.0] { box(mut draws, math.Vec3.new(0.0, 0.2, z), math.Vec3.new(40.0, 0.6, 2.0), math.Vec4.new(0.35, 0.33, 0.3, 1.0)) }
+        for x in [HOME_X - 2.5, EAST_X + 2.5] { box(mut draws, math.Vec3.new(x, 0.3, 0.0), math.Vec3.new(3.0, 0.6, 5.0), math.Vec4.new(0.5, 0.36, 0.2, 1.0)) }
+        let b = h.boat
+        box(mut draws, math.Vec3.new(b.x, 0.3, b.z), math.Vec3.new(2.4, 0.6, 1.0), math.Vec4.new(0.85, 0.85, 0.8, 1.0), b.heading)
+        // The sail: wider the further it is let out.
+        box(mut draws, math.Vec3.new(b.x, 1.6, b.z), math.Vec3.new(0.1 + 0.9 * (1.0 - b.trim), 2.0, 0.08), math.Vec4.new(0.95, 0.95, 0.95, 1.0), b.heading + 1.5707964)
+        for i in 0..h.cargo.len() { if h.cargo[i].alive { box(mut draws, crate_position(h, i), math.Vec3.splat(0.5), math.Vec4.new(0.8, 0.45, 0.1, 1.0)) } }
+        let o = h.orbit
+        o.target = math.Vec3.new(b.x * 0.3, 0.0, 0.0)
+        let sun = math.Mat4.from_rotation_y(0.4).mul(math.Mat4.from_rotation_x(-1.0)).transform_vector3(math.Vec3.Z.neg())
+        pulse.Frame { clear: BACKGROUND, camera: o.camera(aspect), light: pulse.Light { direction: sun, color: math.Vec3.ONE, ambient: math.Vec3.splat(0.3) }, draws }
+    }
+    fn state(h: Harbor) -> std.json.Value {
+        let b = std.json.object()
+        b.push("x", number(h.boat.x))
+        b.push("z", number(h.boat.z))
+        b.push("heading", number(h.boat.heading))
+        b.push("speed", number(h.boat.speed))
+        b.push("rudder", number(h.boat.rudder))
+        b.push("trim", number(h.boat.trim))
+        b.push("anchored", std.json.Value.Bool { value: h.boat.anchored })
+        b.push("aground", std.json.Value.Bool { value: h.boat.aground })
+        let o = std.json.object()
+        o.push("boat", b.finish())
+        o.push("docked", match h.docked { .Some(0) => std.json.Value.Str { value: "home" }, .Some(_) => std.json.Value.Str { value: "east" }, .None => std.json.Value.Null })
+        o.push("menu_open", std.json.Value.Bool { value: h.menu_open })
+        o.push("on_dock", std.json.Value.from_u64(count_at(h, .Dock)))
+        o.push("in_hold", std.json.Value.from_u64(count_at(h, .Hold)))
+        o.push("delivered", std.json.Value.from_u64(h.delivered))
+        o.push("orbit", pulse.orbit_json(h.orbit))
+        o.finish()
+    }
+    fn event_names() -> Vec<str> { ["boat.docked", "boat.aground", "cargo.loaded", "cargo.delivered"] }
+    fn take_events(mut h: Harbor) -> Vec<pulse.Event> { std.mem.take(mut h.events) }
+    fn entities(h: Harbor) -> Vec<pulse.EntityRow> {
+        let t = std.json.object()
+        t.push("position", pulse.vec3_json(math.Vec3.new(h.boat.x, 0.3, h.boat.z)))
+        let s = std.json.object()
+        s.push("heading", number(h.boat.heading))
+        s.push("speed", number(h.boat.speed))
+        let c = std.json.object()
+        c.push("transform", t.finish())
+        c.push("boat", s.finish())
+        let rows: Vec<pulse.EntityRow> = [pulse.EntityRow { index: 0, name: "boat", components: c.finish() }]
+        for i in 0..h.cargo.len() {
+            let slot = h.cargo[i]
+            if !slot.alive { continue }
+            let p = std.json.object()
+            p.push("position", pulse.vec3_json(crate_position(h, i)))
+            let k = std.json.object()
+            k.push("place", std.json.Value.Str { value: place_name(slot.place) })
+            let cc = std.json.object()
+            cc.push("transform", p.finish())
+            cc.push("cargo", k.finish())
+            rows.push(pulse.EntityRow { index: crate_index(i), generation: slot.generation, name: "crate", components: cc.finish() })
+        }
+        rows
+    }
+    fn ui(h: Harbor) -> std.json.Value {
+        let o = std.json.object()
+        o.push("role", std.json.Value.Str { value: "menu" })
+        o.push("label", std.json.Value.Str { value: "Harbor" })
+        o.push("enabled", std.json.Value.Bool { value: h.menu_open })
+        o.push("open", std.json.Value.Bool { value: h.menu_open })
+        o.push("children", pulse.list_of([item(1, "Resume", h.menu_open), item(2, if h.boat.anchored { "Weigh anchor" } else { "Drop anchor" }, h.menu_open)]))
+        o.finish()
+    }
+}

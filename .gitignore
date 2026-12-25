@@ -3,3 +3,4 @@
 *.rgba
 /pkg/physics/native/lib/
 /pkg/physics/native/target/
+/consumers/*/build/

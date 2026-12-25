@@ -15,7 +15,7 @@ priv fn encoded<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.
 pub const UNSUPPORTED: [str; 7] = [
     "visible sessions: a session draws only when asked to capture (session start --visible is refused)",
     "physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in a window: use controls (pulse press) and actions",
-    "a UI tree: no example has a UI; menus are game actions (choice.select)",
+    "a UI tree for the examples: none of them has a UI (pulse inspect ui works for a game that reports one through pulse.App.ui)",
     "edits, saved recordings, forks and replay files: a replay is the same seed and the same actions in a new session",
     "pixel picking: capture reports each visible mesh with its projected bounds instead",
     "profiling with instrumentation on and off",
@@ -30,7 +30,7 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
     match topic {
         "overview" => {
             r.push("pulse", s(pulse.host.VERSION))
-            r.push("topics", strings(["commands", "actions", "controls", "input", "state", "events", "errors", "roles", "games", "skills"]))
+            r.push("topics", strings(["commands", "actions", "controls", "components", "input", "state", "events", "errors", "roles", "games", "skills"]))
             let cmds: Vec<std.json.Value> = []
             for c in pulse.host.commands() {
                 let o = std.json.object()
@@ -68,6 +68,7 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             r.push("controls", pulse.host.controls_of(specs))
             r.push("note", s("hold: gives its action every tick while down; tap: one tick per press; axis: --value from -1 to 1 scales it. pulse press CONTROL --ticks N holds for N ticks; without --ticks only pulse play may hold, and the control is let go when it ends"))
         }
+        "components" => return finish(local_reply("describe", "invalid", std.json.Value.Null, "components belong to a running game's entities: give --session NAME", "pulse session start crates --name crates --headless --paused --json"), json),
         "input" => {
             r.push("layers", strings([
                 "actions: each game lists what it accepts (pulse describe actions); pulse input NAME --args JSON queues one for the next tick",
@@ -84,7 +85,8 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             if p.flag("schema") { r.push("schema", std.json.Value.parse(ACTION_SCHEMA) ?? std.json.Value.Null) }
         }
         "state" => {
-            r.push("parts", strings(["tick", "seed", "frame.camera", "frame.light", "frame.draws", "bodies", "game"]))
+            r.push("parts", strings(["tick", "seed", "frame.camera", "frame.light", "frame.draws", "bodies", "game", "entities"]))
+            r.push("entities", s("pulse query --has C --fields F --limit N --session S finds entities; each has a reference g<world generation>.e<index>.v<generation>, which pulse inspect entity refuses as stale (conflict) after a reset or once another entity took its place; pulse describe components --session S lists the components"))
             r.push("note", s("the engine reports the clock, the frame and the bodies of every game; 'game' is what the game reports through pulse.App.state, or null when it reports nothing. `pulse inspect state --session S` gives the state, its digest and a coverage report; `pulse observe --since CURSOR` gives what changed"))
             r.push("digest", s("sha256 over the canonical JSON of the state (object keys sorted)"))
             r.push("cursor", s("g<world generation>.r<revision>.e<last event>: kept for the last 32 observed states and 4096 events; an older cursor answers resync: true"))

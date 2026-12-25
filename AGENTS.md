@@ -18,7 +18,7 @@ just bench --counts 1000,10000 --json
 just verify --json        # acceptance checks, on a virtual display
 just test-web             # the web page's modules in Bun: every example starts, steps and draws
 just verify-web           # the web renderer's pictures equal pulse capture's, pixel for pixel
-just test-session         # sessions through the pulse command, and every command the skills show
+just test-session         # sessions through the pulse command (examples and consumers/harbor), and every command the skills show
 just all                  # check, test, verify, test-web, verify-web and test-session
 ```
 
@@ -33,7 +33,8 @@ To drive a game rather than change the engine, put `tools/bin` on PATH and read 
 
 ## Rules
 
-- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` provides `std.Unsafe`, the GPU services and `pulse.physics.Engine`.
+- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli`, and a game's own host package such as
+  `consumers/harbor/host`, provide `std.Unsafe`, the GPU services and `pulse.physics.Engine`.
 - An example implements `pulse.App` and depends on `pulse` and `math` alone. To add one, add its package under
   `examples/`, its name to `DEMOS`, `shoot_demo`, `systems_of` (and `asset_of` if it loads a GLB file) in
   `pkg/cli/capture.blood`, to `run_demo` in `pkg/cli/run.blood`, to `builtin_games` and `host_main` in
@@ -59,7 +60,9 @@ To drive a game rather than change the engine, put `tools/bin` on PATH and read 
   session command updates `docs/agents.md` and, if an agent would use it, the skill that shows it (`pulse skills check`
   parses every command a skill shows).
 - Write `pub` or `priv` on every item. A method that another file of the same package calls stays bare.
-- Examples and gameplay code get no `ffi` and no capabilities.
+- Examples and gameplay code (`consumers/*/game` too) get no `ffi` and no capabilities.
+- `consumers/harbor` is a game outside the engine: it may use only what `pulse` and `pulse.host` export. If it needs
+  something more, that is a gap in the public API: add it there, not a special case for harbor.
 - Never edit `third_party/bgpu`. It is a submodule pinned to one revision.
 - A render check must read real pixels back from Vulkan. Do not weaken an acceptance test to get a change through.
 - Docker's storage here is small: do not pull extra images, and keep build output in `build/`. Run one build at a time: a release build of bgpu needs several GiB.

@@ -1,0 +1,135 @@
+/// Entities as a session shows them: `pulse query`, `pulse inspect entity` and `pulse describe components`. A reference
+/// is `g<world generation>.e<index>.v<generation>`: it stops matching after a reset, and after its entity's place is
+/// reused by another.
+namespace pulse.host
+
+/// The reference of an entity in a world of this generation.
+pub fn entity_ref(world_generation: u64, row: pulse.EntityRow) -> str { "g$world_generation.e${row.index}.v${row.generation}" }
+
+priv struct Ref { world: u64, index: u64, generation: u64 }
+
+priv fn read_ref(text: str) -> Option<Ref> {
+    let parts = text.split(".")
+    if parts.len() != 3 || !parts[0].starts_with("g") || !parts[1].starts_with("e") || !parts[2].starts_with("v") { return .None }
+    let g: Option<u64> = try std.num.parse_u64(parts[0][1..parts[0].len()].clone())
+    let e: Option<u64> = try std.num.parse_u64(parts[1][1..parts[1].len()].clone())
+    let v: Option<u64> = try std.num.parse_u64(parts[2][1..parts[2].len()].clone())
+    let (.Some(world), .Some(index), .Some(generation)) = (g, e, v) else { return .None }
+    .Some(Ref { world, index, generation })
+}
+
+/// Names separated by commas, without empty ones.
+priv fn names_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(",") { if !part.trim().is_empty() { out.push(part.trim().clone()) } }
+    out
+}
+
+priv fn has_component(row: pulse.EntityRow, name: str) -> bool { row.components.get_view(name).is_some() }
+
+/// The row as JSON. With `fields`, only those components, or `component.field` paths, are kept.
+priv fn row_json(world_generation: u64, row: pulse.EntityRow, fields: Vec<str>) -> std.json.Value {
+    let o = std.json.object()
+    o.push("ref", std.json.Value.Str { value: entity_ref(world_generation, row) })
+    o.push("index", std.json.Value.from_u64(row.index))
+    o.push("generation", std.json.Value.from_u64(row.generation))
+    o.push("name", std.json.Value.Str { value: row.name.clone() })
+    if fields.is_empty() {
+        o.push("components", row.components)
+    } else {
+        let c = std.json.object()
+        for f in fields { c.push(f, at_path(row.components, f)) }
+        o.push("components", c.finish())
+    }
+    o.finish()
+}
+
+/// `pulse query`: the entities with every component in `has` whose name contains `name`, in index order, at most
+/// `limit` after the place `after` (a reference or the `next` of an earlier page).
+pub fn query_rows(rows: Vec<pulse.EntityRow>, world_generation: u64, has: str, name: str, fields: str, limit: u64, after: str) -> Outcome {
+    let start: u64 = 0
+    if !after.is_empty() {
+        let .Some(r) = read_ref(after) else { return refused("invalid", "'$after' is not an entity reference", "references look like g1.e3.v1") }
+        if r.world != world_generation { return refused("conflict", "'$after' is from world generation ${r.world}; the world is at $world_generation since a reset", "query again without --after") }
+        start = r.index + 1
+    }
+    let wanted = names_in(has)
+    let picked = names_in(fields)
+    let found: Vec<std.json.Value> = []
+    let total: u64 = 0
+    let next: Option<str> = .None
+    let last = ""
+    for row in rows {
+        let all = true
+        for c in wanted { if !has_component(row, c) { all = false } }
+        if !all || (!name.is_empty() && !row.name.contains(name)) { continue }
+        total += 1
+        if row.index < start { continue }
+        if found.len() >= limit {
+            if next.is_none() { next = .Some(last.clone()) }
+            continue
+        }
+        found.push(row_json(world_generation, row, picked))
+        last = entity_ref(world_generation, row)
+    }
+    let o = std.json.object()
+    o.push("world_generation", std.json.Value.from_u64(world_generation))
+    o.push("total", std.json.Value.from_u64(total))
+    o.push("entities", pulse.list_of(move found))
+    o.push("next", match next { .Some(n) => std.json.Value.Str { value: n }, .None => std.json.Value.Null })
+    done(o.finish())
+}
+
+/// `pulse inspect entity`: one entity by reference, refused as a conflict when the reference is stale.
+pub fn inspect_entity(rows: Vec<pulse.EntityRow>, world_generation: u64, text: str, fields: str) -> Outcome {
+    let .Some(r) = read_ref(text) else { return refused("invalid", "'$text' is not an entity reference", "references look like g1.e3.v1; pulse query gives them") }
+    if r.world != world_generation { return refused("conflict", "'$text' is stale: it is from world generation ${r.world}, and the world was reset to generation $world_generation", "pulse query --session ... to find the entity again") }
+    for row in rows {
+        if row.index != r.index { continue }
+        if row.generation != r.generation { return refused("conflict", "'$text' is stale: entity ${r.index} is now generation ${row.generation} (${row.name}); the one it named is gone", "pulse query to find what you meant") }
+        return done(row_json(world_generation, row, names_in(fields)))
+    }
+    refused("conflict", "'$text' is stale: there is no entity ${r.index} any more", "pulse query to see what there is")
+}
+
+/// `pulse describe components`: each component name, how many entities have it, and the fields it has.
+pub fn describe_components(rows: Vec<pulse.EntityRow>) -> std.json.Value {
+    let names: Vec<str> = []
+    let counts: Vec<u64> = []
+    let fields: Vec<Vec<str>> = []
+    for row in rows {
+        let std.json.Value.Object { keys, values } = row.components else { continue }
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            let at: Option<u64> = .None
+            for j in 0..names.len() { if names[j] == k { at = .Some(j) } }
+            let j = match at {
+                .Some(j) => j,
+                .None => {
+                    names.push(k.clone())
+                    counts.push(0)
+                    fields.push([])
+                    names.len() - 1
+                }
+            }
+            counts[j] += 1
+            if values.get(i) is std.json.Value.Object { keys: inner, .. } {
+                for f in inner.view_of() { if !fields[j].contains(f) { fields[j].push(f.clone()) } }
+            }
+        }
+    }
+    let out: Vec<std.json.Value> = []
+    for j in 0..names.len() {
+        let o = std.json.object()
+        o.push("name", std.json.Value.Str { value: names[j].clone() })
+        o.push("entities", std.json.Value.from_u64(counts[j]))
+        let fs: Vec<std.json.Value> = []
+        for f in fields[j] { fs.push(std.json.Value.Str { value: f.clone() }) }
+        o.push("fields", pulse.list_of(move fs))
+        out.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("entities", std.json.Value.from_u64(rows.len()))
+    o.push("components", pulse.list_of(move out))
+    o.finish()
+}

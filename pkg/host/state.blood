@@ -173,6 +173,13 @@ pub fn coverage<A: pulse.App>(stage: pulse.physics.Stage<A>) -> std.json.Value {
         o.push("note", text_value(note))
         parts.push(o.finish())
     }
+    let entities = stage.sim.app.entities()
+    let e = std.json.object()
+    e.push("path", text_value("entities"))
+    e.push("source", text_value(if entities.is_empty() { "none" } else { "adapter" }))
+    e.push("covered", std.json.Value.Bool { value: !entities.is_empty() })
+    e.push("note", text_value(if entities.is_empty() { "the game reports no entities: pulse query finds nothing; implement pulse.App.entities to cover them" } else { "${entities.len()} entities from pulse.App.entities, for pulse query and pulse inspect entity" }))
+    parts.push(e.finish())
     let game = stage.sim.app.state()
     let o = std.json.object()
     o.push("path", text_value("game"))

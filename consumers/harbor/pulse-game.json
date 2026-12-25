@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "name": "harbor",
+  "purpose": "Sail a boat from the home pier to the east pier and deliver its crates. Its own actions: boat.steer, sail.trim, cargo.load, cargo.unload, menu.open, menu.choose.",
+  "command": ["build/harbor"],
+  "actions": ["camera.orbit", "boat.steer", "sail.trim", "cargo.load", "cargo.unload", "menu.open", "menu.choose"],
+  "events": ["boat.docked", "boat.aground", "cargo.loaded", "cargo.delivered"]
+}

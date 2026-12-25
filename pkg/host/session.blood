@@ -312,6 +312,15 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
             done(o.finish())
         }
         "observe" => s.observe(p.text("since")),
+        "query" => query_rows(s.stage.sim.app.entities(), s.generation, p.text("has") ?? "", p.text("name") ?? "", p.text("fields") ?? "", p.integer("limit") ?? 50, p.text("after") ?? ""),
+        "inspect ui" => {
+            let ui = s.stage.sim.app.ui()
+            if ui.is_null() { return refused("unavailable", "${s.o.game} has no user interface to inspect", "its actions are in pulse describe actions") }
+            let o = std.json.object()
+            o.push("ui", ui)
+            done(o.finish())
+        }
+        "inspect entity" => inspect_entity(s.stage.sim.app.entities(), s.generation, p.text("ref") ?? "", p.text("fields") ?? ""),
         "inspect state" => {
             let state = s.state()
             let o = std.json.object()
@@ -349,13 +358,34 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
             match topic {
                 "actions" => done(s.describe_actions()),
                 "controls" => done(controls_of(A.actions())),
+                "components" => done(describe_components(s.stage.sim.app.entities())),
                 "state" => {
                     let o = std.json.object()
                     o.push("coverage", coverage(s.stage))
+                    let declared = A.access()
                     let systems: Vec<std.json.Value> = []
-                    for name in A.systems() { systems.push(text_of(name)) }
+                    for name in A.systems() {
+                        let e = std.json.object()
+                        e.push("system", text_of(name))
+                        let found = false
+                        for d in declared {
+                            if d.system != name { continue }
+                            found = true
+                            let reads: Vec<std.json.Value> = []
+                            for r in d.reads { reads.push(text_of(r)) }
+                            let writes: Vec<std.json.Value> = []
+                            for w in d.writes { writes.push(text_of(w)) }
+                            e.push("reads", pulse.list_of(move reads))
+                            e.push("writes", pulse.list_of(move writes))
+                        }
+                        if !found {
+                            e.push("reads", std.json.Value.Null)
+                            e.push("writes", std.json.Value.Null)
+                        }
+                        systems.push(e.finish())
+                    }
                     o.push("schedule", pulse.list_of(move systems))
-                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step and after queued actions are applied; what each reads and writes is not declared by the game"))
+                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step, the held controls and the queued actions; reads and writes are what the game declares through pulse.App.access, null where it declares nothing"))
                     done(o.finish())
                 }
                 "events" => {
@@ -368,7 +398,7 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
                     o.push("engine", pulse.list_of([text_of("session.started"), text_of("session.paused"), text_of("session.resumed"), text_of("session.reset"), text_of("session.stopped"), text_of("input.queued"), text_of("input.applied"), text_of("input.pressed"), text_of("input.released")]))
                     done(o.finish())
                 }
-                _ => refused("invalid", "a session describes actions, controls, state and events; '$topic' is described without --session"),
+                _ => refused("invalid", "a session describes actions, controls, components, state and events; '$topic' is described without --session"),
             }
         }
         "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
@@ -697,6 +727,36 @@ priv fn Session.envelope<A: pulse.App>(s: Session<A>, id: str, op: str, role: Ro
         o.push("error", e.finish())
     }
     o.finish().encode()
+}
+
+/// Reads the arguments `pulse session start` gives a session host: `--game G --name N [--paused] [--headless] [--seed N]
+/// [--width N] [--height N]`. A game's own binary passes what follows `session host` here, then sets
+/// [[Options.privileged]] itself.
+pub fn host_options(args: [str]) -> Options fails { Invalid } {
+    let o = Options { game: "", name: "" }
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if word == "--paused" {
+            o.paused = true
+            continue
+        }
+        if word == "--headless" { continue }
+        if i >= args.len() { fail Invalid { message: "$word needs a value" } }
+        let value = args[i].clone()
+        i += 1
+        match word {
+            "--game" => o.game = value,
+            "--name" => o.name = value,
+            "--seed" => o.seed = .Some(std.num.parse_u64(value) catch { _ => fail Invalid { message: "--seed takes a number" } }),
+            "--width" => o.width = (std.num.parse_u64(value) catch { _ => fail Invalid { message: "--width takes a number" } }).to_u32(),
+            "--height" => o.height = (std.num.parse_u64(value) catch { _ => fail Invalid { message: "--height takes a number" } }).to_u32(),
+            _ => fail Invalid { message: "unexpected '$word'" },
+        }
+    }
+    if o.game.is_empty() || o.name.is_empty() { fail Invalid { message: "needs --game and --name" } }
+    o
 }
 
 /// Serves a session until it is stopped: listens on its socket, ticks while it runs, answers one request per

@@ -84,7 +84,7 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec {
             name: "describe", topic: "discovery",
             purpose: "Say what pulse can do: a short overview, or one topic in full.",
-            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "controls", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
+            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "controls", "components", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
             result: "for overview: commands, topics, games, skills, exit codes and what is not supported; for a topic: its entries",
             errors: ["invalid", "unavailable"], example: "pulse describe actions --game cube --json", runs: .Either,
         },
@@ -192,6 +192,29 @@ pub fn commands() -> Vec<CommandSpec> {
             name: "inspect state", topic: "state", purpose: "The whole logical state, its digest, and which parts of it are covered. Never moves time.",
             args: [text("out", "also write the state to this JSON file")],
             result: "digest, state, coverage", errors: ["unavailable"], example: "pulse inspect state --session orbit --out artifacts/world.json --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "query", topic: "state", purpose: "Find entities by their components and name, with only the fields you ask for, a page at a time. Never moves time.",
+            args: [
+                text("has", "components every entity found has, with commas between them: mesh,transform"),
+                text("name", "only entities whose name contains this"),
+                text("fields", "only these components or component.field paths, with commas between them: transform.position,mesh"),
+                count("limit", "at most this many on a page", "50", 1000.0),
+                text("after", "the next of an earlier page, or any reference: start after that entity"),
+            ],
+            result: "world_generation, total, entities (ref, index, generation, name, components), next (null on the last page)", errors: ["invalid", "conflict", "unavailable"],
+            example: "pulse query --has mesh --fields transform.position --limit 5 --session crates --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "inspect entity", topic: "state", purpose: "One entity by its reference. A reference from before a reset, or to a place that another entity took, is refused as stale (conflict). Never moves time.",
+            args: [ArgSpec { name: "ref", help: "a reference from pulse query: g1.e3.v1", positional: true, required: true }, text("fields", "only these components or component.field paths")],
+            result: "ref, index, generation, name, components", errors: ["invalid", "conflict", "unavailable"],
+            example: "pulse inspect entity g1.e0.v1 --session crates --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "inspect ui", topic: "state", purpose: "The game's user interface as a tree: each node's role, label, whether it is enabled, and the action that choosing it sends. Never moves time.",
+            result: "ui: the root node (role, label, enabled, action, args, children)", errors: ["unavailable"],
+            example: "pulse inspect ui --session harbor --json", runs: .Session,
         },
         CommandSpec {
             name: "events", topic: "state", purpose: "The events since a cursor, oldest first. Reading them never moves time.",

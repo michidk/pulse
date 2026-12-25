@@ -56,7 +56,7 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
     let session_given = p.text("session").is_some() || (p.spec.runs == .Session)
     if p.spec.runs == .Session || (p.spec.runs == .Either && p.text("session").is_some()) {
         let topic = p.text("topic") ?? ""
-        if p.spec.name == "describe" && topic != "actions" && topic != "controls" && topic != "state" && topic != "events" { return describe(p) }
+        if p.spec.name == "describe" && topic != "actions" && topic != "controls" && topic != "components" && topic != "state" && topic != "events" { return describe(p) }
         return session_command(p)
     }
     let _ = session_given

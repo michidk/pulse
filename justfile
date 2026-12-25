@@ -17,14 +17,18 @@ native:
 build: native
     {{bl}} blood build pulse.cli.main -o {{pulse}} --release
 
+# Build the harbor game, a consumer of Pulse outside the engine that sessions start from its pulse-game.json.
+harbor: native
+    {{bl}} blood build harbor.host.main -o consumers/harbor/build/harbor --release
+
 # Unit tests. One needs a Vulkan driver, which the container has.
 test: native
-    {{bl}} blood test pkg examples
+    {{bl}} blood test pkg examples consumers
 
 # Type check and lint: both must be clean before a change is done.
 check:
-    {{bl}} blood check pkg examples web
-    {{bl}} blood lint pkg examples web
+    {{bl}} blood check pkg examples web consumers
+    {{bl}} blood lint pkg examples web consumers
 
 # Say whether this machine can draw.
 doctor *args: build
@@ -88,7 +92,7 @@ serve-web: web
     python3 -m http.server -d build/site 8000
 
 # Drive real sessions through the pulse command as an agent would, and run every command the skills show (bun on the host).
-test-session: build
+test-session: build harbor
     bun test tests/
 
 # Everything a change must pass.

@@ -52,6 +52,15 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   physics engine has each body, and what the game reports through `pulse.App.state`. The `coverage` part says where
   each part comes from; a game that reports nothing is marked opaque, not hidden. The `digest` is the SHA-256 of the
   canonical JSON (keys sorted): equal digests mean equal states.
+- **Entities.** A game that reports entities (`pulse.App.entities`; a `pulse.World` gives `world.rows()`) can be
+  searched: `pulse query --has mesh,transform --name crate --fields transform.position --limit 20` gives a page,
+  with `next` to pass as `--after` for the one after it, and `total`. `pulse describe components` lists the
+  component names, how many entities have each, and their fields. Every entity has a reference
+  `g<world generation>.e<index>.v<generation>`. `pulse inspect entity REF` refuses a stale one as a `conflict`:
+  from before a `reset`, or to a place that another entity took (its generation went up).
+- **Schedule and UI.** `describe state` lists the systems in the order they run each tick, with what each reads and
+  writes when the game declares it (`pulse.App.access`). `pulse inspect ui` gives a game's menu as a tree whose
+  nodes name the action and arguments that choosing them sends (`pulse.App.ui`).
 - **Cursors.** `observe`, `events` and `session status` give a cursor, `g<world generation>.r<revision>.e<event>`.
   `observe --since CURSOR` gives the events and the state changes (`path`, `from`, `to`) since then. A session keeps
   the last 32 observed states and 4096 events; an older cursor, or one from before a `reset`, answers `resync: true`.
@@ -112,6 +121,18 @@ impl pulse.App for Boat {
 ```
 
 The host has already checked `amount` against its range when the system sees it.
+
+## A game outside the engine
+
+[`consumers/harbor`](../consumers/harbor) is a game that is not built into `pulse`: a boat that carries crates
+between two piers, with its own actions (`boat.steer`, `sail.trim`, `cargo.load`, `cargo.unload`, `menu.open`,
+`menu.choose`), events, entities with generations, a declared schedule and a menu. Its gameplay package uses only
+Pulse's public API and has no capabilities; a small host package provides the GPU and physics services and calls
+`pulse.host.serve<harbor.Harbor>`. Its `pulse-game.json` names that binary, so
+`pulse session start harbor --project consumers/harbor` starts it like any example. `just harbor` builds it;
+`tests/harbor.test.js` drives it as an agent would, and the `pulse-extend` skill shows how to do the same for
+another game. Blood 0.0.19 cannot fetch bgpu from outside the checkout, so its packages are members of Pulse's
+workspace.
 
 ## What is not built yet
 

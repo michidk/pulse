@@ -17,6 +17,7 @@ them.
 | `pulse.web` | `pkg/web` | The bytes the web page reads: a frame's draws with their uniforms, and an example's meshes and textures | `pulse` |
 | `pulse.wasm` | `web` | The WebAssembly module of the web page: opens, steps and draws the examples behind `pulse_web_*` exports | `pulse`, `pulse.gltf`, `pulse.physics`, `pulse.web`, the examples |
 | examples | `examples/<name>` | One runnable scene each | `pulse` |
+| harbor | `consumers/harbor/game`, `consumers/harbor/host` | A game outside the engine, started from its `pulse-game.json`; the host package is its binary | `pulse`; the host also `pulse.host`, `pulse.gpu`, `pulse.physics` |
 
 ```
 examples/*  ──►  pulse (frame data)  ◄──  pulse.render  ──►  pulse.gpu  ──►  bgpu  ──►  Vulkan

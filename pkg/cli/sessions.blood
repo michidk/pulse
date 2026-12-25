@@ -61,7 +61,7 @@ pub fn all_games(project: Option<str>) -> Vec<Game> needs { std.sys.Fs } {
 /// `pulse session host --game G --name N [--paused] [--seed N] [--width N] [--height N]`: what `session start` runs
 /// in the background. Not in the registry: no one types it.
 pub fn host_main(args: [str]) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
-    let o = try { host_options(args)? } catch { pulse.host.Invalid { message } => {
+    let o = try { pulse.host.host_options(args)? } catch { pulse.host.Invalid { message } => {
         std.sys.Stdio.eprintln("pulse session host: $message")
         return 2
     } }
@@ -78,34 +78,6 @@ pub fn host_main(args: [str]) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, st
             4
         }
     }
-}
-
-/// Reads the options of a session host. A game's own binary reads them the same way.
-pub fn host_options(args: [str]) -> pulse.host.Options fails { pulse.host.Invalid } {
-    let o = pulse.host.Options { game: "", name: "" }
-    let i: u64 = 0
-    while i < args.len() {
-        let word = args[i].clone()
-        i += 1
-        if word == "--paused" {
-            o.paused = true
-            continue
-        }
-        if word == "--headless" { continue }
-        if i >= args.len() { fail pulse.host.Invalid { message: "$word needs a value" } }
-        let value = args[i].clone()
-        i += 1
-        match word {
-            "--game" => o.game = value,
-            "--name" => o.name = value,
-            "--seed" => o.seed = .Some(std.num.parse_u64(value) catch { _ => fail pulse.host.Invalid { message: "--seed takes a number" } }),
-            "--width" => o.width = (std.num.parse_u64(value) catch { _ => fail pulse.host.Invalid { message: "--width takes a number" } }).to_u32(),
-            "--height" => o.height = (std.num.parse_u64(value) catch { _ => fail pulse.host.Invalid { message: "--height takes a number" } }).to_u32(),
-            _ => fail pulse.host.Invalid { message: "unexpected '$word'" },
-        }
-    }
-    if o.game.is_empty() || o.name.is_empty() { fail pulse.host.Invalid { message: "needs --game and --name" } }
-    o
 }
 
 /// A reply made here rather than by a session host, in the same shape.

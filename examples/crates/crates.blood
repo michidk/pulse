@@ -93,4 +93,5 @@ impl pulse.App for Pile {
         }
     }
     fn frame(a: Pile, aspect: f32) -> pulse.Frame { a.world.frame(aspect) }
+    fn entities(a: Pile) -> Vec<pulse.EntityRow> { a.world.rows() }
 }

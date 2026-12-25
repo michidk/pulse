@@ -66,4 +66,5 @@ impl pulse.App for Viewer {
         }
     }
     fn frame(a: Viewer, aspect: f32) -> pulse.Frame { a.world.frame(aspect) }
+    fn entities(a: Viewer) -> Vec<pulse.EntityRow> { a.world.rows() }
 }

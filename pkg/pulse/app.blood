@@ -62,6 +62,22 @@ pub trait App {
     fn event_names() -> Vec<str> { [] }
     /// The events since the last call, oldest first. A game that has some keeps them in its state until then.
     fn take_events(mut a: Self) -> Vec<Event> { [] }
+    /// Its entities, for `pulse query` and `pulse inspect entity`. None by default; a game with a [[World]] can give
+    /// [[World.rows]], and one with its own tables gives its own rows.
+    fn entities(a: Self) -> Vec<EntityRow> { [] }
+    /// What each of its systems reads and writes, for `pulse describe state`. Undeclared by default.
+    fn access() -> Vec<SystemAccess> { [] }
+    /// Its user interface as a tree, for `pulse inspect ui`: each node an object with `role` (menu, button, label...),
+    /// `label`, `enabled`, and for one that acts, the `action` and `args` that choosing it sends, then `children`.
+    /// Null for a game without one.
+    fn ui(a: Self) -> std.json.Value { std.json.Value.Null }
+}
+
+/// What one system reads and writes: names of parts of the state, as the game calls them.
+pub struct SystemAccess {
+    pub system: str
+    pub reads: Vec<str> = []
+    pub writes: Vec<str> = []
 }
 
 /// An application and the time it is at.

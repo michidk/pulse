@@ -1,0 +1,50 @@
+namespace harbor
+
+priv fn act(name: str, args: str = "{}") -> pulse.Action { pulse.Action { name: name.clone(), args: std.json.Value.parse(args) ?? std.json.Value.Null } }
+
+priv fn step(mut s: pulse.Sim<Harbor>, actions: Vec<pulse.Action> = []) { s.step(pulse.Input {}, [], actions) }
+
+test "a boat docked at home loads, sails east, docks and delivers every crate" {
+    let s: pulse.Sim<Harbor> = pulse.Sim.new()
+    step(mut s)
+    assert s.app.docked == .Some(0)
+    assert s.app.unavailable("cargo.unload").is_some() && s.app.unavailable("cargo.load").is_none()
+    for _ in 0..CRATES { step(mut s, [act("cargo.load")]) }
+    assert count_at(s.app, .Hold) == 3 && s.app.unavailable("cargo.load") == .Some("there is no crate left on the home pier")
+    step(mut s, [act("sail.trim", "{\"amount\":1}")])
+    while s.app.boat.x < 9.0 && s.tick < 2000 { step(mut s) }
+    step(mut s, [act("sail.trim", "{\"amount\":0}")])
+    while s.app.docked != .Some(1) && s.tick < 3000 { step(mut s) }
+    assert s.app.docked == .Some(1) && !s.app.boat.aground
+    for _ in 0..CRATES { step(mut s, [act("cargo.unload")]) }
+    assert s.app.delivered == 3 && count_at(s.app, .Delivered) == 3
+    let names: Vec<str> = []
+    for e in s.app.take_events() { names.push(e.name.clone()) }
+    assert names.contains("boat.docked") && names.contains("cargo.loaded") && names.contains("cargo.delivered") && !names.contains("boat.aground")
+}
+
+test "moving a crate reuses its place with a new generation, so the old reference goes stale" {
+    let s: pulse.Sim<Harbor> = pulse.Sim.new()
+    step(mut s)
+    let before = s.app.entities()
+    step(mut s, [act("cargo.load")])
+    let after = s.app.entities()
+    assert before[1].index == 1 && before[1].generation == 1
+    assert after[1].index == 1 && after[1].generation == 2
+}
+
+test "the menu holds sailing until it is closed, and its tree names the actions it sends" {
+    let s: pulse.Sim<Harbor> = pulse.Sim.new()
+    step(mut s, [act("menu.open")])
+    assert s.app.unavailable("sail.trim").is_some() && s.app.unavailable("menu.choose").is_none()
+    assert s.app.ui().encode().contains("\"action\":\"menu.choose\"")
+    step(mut s, [act("menu.choose", "{\"item\":2}")])
+    assert !s.app.menu_open && s.app.boat.anchored
+}
+
+test "steering hard toward the rocks runs the boat aground" {
+    let s: pulse.Sim<Harbor> = pulse.Sim.new()
+    step(mut s, [act("sail.trim", "{\"amount\":1}"), act("boat.steer", "{\"rudder\":-0.1}")])
+    while !s.app.boat.aground && s.tick < 3000 { step(mut s) }
+    assert s.app.boat.aground && s.app.unavailable("boat.steer") == .Some("the boat is on the rocks")
+}

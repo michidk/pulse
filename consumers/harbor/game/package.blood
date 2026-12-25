@@ -1,0 +1,8 @@
+/// A game outside the engine. It uses only Pulse's public API, and the `pulse` command knows it only from its
+/// `pulse-game.json`. Gameplay code: no capabilities.
+Package {
+    name: "harbor"
+    src: "."
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
+    caps: []
+}

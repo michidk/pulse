@@ -107,3 +107,64 @@ pub fn World.frame(w: World, aspect: f32) -> Frame {
     for i in w.instances { frame.draws.push(Draw { material: i.material.clone(), mesh: .Some(i.mesh), transform: w.world_from_local(i.entity) }) }
     frame
 }
+
+/// One entity as `pulse query` sees it: where it is in its table, a generation that goes up when that place is reused,
+/// a name, and its components as a JSON object of component name to fields.
+pub struct EntityRow {
+    pub index: u64
+    pub generation: u64 = 1
+    pub name: str
+    pub components: std.json.Value = std.json.Value.Null
+}
+
+/// Every entity of the world as rows. Components: `transform` (local and world matrices, world position), `parent`,
+/// `mesh` (each instance's mesh, shader and color), `lens` and `sun`. A world never reuses a place, so every
+/// generation is 1.
+pub fn World.rows(w: World) -> Vec<EntityRow> {
+    let rows: Vec<EntityRow> = []
+    for i in 0..w.names.len() {
+        let e = Entity { index: i.to_u32() }
+        let c = std.json.object()
+        let world = w.world_from_local(e)
+        let t = std.json.object()
+        t.push("position", vec3_json(world.transform_point3(math.Vec3.ZERO)))
+        t.push("local", mat4_json(w.locals[i]))
+        t.push("world", mat4_json(world))
+        c.push("transform", t.finish())
+        if w.parents[i] is .Some(p) {
+            let o = std.json.object()
+            o.push("entity", std.json.Value.from_u64(p.index.to_u64()))
+            c.push("parent", o.finish())
+        }
+        let meshes: Vec<std.json.Value> = []
+        for m in w.instances {
+            if m.entity != e { continue }
+            let o = std.json.object()
+            o.push("mesh", std.json.Value.from_u64(m.mesh.index.to_u64()))
+            o.push("shader", std.json.Value.Str { value: m.material.shader.clone() })
+            o.push("base_color", list_json([m.material.base_color.x, m.material.base_color.y, m.material.base_color.z, m.material.base_color.w]))
+            meshes.push(o.finish())
+        }
+        if !meshes.is_empty() {
+            let o = std.json.object()
+            o.push("instances", list_of(move meshes))
+            c.push("mesh", o.finish())
+        }
+        for l in w.lenses {
+            if l.entity != e { continue }
+            let o = std.json.object()
+            o.push("fov_y", f32_json(l.fov_y))
+            o.push("near", f32_json(l.near))
+            o.push("far", f32_json(l.far))
+            c.push("lens", o.finish())
+        }
+        for s in w.suns {
+            if s.entity != e { continue }
+            let o = std.json.object()
+            o.push("color", vec3_json(s.color))
+            c.push("sun", o.finish())
+        }
+        rows.push(EntityRow { index: i, name: w.names[i].clone(), components: c.finish() })
+    }
+    rows
+}
