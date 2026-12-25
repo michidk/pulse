@@ -8,7 +8,8 @@ const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
 const prefix = `c${process.pid}`;
 // Whether build/pulse runs here, or tools/bin/pulse goes through the dev container.
-const native = Bun.spawnSync([join(root, "build/pulse"), "--version"]).exitCode === 0;
+// As tools/bin/pulse decides: the binary itself where it runs, unless PULSE_CONTAINER asks for the dev container.
+const native = !process.env.PULSE_CONTAINER && Bun.spawnSync([join(root, "build/pulse"), "--version"]).exitCode === 0;
 
 function pulse(...args) {
   const r = Bun.spawnSync([pulseBin, ...args, "--json"], { cwd: root, stdout: "pipe", stderr: "pipe" });

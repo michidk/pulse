@@ -9,7 +9,8 @@ Everything goes through the `pulse` command. In a Pulse checkout, build it once 
 PATH with `export PATH="$PWD/tools/bin:$PATH"`. Outside one, use the `tools/bin/pulse` of the Pulse checkout.
 
 Give every command `--json`: it prints one JSON result. Read `status` first (the exit code says the same), then
-`result`; on failure, `error.message` says what was wrong and `error.hint` what to try. `pulse COMMAND --help`
+`result`; on failure, `error.message` says what was wrong, `error.hint` what to try, and `error.field`,
+`error.expected` and `error.actual` which argument or value it was about when that is known. `pulse COMMAND --help`
 explains a command and `pulse COMMAND --schema` gives its arguments as JSON.
 
 ## 1. What pulse can do

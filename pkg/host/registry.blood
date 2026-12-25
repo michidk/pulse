@@ -440,7 +440,13 @@ pub fn command(name: str) -> Option<CommandSpec> {
 }
 
 /// A request that cannot be understood.
-pub struct Invalid { pub message: str }
+/// A request that is wrong, with the argument it is about, what it should be and what it is when known.
+pub struct Invalid {
+    pub message: str
+    pub field: str = ""
+    pub expected: str = ""
+    pub actual: std.json.Value = std.json.Value.Null
+}
 
 /// A command line, taken apart: the command and its arguments as a JSON object, every default filled in.
 pub struct Parsed {
@@ -576,7 +582,7 @@ pub fn CommandSpec.check(c: CommandSpec, given: std.json.Value) -> std.json.Valu
         } else if a.default is .Some(d) {
             value = a.read(d)?
         } else if a.required {
-            fail Invalid { message: "${c.name} needs ${a.label()}: ${a.help}" }
+            fail Invalid { message: "${c.name} needs ${a.label()}: ${a.help}", field: a.name.clone(), expected: "a value" }
         } else {
             continue
         }
@@ -584,14 +590,14 @@ pub fn CommandSpec.check(c: CommandSpec, given: std.json.Value) -> std.json.Valu
             .Flag => if !value.is_bool() { fail Invalid { message: "${a.label()} is true or false" } },
             .Text => {
                 let .Some(s) = value.as_str() else { fail Invalid { message: "${a.label()} is text" } }
-                if !a.choices.is_empty() && !a.choices.contains(s) { fail Invalid { message: "${a.label()} is one of ${std.text.join(a.choices, ", ")}, not '$s'" } }
+                if !a.choices.is_empty() && !a.choices.contains(s) { fail Invalid { message: "${a.label()} is one of ${std.text.join(a.choices, ", ")}, not '$s'", field: a.name.clone(), expected: "one of: ${std.text.join(a.choices, ", ")}", actual: value } }
             }
             .Json => (),
             .Integer | .Number => {
                 let .Some(n) = value.as_f64() else { fail Invalid { message: "${a.label()} takes a number" } }
                 if a.kind == .Integer && n != std.f64.floor(n) { fail Invalid { message: "${a.label()} takes a whole number" } }
-                if a.min is .Some(lo) && n < lo { fail Invalid { message: "${a.label()} must be at least ${number(lo)}" } }
-                if a.max is .Some(hi) && n > hi { fail Invalid { message: "${a.label()} must be at most ${number(hi)}" } }
+                if a.min is .Some(lo) && n < lo { fail Invalid { message: "${a.label()} must be at least ${number(lo)}", field: a.name.clone(), expected: ">= ${number(lo)}", actual: value } }
+                if a.max is .Some(hi) && n > hi { fail Invalid { message: "${a.label()} must be at most ${number(hi)}", field: a.name.clone(), expected: "<= ${number(hi)}", actual: value } }
             }
         }
         out.push(a.name, value)

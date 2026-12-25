@@ -128,8 +128,10 @@ pulse batch --session play --file checks/play.json --json
 The file is a JSON list run in order, stopping at the first failure (`result.failed_at`):
 `[{"op":"step","count":59}, {"op":"input","action":"camera.orbit","args":{"yaw":15}}, {"op":"step"},
 {"op":"assert","path":"state.game.orbit.yaw","above":0.86}, {"op":"capture","out":"artifacts/a.png"}]`.
-An assert takes `path` (into `tick`, `revision`, `digest`, `paused` or `state...`) and one of `equals`,
-`not_equals`, `above`, `below`. A failed assert ends the batch with status `failed` (exit 1).
+An assert takes `path` (into `tick`, `revision`, `digest`, `paused`, `clock...` or `state...`) and one of `equals`,
+`not_equals`, `above`, `below`. A failed assert ends the batch with status `failed` (exit 1). Fields may also sit under
+`args` (`{"op":"step","args":{"ticks":59}}`, `{"op":"assert","args":{"path":"clock.tick","eq":59}}`). The batch is
+checked first: a malformed one is `invalid` (exit 2) and nothing in it ran.
 
 ## Retries
 

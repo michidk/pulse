@@ -32,7 +32,7 @@ pub fn canonical(v: std.json.Value) -> std.json.Value {
 /// "sha256:" and the hex of the SHA-256 of the canonical JSON.
 pub fn digest(v: std.json.Value) -> str { "sha256:${hex(std.crypto.sha256(std.bytes.of_str(canonical(v).encode())))}" }
 
-priv fn hex(bytes: [u8; 32]) -> str {
+fn hex(bytes: [u8; 32]) -> str {
     let all: Vec<u8> = []
     for b in bytes { all.push(b) }
     std.text.to_hex(all)

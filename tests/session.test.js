@@ -159,6 +159,12 @@ describe("retries, refusals and cursors", () => {
       expect(r.json.error.message.length).toBeGreaterThan(0);
     }
     expect(pulse("input", "light.turn", "--session", s).json.error.message).toContain("camera.orbit");
+    // The error names the argument, what it should be and what it was.
+    const big = pulse("input", "camera.orbit", "--args", '{"yaw":500}', "--session", s).json.error;
+    expect([big.field, big.expected, big.actual]).toEqual(["args.yaw", expect.stringMatching(/^<= /), 500]);
+    expect(pulse("input", "camera.orbit", "--args", '{"degrees":15}', "--session", s).json.error.field).toBe("args.degrees");
+    const limit = pulse("events", "--limit", "5000", "--session", s).json.error;
+    expect([limit.field, limit.expected, limit.actual]).toEqual(["limit", "<= 1000", 5000]);
     const after = ok("observe", "--session", s).result;
     expect([after.tick, after.digest]).toEqual([before.tick, before.digest]);
   });
@@ -212,6 +218,7 @@ describe("waits and batches", () => {
     expect([w.result.found, w.result.value, w.result.ticks, w.tick]).toEqual([true, 30, 30, 30]);
     const late = pulse("wait", "--until", "state.tick > 1000", "--max-ticks", "5", "--session", s);
     expect([late.code, late.json.status, late.json.result.value, late.json.tick]).toEqual([5, "timeout", 35, 35]);
+    expect([late.json.error.field, late.json.error.actual]).toEqual(["state.tick", 35]);
     expect(pulse("wait", "--until", "state.tick is 3", "--session", s).code).toBe(2);
     expect(pulse("wait", "--session", s).code).toBe(2);
     expect(pulse("wait", "--event", "cube.turned", "--until", "tick > 1", "--session", s).code).toBe(2);
@@ -235,5 +242,33 @@ describe("waits and batches", () => {
     writeFileSync(bad, JSON.stringify([{ op: "step" }, { op: "assert", path: "tick", equals: 99 }, { op: "step" }]));
     const f = pulse("batch", "--file", bad, "--session", s);
     expect([f.code, f.json.status, f.json.result.failed_at, f.json.tick]).toEqual([1, "failed", 1, 61]);
+  });
+
+  test("a batch takes the nested args form too, and a malformed one is refused before anything runs", () => {
+    const s = start("nested");
+    const nested = join(out, "nested.json");
+    writeFileSync(nested, JSON.stringify([
+      { op: "step", args: { ticks: 59 } },
+      { op: "input", args: { action: "camera.orbit", params: { yaw: 15 } } },
+      { op: "assert", args: { path: "clock.tick", eq: 59 } },
+      { op: "step", args: { ticks: 1 } },
+      { op: "assert", args: { path: "clock.tick", eq: 60 } },
+      { op: "assert", args: { path: "state.game.orbit.yaw", gt: 0.86 } },
+    ]));
+    expect(ok("batch", "--file", nested, "--session", s).result.completed).toBe(6);
+    for (const ops of [
+      [{ op: "step" }, { op: "jump" }],
+      [{ op: "step" }, { op: "step", args: { ticks: 0 } }],
+      [{ op: "step" }, { op: "assert", args: { path: "tick" } }],
+      [{ op: "step" }, "step"],
+    ]) {
+      const file = join(out, "malformed.json");
+      writeFileSync(file, JSON.stringify(ops));
+      const r = pulse("batch", "--file", file, "--session", s);
+      expect([r.code, r.json.status, r.json.tick]).toEqual([2, "invalid", 60]);
+    }
+    const file = join(out, "malformed.json");
+    writeFileSync(file, JSON.stringify([{ op: "step", args: { ticks: 0 } }]));
+    expect(pulse("batch", "--file", file, "--session", s).json.error).toMatchObject({ field: "[0].count", expected: ">= 1", actual: 0 });
   });
 });

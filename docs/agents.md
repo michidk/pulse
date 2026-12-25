@@ -119,14 +119,22 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   reply without running it again, so a step or an action whose reply was lost can be sent again safely. The same id
   with another command is a conflict.
 - **Batches.** `pulse batch --file F` runs a JSON list of `step`, `input`, `observe`, `capture` and `assert`
-  operations in one request, in order, and stops at the first that fails.
+  operations (or any other session command) in one request, in order, and stops at the first that fails, giving
+  `completed`, `failed_at` and the tick it stopped at. The whole list is checked before any of it runs: an
+  operation that is not an object, names no command, or has arguments that do not fit is `invalid` and nothing ran.
+  An operation is flat, `{"op": "step", "count": 59}`, or keeps its fields under `args`, `{"op": "step", "args":
+  {"ticks": 59}}`, where `ticks` is a step's count, `params` an input's arguments and `eq`, `ne`, `gt`, `lt` an
+  assert's `equals`, `not_equals`, `above`, `below`. An assert's paths include `clock.tick` and `clock.paused`. A
+  batch is not a transaction: what ran before a failure stays done (edits are the atomic kind).
 
 ## Recordings, replay, restore and forks
 
 A session is deterministic: the same game, seed, size and actions at the same ticks give the same states, and so the
 same digests. `pulse record --session S --out FILE` writes what a session did since tick 0: the seed, every action at
-the tick it applied (held controls included), the state at tick 0, the digest at the end, and, for a session started
-with `session start --record`, the digest and the changes of every tick (up to 3600 ticks). Without `--record`, a
+the tick it applied (held controls included), the tick rate (60), the scene file the game loaded and its SHA-256, the
+state at tick 0, the digest at the end, and, for a session started with `session start --record`, the digest and the
+changes of every tick (up to 3600 ticks). Pulse has no random number service: a game makes its numbers from the seed
+it is given (`pulse.App.seeded`), and a generator it keeps is part of its state, so the digests cover it. Without `--record`, a
 session serializes nothing while it runs, and a replay can compare only the start and the end.
 
 ```sh
@@ -240,7 +248,10 @@ repro`. `rerun` runs the scenario itself again; it gives the same result every t
 ## Results and exit codes
 
 Every result is one JSON object: `schema_version`, `request_id`, `status`, `command`, `role`, `session`, `game`,
-`world_generation`, `tick`, `revision`, `build`, `evidence` (files written), `result` and `error` (`message`, `hint`).
+`world_generation`, `tick`, `revision`, `build`, `evidence` (files written), `result` and `error`: the `message`, a
+`hint` with the command that recovers, and when known the `field` it is about (an argument such as `limit`, an
+action's `args.yaw`, a batch's `[0].count`, or a state path), what was `expected` (`<= 1000`, `one of: a, b`) and
+the `actual` value. The `status` is the stable error code.
 
 | Status | Exit | Meaning |
 |---|---|---|

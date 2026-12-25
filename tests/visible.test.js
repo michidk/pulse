@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
-const native = Bun.spawnSync([join(root, "build/pulse"), "--version"]).exitCode === 0;
+// As tools/bin/pulse decides: the binary itself where it runs, unless PULSE_CONTAINER asks for the dev container.
+const native = !process.env.PULSE_CONTAINER && Bun.spawnSync([join(root, "build/pulse"), "--version"]).exitCode === 0;
 const container = `pulse-dev-${process.getuid()}`;
 const display = native ? process.env.DISPLAY : ":94";
 if (!native && display) {

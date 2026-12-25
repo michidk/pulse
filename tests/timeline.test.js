@@ -74,12 +74,23 @@ afterAll(() => {
 describe("recordings and replay", () => {
   test("a recording holds the seed, the actions at their ticks and every tick", () => {
     const rec = JSON.parse(readFileSync(cubeFile, "utf8"));
-    expect(rec).toMatchObject({ format: "pulse.recording", version: 1, game: "cube", seed: 17, per_tick: true });
+    expect(rec).toMatchObject({ format: "pulse.recording", version: 1, game: "cube", seed: 17, per_tick: true, tick_rate: 60, asset: null });
     expect(rec.ticks.length).toBe(60);
     expect(rec.end).toEqual({ tick: 60, digest: digests[60] });
     const orbit = rec.inputs.filter((i) => i.action === "camera.orbit");
     // The queued orbit, then the five ticks of the held key.
     expect(orbit.map((i) => [i.tick, !!i.held])).toEqual([[31, true], [31, false], [32, true], [33, true], [34, true], [35, true]]);
+  });
+
+  test("a recording of a game that loads a scene names the file and its SHA-256", () => {
+    const name = `${prefix}-scene`;
+    ok("session", "start", "scene", "--name", name, "--headless", "--paused");
+    started.push(name);
+    const file = join(out, "scene.json");
+    ok("record", "--session", name, "--out", file);
+    const { asset } = JSON.parse(readFileSync(file, "utf8"));
+    const bytes = readFileSync(join(root, asset.path));
+    expect(asset.sha256).toBe(`sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`);
   });
 
   test("a replay in a new session matches every tick and ends at the same digest", () => {

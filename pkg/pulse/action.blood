@@ -68,8 +68,13 @@ pub struct Event {
     pub data: std.json.Value = std.json.Value.Null
 }
 
-/// Why arguments do not fit an action.
-pub struct BadArgs { pub message: str }
+/// Why arguments do not fit an action: the argument (`args.NAME`), what it should be, and what it is.
+pub struct BadArgs {
+    pub message: str
+    pub field: str = ""
+    pub expected: str = ""
+    pub actual: std.json.Value = std.json.Value.Null
+}
 
 /// Checks `args` (a JSON object, or null for none) against the spec and gives them back with every default filled in.
 pub fn ActionSpec.check(spec: ActionSpec, args: std.json.Value) -> std.json.Value fails { BadArgs } {
@@ -79,7 +84,7 @@ pub fn ActionSpec.check(spec: ActionSpec, args: std.json.Value) -> std.json.Valu
         for k in keys.view_of() {
             let known = false
             for p in spec.params { if p.name == k { known = true } }
-            if !known { fail BadArgs { message: "${spec.name} has no parameter '$k'; it has: ${spec.param_names()}" } }
+            if !known { fail BadArgs { message: "${spec.name} has no parameter '$k'; it has: ${spec.param_names()}", field: "args.$k", expected: "one of: ${spec.param_names()}" } }
         }
     }
     let out = std.json.object()
@@ -88,7 +93,7 @@ pub fn ActionSpec.check(spec: ActionSpec, args: std.json.Value) -> std.json.Valu
         if args.get_view(p.name) is .Some(v) {
             value = v.to_owned()
         } else {
-            let .Some(d) = p.default else { fail BadArgs { message: "${spec.name} needs '${p.name}': ${p.help}" } }
+            let .Some(d) = p.default else { fail BadArgs { message: "${spec.name} needs '${p.name}': ${p.help}", field: "args.${p.name}", expected: "a value" } }
             value = match p.kind {
                 .Bool => std.json.Value.Bool { value: d != 0.0 },
                 .Text => std.json.Value.Str { value: "" },
@@ -97,13 +102,13 @@ pub fn ActionSpec.check(spec: ActionSpec, args: std.json.Value) -> std.json.Valu
             }
         }
         match p.kind {
-            .Bool => if !value.is_bool() { fail BadArgs { message: "${spec.name}: '${p.name}' must be true or false" } },
-            .Text => if !value.is_str() { fail BadArgs { message: "${spec.name}: '${p.name}' must be a string" } },
+            .Bool => if !value.is_bool() { fail BadArgs { message: "${spec.name}: '${p.name}' must be true or false", field: "args.${p.name}", expected: "true or false", actual: value } },
+            .Text => if !value.is_str() { fail BadArgs { message: "${spec.name}: '${p.name}' must be a string", field: "args.${p.name}", expected: "a string", actual: value } },
             .Integer | .Number => {
-                let .Some(n) = value.as_f64() else { fail BadArgs { message: "${spec.name}: '${p.name}' must be a number" } }
-                if p.kind == .Integer && n != std.f64.floor(n) { fail BadArgs { message: "${spec.name}: '${p.name}' must be a whole number" } }
-                if p.min is .Some(lo) && n < lo { fail BadArgs { message: "${spec.name}: '${p.name}' must be at least $lo${p.unit_suffix()}, not $n" } }
-                if p.max is .Some(hi) && n > hi { fail BadArgs { message: "${spec.name}: '${p.name}' must be at most $hi${p.unit_suffix()}, not $n" } }
+                let .Some(n) = value.as_f64() else { fail BadArgs { message: "${spec.name}: '${p.name}' must be a number", field: "args.${p.name}", expected: "a number", actual: value } }
+                if p.kind == .Integer && n != std.f64.floor(n) { fail BadArgs { message: "${spec.name}: '${p.name}' must be a whole number", field: "args.${p.name}", expected: "a whole number", actual: value } }
+                if p.min is .Some(lo) && n < lo { fail BadArgs { message: "${spec.name}: '${p.name}' must be at least $lo${p.unit_suffix()}, not $n", field: "args.${p.name}", expected: ">= $lo", actual: value } }
+                if p.max is .Some(hi) && n > hi { fail BadArgs { message: "${spec.name}: '${p.name}' must be at most $hi${p.unit_suffix()}, not $n", field: "args.${p.name}", expected: "<= $hi", actual: value } }
             }
         }
         out.push(p.name, value)

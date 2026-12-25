@@ -21,6 +21,8 @@ env:
   BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
   # tools/cargo pulls the Rust image only when asked to.
   PULSE_PULL: 1
+  # The runner can start build/pulse but has no Vulkan driver: run it in the dev container, which has lavapipe.
+  PULSE_CONTAINER: 1
 
 jobs:
   test:

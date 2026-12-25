@@ -35,11 +35,11 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
         return 0
     }
     if args.len() > 1 && args[0] == "session" && args[1] == "host" { return host_main(args[2..args.len()]) }
-    let p = try { pulse.host.parse(args)? } catch { pulse.host.Invalid { message } => {
-        std.sys.Stdio.eprintln("pulse: $message")
+    let p = try { pulse.host.parse(args)? } catch { bad => {
+        std.sys.Stdio.eprintln("pulse: ${bad.message}")
         let wants_json = false
         for a in args { if a == "--json" { wants_json = true } }
-        if wants_json { print(local_reply(args[0], "invalid", std.json.Value.Null, message, "pulse --help")) }
+        if wants_json { print(local_reply(args[0], "invalid", std.json.Value.Null, bad.message, "pulse --help", .None, [], bad)) }
         return 2
     } }
     if p.help {

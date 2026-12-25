@@ -27,7 +27,7 @@ priv fn Session.checked_edits<A: std.Clone + pulse.App>(s: Session<A>, changes: 
         let args = try spec.check(field(c, "args"))
         match args {
             .Ok(v) => out.push((name.clone(), v)),
-            .Err(pulse.BadArgs { message }) => return .Err(refused("invalid", message, "example: ${spec.example}")),
+            .Err(b) => return .Err(bad_args(b, "example: ${spec.example}")),
         }
     }
     .Ok(out)

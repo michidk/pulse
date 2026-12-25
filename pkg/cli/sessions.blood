@@ -81,7 +81,7 @@ pub fn host_main(args: [str]) -> u8 needs { Machine, pulse.platform.System, std.
 }
 
 /// A reply made here rather than by a session host, in the same shape.
-pub fn local_reply(command: str, status: str, result: std.json.Value, message: str = "", hint: str = "", session: Option<str> = .None, evidence: Vec<str> = []) -> str {
+pub fn local_reply(command: str, status: str, result: std.json.Value, message: str = "", hint: str = "", session: Option<str> = .None, evidence: Vec<str> = [], bad: pulse.host.Invalid = pulse.host.Invalid { message: "" }) -> str {
     let o = std.json.object()
     o.push("schema_version", std.json.Value.from_u64(pulse.host.SCHEMA_VERSION))
     o.push("request_id", std.json.Value.Str { value: "" })
@@ -104,6 +104,9 @@ pub fn local_reply(command: str, status: str, result: std.json.Value, message: s
         let e = std.json.object()
         e.push("message", std.json.Value.Str { value: message.clone() })
         e.push("hint", std.json.Value.Str { value: hint.clone() })
+        e.push("field", if bad.field.is_empty() { std.json.Value.Null } else { std.json.Value.Str { value: bad.field.clone() } })
+        e.push("expected", if bad.expected.is_empty() { std.json.Value.Null } else { std.json.Value.Str { value: bad.expected.clone() } })
+        e.push("actual", bad.actual)
         o.push("error", e.finish())
     }
     o.finish().encode()
@@ -297,7 +300,7 @@ pub fn play(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
 
 /// Sends one line of `pulse play` and gives the reply.
 priv fn play_line(name: str, words: Vec<str>, fd: std.os.Fd, mut replies: std.bytes.Bytes) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net } {
-    let p = try { pulse.host.parse(words)? } catch { pulse.host.Invalid { message } => return local_reply(words[0], "invalid", std.json.Value.Null, message, "pulse --help", .Some(name.clone())) }
+    let p = try { pulse.host.parse(words)? } catch { bad => return local_reply(words[0], "invalid", std.json.Value.Null, bad.message, "pulse --help", .Some(name.clone()), [], bad) }
     if p.spec.runs == .Local { return local_reply(p.spec.name, "invalid", std.json.Value.Null, "'${p.spec.name}' does not run in a session, so not in play", "", .Some(name.clone())) }
     if p.help || p.schema { return local_reply(p.spec.name, "invalid", std.json.Value.Null, "--help and --schema are for the pulse command, not for play", "pulse ${p.spec.name} --help", .Some(name.clone())) }
     let c = try { prepare(p, true, .Some(name.clone()))? } catch { NotSent { reply } => return reply.clone() }

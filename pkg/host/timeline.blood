@@ -38,6 +38,11 @@ fn Session.recording<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value 
     o.push("seed", match s.o.seed { .Some(n) => u(n), .None => std.json.Value.Null })
     o.push("width", u(s.o.width.to_u64()))
     o.push("height", u(s.o.height.to_u64()))
+    o.push("tick_rate", u((1.0 / pulse.TICK_SECONDS.to_f64()).round().to_u64()))
+    let asset = std.json.object()
+    asset.push("path", text_of(pulse.App.asset<A>()))
+    asset.push("sha256", text_of(s.asset_digest))
+    o.push("asset", if s.asset_digest.is_empty() { std.json.Value.Null } else { asset.finish() })
     let actions: Vec<std.json.Value> = []
     for a in pulse.App.actions<A>() {
         let e = std.json.object()

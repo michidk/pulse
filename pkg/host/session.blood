@@ -58,6 +58,15 @@ pub struct Outcome {
     pub message: str = ""
     pub hint: str = ""
     pub evidence: Vec<str> = []
+    /// For a refusal: the argument or state path it is about, what it should be, and what it is, when known.
+    pub field: str = ""
+    pub expected: str = ""
+    pub actual: std.json.Value = std.json.Value.Null
+}
+
+/// The refusal of arguments that do not fit an action.
+fn bad_args(b: pulse.BadArgs, hint: str = "") -> Outcome {
+    Outcome { status: "invalid", message: b.message.clone(), hint: hint.clone(), field: b.field.clone(), expected: b.expected.clone(), actual: b.actual.clone() }
 }
 
 fn done(move result: std.json.Value) -> Outcome { Outcome { result } }
@@ -67,6 +76,8 @@ fn refused(status: str, message: str, hint: str = "") -> Outcome { Outcome { sta
 pub struct Session<A> {
     pub stage: pulse.physics.Stage<A>
     pub o: Options
+    /// The SHA-256 of the scene file the game loaded ([[pulse.App.asset]]), or "" for none: recordings name it.
+    pub asset_digest: str = ""
     /// Goes up with every change to the world: each tick, each reset.
     pub revision: u64 = 0
     /// Goes up with each reset: references and cursors from before no longer match.
@@ -310,7 +321,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
     if !allows(role, spec.role) {
         return refused("unavailable", "'$op' needs the ${role_name(spec.role)} role; this client is bound as ${role_name(role)}", if s.o.privileged { "ask for it with --role ${role_name(spec.role)}" } else { "this build does not grant the developer role" })
     }
-    let args = try { spec.check(given)? } catch { Invalid { message } => return refused("invalid", message, "pulse $op --help") }
+    let args = try { spec.check(given)? } catch { bad => return Outcome { status: "invalid", message: bad.message.clone(), hint: "pulse $op --help", field: bad.field.clone(), expected: bad.expected.clone(), actual: bad.actual.clone() } }
     let p = Parsed { spec, args }
     match op {
         "session status" | "session attach" => done(s.status(role)),
@@ -517,7 +528,7 @@ fn Session.queue_action<A: std.Clone + pulse.App>(mut s: Session<A>, name: str, 
         return refused("unavailable", "${s.o.game} has no action '$name'; it has: ${if names.is_empty() { "none" } else { std.text.join(names, ", ") }}", "pulse describe actions --session ${s.o.name}")
     }
     if s.stage.sim.app.unavailable(name) is .Some(why) { return refused("unavailable", "$name cannot be taken now: $why") }
-    let args = try { spec.check(given)? } catch { pulse.BadArgs { message } => return refused("invalid", message, "example: ${spec.example}") }
+    let args = try { spec.check(given)? } catch { b => return bad_args(b, "example: ${spec.example}") }
     s.seq += 1
     s.queue.push(pulse.Action { name: name.clone(), args: args.clone(), seq: s.seq })
     let d = std.json.object()
@@ -548,7 +559,7 @@ priv fn Session.press<A: std.Clone + pulse.App>(mut s: Session<A>, control: str,
     if length.is_none() && !held_open {
         return refused("invalid", "holding $control until it is let go needs a connection that stays open, so that it is let go when the client goes away", "give --ticks N, or send it through `pulse play`")
     }
-    let args = try { spec.check(b.args(strength))? } catch { pulse.BadArgs { message } => return refused("invalid", message) }
+    let args = try { spec.check(b.args(strength))? } catch { b => return bad_args(b) }
     s.seq += 1
     s.controls.press(control, pulse.Action { name: b.action.clone(), args: args.clone(), seq: s.seq }, owner, length)
     let d = std.json.object()
@@ -759,7 +770,7 @@ priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, rol
                 o.push("found", std.json.Value.Bool { value: false })
                 o.push("value", actual)
                 o.push("ticks", u(ticks))
-                return Outcome { status: "timeout", result: o.finish(), message: "$until_text did not hold within $ticks ticks: $path is ${actual.encode()}", hint: "raise --max-ticks or --timeout-ms" }
+                return Outcome { status: "timeout", result: o.finish(), message: "$until_text did not hold within $ticks ticks: $path is ${actual.encode()}", hint: "raise --max-ticks or --timeout-ms", field: path.clone(), expected: until_text.clone(), actual: actual.clone() }
             }
             if !s.stage.sim.paused { std.sys.Clock.sleep(std.time.nanos(TICK_NS)) }
             s.tick()
@@ -813,21 +824,63 @@ priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str, r
 /// Runs a list of operations in order and stops at the first that does not end `ok`. Each is `{"op": NAME, ...its
 /// arguments}`, or `{"op": "assert", "path": P, "equals"|"not_equals"|"above"|"below": V}` over
 /// `{tick, revision, world_generation, digest, paused, state}`.
+/// The other spellings a batch operation's fields may have, as `{"op": NAME, "args": {...}}` writes them: `ticks` for
+/// a step's `count`, `params` for an input's `args`, and `eq`, `ne`, `gt`, `lt` for an assert's comparisons.
+priv const BATCH_ALIASES: [(str, str, str); 6] = [("step", "ticks", "count"), ("input", "params", "args"), ("assert", "eq", "equals"), ("assert", "ne", "not_equals"), ("assert", "gt", "above"), ("assert", "lt", "below")]
+
+/// One batch operation as its command's arguments: the fields beside `op`, and those under `args` when it holds them
+/// (as in `{"op": "step", "args": {"ticks": 59}}`; a flat input's `args` are the action's), with the other spellings
+/// renamed.
+priv fn batch_args(op: std.json.Value) -> std.json.Value {
+    let name = field(op, "op").as_str() ?? ""
+    let nested = field(op, "args")
+    let holds = nested.is_object() && (name != "input" || op.get_view("action").is_none())
+    let o = std.json.object()
+    for (part, top) in [(op.clone(), true), (if holds { nested } else { std.json.Value.Null }, false)] {
+        let std.json.Value.Object { keys, values } = part else { continue }
+        for k in 0..keys.len() {
+            let key = keys.get(k)
+            if top && (key == "op" || (key == "args" && holds)) { continue }
+            let renamed = key.clone()
+            for (on, from, to) in BATCH_ALIASES { if on == name && key == from { renamed = to.clone() } }
+            o.push(renamed, values.get(k).clone())
+        }
+    }
+    o.finish()
+}
+
+/// Why a batch cannot run, found before any of it does: an operation that is not an object, names no command a
+/// session runs, or whose arguments do not fit it.
+priv fn batch_problem(ops: std.json.Value) -> Option<Outcome> {
+    if !ops.is_array() { return .Some(refused("invalid", "a batch is a JSON list of operations")) }
+    for i in 0..ops.len() {
+        let op = item(ops, i)
+        if !op.is_object() { return .Some(refused("invalid", "operation $i is not an object")) }
+        let name = field(op, "op").as_str() ?? ""
+        let args = batch_args(op)
+        if name == "assert" {
+            if (field(args, "path").as_str() ?? "").is_empty() { return .Some(refused("invalid", "operation $i (assert) needs a path, such as tick or state.game.orbit.yaw")) }
+            let given: u64 = 0
+            for k in ["equals", "not_equals", "above", "below"] { if args.get_view(k).is_some() { given += 1 } }
+            if given != 1 { return .Some(refused("invalid", "operation $i (assert) needs exactly one of equals (eq), not_equals (ne), above (gt), below (lt)")) }
+            continue
+        }
+        let .Some(spec) = command(name) else { return .Some(refused("invalid", "operation $i: no operation '$name'", "pulse describe --json lists them")) }
+        if spec.runs == .Local || name == "batch" || name == "play" || name.starts_with("session ") { return .Some(refused("invalid", "operation $i: a batch cannot hold '$name'")) }
+        let checked = try spec.check(args)
+        if checked is .Err(bad) { return .Some(Outcome { status: "invalid", message: "operation $i ($name): ${bad.message}", hint: "nothing ran: fix the batch and send it again", field: "[$i].${bad.field}", expected: bad.expected.clone(), actual: bad.actual.clone() }) }
+    }
+    .None
+}
+
 priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json.Value, role: Role, owner: u64, stream: bool) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
-    if !ops.is_array() { return refused("invalid", "a batch is a JSON list of operations") }
+    if batch_problem(ops) is .Some(why) { return why }
     let results: Vec<std.json.Value> = []
     let evidence: Vec<str> = []
     for i in 0..ops.len() {
         let op = item(ops, i)
         let name = field(op, "op").as_str() ?? ""
-        let outcome = if name == "assert" { s.assert_op(op, role) } else if name == "batch" || name.starts_with("session ") { refused("invalid", "a batch cannot hold '$name'") } else {
-            let args = std.json.object()
-            if op.is_object() {
-                let std.json.Value.Object { keys, values } = op else { return refused("invalid", "operation ${i} is not an object") }
-                for k in 0..keys.len() { if keys.get(k) != "op" { args.push(keys.get(k).clone(), values.get(k).clone()) } }
-            }
-            s.run(name, args.finish(), role, owner, stream)
-        }
+        let outcome = if name == "assert" { s.assert_op(batch_args(op), role) } else { s.run(name, batch_args(op), role, owner, stream) }
         let r = std.json.object()
         r.push("op", text_of(name))
         r.push("status", text_of(outcome.status))
@@ -859,6 +912,10 @@ fn Session.observed<A: std.Clone + pulse.App>(s: Session<A>, role: Role = .Devel
     whole.push("world_generation", u(s.generation))
     whole.push("digest", text_of(digest(state)))
     whole.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
+    let clock = std.json.object()
+    clock.push("tick", u(s.stage.sim.tick))
+    clock.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
+    whole.push("clock", clock.finish())
     whole.push("state", state)
     whole.finish()
 }
@@ -940,6 +997,9 @@ priv fn Session.envelope<A: std.Clone + pulse.App>(s: Session<A>, id: str, op: s
         let e = std.json.object()
         e.push("message", text_of(outcome.message))
         e.push("hint", text_of(outcome.hint))
+        e.push("field", if outcome.field.is_empty() { std.json.Value.Null } else { text_of(outcome.field) })
+        e.push("expected", if outcome.expected.is_empty() { std.json.Value.Null } else { text_of(outcome.expected) })
+        e.push("actual", outcome.actual)
         o.push("error", e.finish())
     }
     o.finish().encode()
@@ -1003,6 +1063,7 @@ pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, pulse.
     }
     let scene = try { read_scene(pulse.App.asset<A>())? } catch { AssetError { message } => return fail_with(message) }
     let s: Session<A> = Session.new(o, scene)
+    if !pulse.App.asset<A>().is_empty() { let read = try std.sys.Fs.read(pulse.App.asset<A>()); if read is .Ok(bytes) { s.asset_digest = "sha256:${hex(std.crypto.sha256(bytes))}" } }
     // A socket pair's peer is this process: its uid is the one every client must have, and its pid is ours.
     let (me, other) = try { std.sys.Unix.pair()? } catch { std.sys.IoError { .. } => { s.close(); return fail_with("cannot make a socket pair") } }
     let self_peer = try std.sys.Unix.peer(me)
