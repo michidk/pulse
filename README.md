@@ -18,10 +18,10 @@
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
 
-Pulse draws through [bgpu](https://github.com/Joseluk/bgpu) on Vulkan. Every command runs without a display, prints one JSON object with `--json` and exits with a meaningful code, so a running game can be driven, inspected and checked by a script or an agent as easily as by a person.
+Pulse draws through [bgpu](https://github.com/Joseluk/bgpu) on Vulkan, Direct3D 12, Metal or OpenGL. Every command runs without a display, prints one JSON object with `--json` and exits with a meaningful code, so a running game can be driven, inspected and checked by a script or an agent as easily as by a person.
 
 - **Headless first.** Software Vulkan and the validation layers come in the dev container: no GPU or display needed.
-- **Checked by pixels.** Every render check reads the frame back from Vulkan.
+- **Checked by pixels.** Every render check reads the frame back from the GPU, on every backend.
 - **Small layers.** One package knows bgpu, one binary holds the native rights, gameplay code can reach neither.
 
 ## Demos
@@ -58,8 +58,8 @@ just verify                        # the acceptance checks
 | Platform | Backend | Status |
 |---|---|---|
 | Linux (X11, Wayland) | Vulkan, or OpenGL with `WGPU_BACKEND=gl` | ✅ every check, on both |
-| Windows | Direct3D 12 | In progress: built and checked by the `Windows and macOS` workflow |
-| macOS | Metal | In progress: built and checked by the `Windows and macOS` workflow |
+| Windows | Direct3D 12 | ✅ every check, on WARP in CI |
+| macOS | Metal | ✅ every check, on GitHub's virtual Mac in CI |
 | Web | WebGPU | ✅ [live demo](https://michidk.github.io/pulse/) |
 | Android, iOS | | Blocked by bgpu: it has nothing for iOS or Android yet |
 
