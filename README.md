@@ -27,9 +27,11 @@ Frames Pulse drew on Vulkan and read back. **[Run them in your browser](https://
 | [Triangle](examples/triangle) | [Cube](examples/cube) | [Scene](examples/scene) | [Particles](examples/particles) | [Crates](examples/crates) | [Inventory](examples/inventory) |
 |:-:|:-:|:-:|:-:|:-:|:-:|
 | <img src="docs/screenshots/triangle.png" alt="A triangle with a red, a green and a blue corner" width="150"> | <img src="docs/screenshots/cube.png" alt="A cube with a green, a blue and a cyan face" width="150"> | <img src="docs/screenshots/scene.png" alt="Textured crates and a four-colored sign on a checkered ground" width="150"> | <img src="docs/screenshots/particles.png" alt="A glowing disc of particles behind two dark pillars" width="150"> | <img src="docs/screenshots/crates.png" alt="A white ball breaking through a wall of orange crates" width="150"> | <img src="docs/screenshots/inventory.png" alt="A red and a blue walker and three yellow things on a gray grid" width="150"> |
-| One draw | Mesh, camera, depth | glTF scene | 10k instanced particles | Rapier physics | Two players, keyboard |
+| One draw | Mesh, camera, depth | glTF scene | 10k instanced particles | Rapier physics | Two local players |
 
 `just run cube` opens one in a window: the arrows turn the camera, Space pauses, `N` steps a tick, `R` resets, Escape quits.
+
+Pulse does not draw a 2D user interface yet. Menus, toolbars and what a walker carries exist as data a game reports (`pulse inspect ui`, `pulse ui click`, `pulse inspect state`), not on screen. So in the Inventory the keyboard walks only the red walker; the blue one belongs to player 2 and is driven from the command line: `pulse input walker.move --args '{"dx":1,"dz":0}' --role player --player 2 --session S`.
 
 ## Quick start
 
