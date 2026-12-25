@@ -1,6 +1,6 @@
 # Pulse
 
-A Vulkan-first 3D game engine in Blood, drawing through bgpu. Read `STATUS.md` for what works today and
+A cross-platform 3D game engine in Blood, drawing through bgpu. Read `STATUS.md` for what works today and
 `docs/architecture.md` for the package layout and its rules.
 
 ## Commands

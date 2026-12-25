@@ -4,7 +4,7 @@
 
 <h1>P U L S E</h1>
 
-**The AI-native game engine.** A Vulkan-first 3D engine in [Blood](https://github.com/anomalyco/blood) that people and coding agents drive, inspect and test from the command line.
+**The AI-native game engine.** A cross-platform 3D engine in [Blood](https://github.com/anomalyco/blood) that people and coding agents drive, inspect and test from the command line.
 
 [![Test](https://github.com/michidk/pulse/actions/workflows/test.yml/badge.svg)](https://github.com/michidk/pulse/actions/workflows/test.yml) [![Live demo](https://github.com/michidk/pulse/actions/workflows/pages.yml/badge.svg)](https://michidk.github.io/pulse/) [![Blood](https://img.shields.io/badge/Blood-0.0.23-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.23) [![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
 
@@ -18,7 +18,7 @@
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="800"></p>
 
-Pulse draws through [bgpu](https://github.com/Joseluk/bgpu) on Vulkan, Direct3D 12, Metal or OpenGL. Every command runs without a display, prints one JSON object with `--json` and exits with a meaningful code, so a running game can be driven, inspected and checked by a script or an agent as easily as by a person.
+Pulse runs on Windows, macOS, Linux and the web, drawing through [bgpu](https://github.com/Joseluk/bgpu) with Direct3D 12, Metal, Vulkan or OpenGL, and with WebGPU in the browser. Every command runs without a display, prints one JSON object with `--json` and exits with a meaningful code, so a running game can be driven, inspected and checked by a script or an agent as easily as by a person.
 
 - **Headless first.** Software Vulkan and the validation layers come in the dev container: no GPU or display needed.
 - **Checked by pixels.** Every render check reads the frame back from the GPU, on every backend.

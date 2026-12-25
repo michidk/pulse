@@ -1,4 +1,4 @@
-/// Pulse: a Vulkan-first 3D game engine in Blood.
+/// Pulse: a cross-platform 3D game engine in Blood.
 ///
 /// bgpu comes from `third_party/bgpu`, a git submodule pinned to one revision, and the packages Pulse links are listed
 /// here as members. Its tests, examples and benchmarks stay out.
