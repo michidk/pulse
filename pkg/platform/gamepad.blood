@@ -1,0 +1,61 @@
+/// A gamepad, read without waiting through Linux's joystick interface (`/dev/input/js0` to `js3`).
+namespace pulse.platform
+
+/// What a gamepad reported: an axis from -1 to 1, or a button.
+@derive(Copy, Eq) pub enum PadEvent {
+    Axis { number: u8, value: f32 },
+    Button { number: u8, pressed: bool },
+}
+
+/// The events in `bytes`, 8 each as the joystick interface writes them: the time (u32), the value (i16), the type (1
+/// for a button, 2 for an axis, with 0x80 added for the state the device reports when it is opened) and the number.
+/// A partial event at the end is left out.
+pub fn pad_events(bytes: [u8]) -> Vec<PadEvent> {
+    let out: Vec<PadEvent> = []
+    for i in 0..bytes.len() / 8 {
+        let at = i * 8
+        let raw = bytes[at + 4].to_u32() | (bytes[at + 5].to_u32() << 8)
+        let value: i32 = if raw >= 32768 { raw.to_i32() - 65536 } else { raw.to_i32() }
+        let number = bytes[at + 7]
+        match bytes[at + 6] & 127 {
+            1 => out.push(PadEvent.Button { number, pressed: value != 0 }),
+            2 => out.push(PadEvent.Axis { number, value: std.f32.clamp(value.to_f32() / 32767.0, -1.0, 1.0) }),
+            _ => (),
+        }
+    }
+    out
+}
+
+/// An open gamepad. Close it with [[Gamepad.close]].
+pub linear struct Gamepad { priv fd: std.os.Fd }
+
+/// The first gamepad there is, or `.None`.
+pub fn Gamepad.open() -> Option<Gamepad> needs { std.sys.Fs } {
+    for n in 0..4 {
+        let opened = try std.sys.Fs.open("/dev/input/js$n", .ReadNonBlock)
+        match move opened {
+            .Ok(fd) => return .Some(Gamepad { fd }),
+            .Err(_) => (),
+        }
+    }
+    .None
+}
+
+/// What it reported since the last call, without waiting.
+pub fn Gamepad.poll(g: Gamepad) -> Vec<PadEvent> needs { std.sys.Fs } {
+    let all: Vec<u8> = []
+    let buf = std.bytes.Bytes.with_capacity(512)
+    loop {
+        buf.clear()
+        let n: Option<u64> = try std.sys.Fs.read_some(g.fd, mut buf)
+        if (n ?? 0) == 0 { break }
+        for b in buf.view_of() { all.push(b) }
+        if all.len() >= 4096 { break }
+    }
+    pad_events(all)
+}
+
+pub fn Gamepad.close(move g: Gamepad) needs { std.sys.Fs } {
+    let Gamepad { fd } = move g
+    std.sys.Fs.close_quiet(move fd)
+}

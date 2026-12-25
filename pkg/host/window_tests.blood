@@ -1,0 +1,17 @@
+namespace pulse.host
+
+test "a window's keys, pointer, buttons and wheel become device events" {
+    assert device_event(pulse.platform.Event.Key { key: .Left, pressed: true }, 800, 600) == .Some(pulse.DeviceEvent.KeyDown { key: "Left" })
+    assert device_event(pulse.platform.Event.Key { key: .Char('j'), pressed: true }, 800, 600).is_none()
+    assert device_event(pulse.platform.Event.PointerMoved { x: 200.0, y: 300.0 }, 800, 600) == .Some(pulse.DeviceEvent.Moved { x: 0.25, y: 0.5 })
+    assert device_event(pulse.platform.Event.PointerMoved { x: 1.0, y: 1.0 }, 0, 0).is_none()
+    assert device_event(pulse.platform.Event.Button { button: .Right, pressed: false }, 800, 600) == .Some(pulse.DeviceEvent.ButtonUp { button: "right" })
+    assert device_event(pulse.platform.Event.Scrolled { lines: -1.0 }, 800, 600) == .Some(pulse.DeviceEvent.Scrolled { lines: -1.0 })
+}
+
+test "a gamepad's stick and buttons become the stick controls and the number keys" {
+    assert pad_event(pulse.platform.PadEvent.Axis { number: 1, value: 0.5 }) == .Some(pulse.DeviceEvent.Stick { control: "stick.y", value: -0.5 })
+    assert pad_event(pulse.platform.PadEvent.Axis { number: 4, value: 0.5 }).is_none()
+    assert pad_event(pulse.platform.PadEvent.Button { number: 0, pressed: true }) == .Some(pulse.DeviceEvent.KeyDown { key: "1" })
+    assert pad_event(pulse.platform.PadEvent.Button { number: 9, pressed: true }).is_none()
+}

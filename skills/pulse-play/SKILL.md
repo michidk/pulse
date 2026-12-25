@@ -52,6 +52,21 @@ where `checks/hold.txt` holds one command per line, here `press Right`, `step 30
 Whatever `pulse play` holds is let go when it ends, even if it is killed: look for `input.released` events with
 `reason: "disconnect"`.
 
+## Send keyboard, mouse and wheel events
+
+```sh
+pulse event move --x 400 --y 300 --session play --json
+pulse event button-down --session play --json
+pulse event move --x 500 --y 300 --session play --json
+pulse event button-up --session play --json
+pulse event scroll --lines 2 --session play --json
+```
+
+`pulse event` sends what a device would, in pixels of the session's picture, and the host turns it into the same
+controls and actions as a window: a left drag orbits the camera, the wheel zooms, `key-down --key Right --ticks 10`
+holds a key, `text --text 2` types. `result.effects` says what each event did, or that nothing reads it; use it to
+test the bindings themselves. For anything else, actions and controls say more directly what you mean.
+
 ## Move the clock
 
 ```sh

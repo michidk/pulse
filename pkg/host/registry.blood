@@ -206,6 +206,21 @@ pub fn commands() -> Vec<CommandSpec> {
             effects: "holds a control; its action applies from the next tick", example: "pulse press Right --ticks 30 --session orbit --json", runs: .Session,
         },
         CommandSpec {
+            name: "event", topic: "input", purpose: "Send what a keyboard, mouse or wheel reports, as a window would: keys hold and let go the controls they are bound to, a move puts the pointer there (and turns the camera while the left button is down), the wheel zooms, and text taps the key of each character. The same table turns a window's events into controls and actions.",
+            args: [
+                ArgSpec { name: "kind", help: "what happened", positional: true, required: true, choices: ["key-down", "key-up", "move", "button-down", "button-up", "scroll", "text"] },
+                text("key", "for key-down and key-up: Escape, Enter, Space, Tab, Backspace, Left, Right, Up, Down, Shift, Control, Alt, A to Z or 0 to 9"),
+                ArgSpec { name: "ticks", kind: .Integer, help: "for key-down: let go after this many ticks; without it, at key-up or when the connection ends, which only `pulse play` keeps open", min: .Some(1.0), max: .Some(100000.0), unit: "ticks" },
+                ArgSpec { name: "x", kind: .Number, help: "for move: pixels from the left of the session's picture", min: .Some(0.0), unit: "pixels" },
+                ArgSpec { name: "y", kind: .Number, help: "for move: pixels from the top", min: .Some(0.0), unit: "pixels" },
+                ArgSpec { name: "button", help: "for button-down and button-up", default: .Some("left"), choices: ["left", "right", "middle"] },
+                ArgSpec { name: "lines", kind: .Number, help: "for scroll: lines of the wheel, away from you when positive", min: .Some(-20.0), max: .Some(20.0), unit: "lines" },
+                text("text", "for text: the characters typed"),
+            ],
+            result: "event, effects (what it pressed, let go or queued, or why it did nothing), pointer, buttons, held", errors: ["invalid", "unavailable"], role: .Player,
+            effects: "holds or lets go controls, or queues actions for the next tick", example: "pulse event move --x 400 --y 300 --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
             name: "release", topic: "input", purpose: "Let go of a control, or of every control.",
             args: [ArgSpec { name: "control", help: "the control", positional: true }, flag("all", "let go of every control")],
             result: "released, held", errors: ["invalid", "unavailable"], role: .Player,

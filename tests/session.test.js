@@ -69,7 +69,7 @@ describe("discovery", () => {
     expect(d.games).toContain("cube");
     expect(d.unsupported.length).toBeGreaterThan(0);
     const games = ok("games", "list").result.games;
-    expect(games.find((g) => g.name === "cube").actions).toEqual(["camera.orbit"]);
+    expect(games.find((g) => g.name === "cube").actions).toEqual(["camera.orbit", "camera.zoom"]);
     expect(games.find((g) => g.name === "triangle").actions).toEqual([]);
     const schema = Bun.spawnSync([pulseBin, "step", "--schema"], { cwd: root }).stdout.toString();
     expect(JSON.parse(schema).command.args[0].name).toBe("count");
@@ -144,7 +144,7 @@ describe("retries, refusals and cursors", () => {
   test("wrong requests are refused with their status and exit code, and nothing changes", () => {
     const before = ok("observe", "--session", s).result;
     const cases = [
-      [["input", "camera.zoom", "--session", s], 4, "unavailable"],
+      [["input", "light.turn", "--session", s], 4, "unavailable"],
       [["input", "camera.orbit", "--args", '{"yaw":500}', "--session", s], 2, "invalid"],
       [["input", "camera.orbit", "--args", '{"degrees":15}', "--session", s], 2, "invalid"],
       [["step", "--session", `${prefix}-nobody`], 4, "unavailable"],
@@ -158,7 +158,7 @@ describe("retries, refusals and cursors", () => {
       expect([args.join(" "), r.code, r.json.status]).toEqual([args.join(" "), code, status]);
       expect(r.json.error.message.length).toBeGreaterThan(0);
     }
-    expect(pulse("input", "camera.zoom", "--session", s).json.error.message).toContain("camera.orbit");
+    expect(pulse("input", "light.turn", "--session", s).json.error.message).toContain("camera.orbit");
     const after = ok("observe", "--session", s).result;
     expect([after.tick, after.digest]).toEqual([before.tick, before.digest]);
   });

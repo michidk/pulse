@@ -53,6 +53,18 @@ pub fn Orbit.turn(mut o: Orbit, yaw: f32, pitch: f32) {
     o.pitch = std.num.clamp(o.pitch + pitch, -1.5, 1.5)
 }
 
+/// Each line of the wheel takes the camera this much nearer.
+pub const ZOOM_PER_LINE: f32 = 0.9
+
+/// Moves the camera nearer by `lines` of the wheel, or further for negative lines, between 0.5 and 500 m away.
+pub fn Orbit.zoom(mut o: Orbit, lines: f32) { o.distance = std.f32.clamp(o.distance * std.f32.pow(ZOOM_PER_LINE, lines), 0.5, 500.0) }
+
+/// Turns and zooms the camera as a tick's input says.
+pub fn Orbit.follow(mut o: Orbit, i: Input) {
+    o.turn(i.orbit.x, i.orbit.y)
+    if i.zoom != 0.0 { o.zoom(i.zoom) }
+}
+
 /// Where the camera is.
 pub fn Orbit.eye(o: Orbit) -> math.Vec3 {
     let flat = std.f32.cos(o.pitch) * o.distance

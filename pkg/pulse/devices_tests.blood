@@ -1,0 +1,41 @@
+namespace pulse
+
+priv fn names(effects: Vec<Effect>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in effects {
+        out.push(match e {
+            .Press { control, ticks, strength } => if strength == 1.0 { "press $control ${ticks ?? 0}" } else { "press $control ${ticks ?? 0} at ${(strength * 100.0).to_i64()}%" },
+            .Release { control } => "release $control",
+            .Act { action } => "act ${action.name}",
+        })
+    }
+    out
+}
+
+test "keys hold and let go the controls they are bound to; a number key taps; other keys do nothing" {
+    let d = Devices {}
+    assert names(d.feed(DeviceEvent.KeyDown { key: "Left" })) == ["press Left 0"]
+    assert names(d.feed(DeviceEvent.KeyUp { key: "Left" })) == ["release Left"]
+    assert names(d.feed(DeviceEvent.KeyDown { key: "3" })) == ["press 3 1"]
+    assert names(d.feed(DeviceEvent.KeyDown { key: "Q" })).is_empty()
+    assert names(d.feed(DeviceEvent.Text { text: "j3q é" })) == ["press J 1", "press 3 1"]
+    assert names(d.feed(DeviceEvent.Stick { control: "stick.x", value: 0.5 })) == ["press stick.x 0 at 50%"]
+    assert names(d.feed(DeviceEvent.Stick { control: "stick.x", value: 0.1 })) == ["release stick.x"]
+    assert key_known("Space") && key_known("Q") && key_known("7") && !key_known("q") && !key_known("F13")
+}
+
+test "a move puts the pointer there; with the left button down it also turns the camera; the wheel zooms" {
+    let d = Devices {}
+    assert names(d.feed(DeviceEvent.Moved { x: 0.5, y: 0.5 })) == ["act pointer.move"]
+    let _ = d.feed(DeviceEvent.ButtonDown { button: "left" })
+    let dragged = d.feed(DeviceEvent.Moved { x: 0.75, y: 0.5 })
+    assert names(dragged) == ["act camera.orbit", "act pointer.move"]
+    let .Act { action } = dragged[0] else { return assert false }
+    assert action.number("yaw") == 0.0 - DRAG_DEGREES * 0.25 && action.number("pitch") == 0.0
+    let _ = d.feed(DeviceEvent.ButtonUp { button: "left" })
+    assert names(d.feed(DeviceEvent.Moved { x: 0.1, y: 0.1 })) == ["act pointer.move"]
+    assert names(d.feed(DeviceEvent.Scrolled { lines: 2.0 })) == ["act camera.zoom"]
+    let o = Orbit { distance: 10.0 }
+    o.follow(Input { zoom: 2.0 })
+    assert o.distance > 8.09 && o.distance < 8.11
+}

@@ -12,10 +12,7 @@ priv fn strings(xs: [str]) -> std.json.Value {
 priv fn encoded<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.json.encode(x)) ?? std.json.Value.Null }
 
 /// What pulse does not do yet. `describe` says so rather than leaving an agent to find out.
-pub const UNSUPPORTED: [str; 5] = [
-    "visible sessions: a session draws only when asked to capture (session start --visible is refused)",
-    "physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in a window: use controls (pulse press) and actions",
-    "a UI tree for the examples: none of them has a UI (pulse inspect ui works for a game that reports one through pulse.App.ui)",
+pub const UNSUPPORTED: [str; 2] = [
     "profiling with instrumentation on and off",
     "a game's state beyond what it reports through pulse.App.state: coverage says which parts are opaque",
 ]
@@ -71,7 +68,8 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             r.push("layers", strings([
                 "actions: each game lists what it accepts (pulse describe actions); pulse input NAME --args JSON queues one for the next tick",
                 "engine actions (camera.orbit, light.turn, choice.select, pointer.move) become the engine's per-tick input; a game's own actions reach its systems as Step.actions",
-                "controls (pulse describe controls): a window run and pulse press/release/play hold the same controls, which give the same actions: arrows -> camera.orbit, J/L/I/K -> light.turn, 1-9 -> choice.select, stick.x/stick.y -> camera.orbit scaled by --value; the mouse -> pointer.move",
+                "controls (pulse describe controls): a window run and pulse press/release/play hold the same controls, which give the same actions: arrows -> camera.orbit, J/L/I/K -> light.turn, 1-9 -> choice.select, stick.x/stick.y -> camera.orbit scaled by --value; the mouse -> pointer.move, a left drag -> camera.orbit, the wheel -> camera.zoom; a gamepad's first stick -> stick.x/stick.y and its buttons -> 1-9",
+                "device events: pulse event key-down|key-up|move|button-down|button-up|scroll|text sends what a keyboard, mouse or wheel would; the host turns it into the same controls and actions as a window does",
                 "simultaneous: every control that is down and every queued action applies at the same tick; held controls first, in the order pressed, then queued actions by seq",
                 "release: a control is let go by release, when its ticks run out, on reset and stop, and when the pulse play connection that pressed it ends (input.released with the reason)",
                 "sequences: pulse batch runs step, input, assert and capture in order and stops at the first failure",

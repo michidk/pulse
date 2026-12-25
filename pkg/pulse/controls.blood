@@ -20,8 +20,8 @@ pub struct Binding {
 /// What an arrow key turns the camera in one tick, in degrees: 0.03 radians.
 priv const DEGREES_PER_TICK: f64 = 1.7188733853924696
 
-/// Every control the engine knows. A gamepad stick is here as an axis (`stick.x`, `stick.y`) for `pulse press`; a window
-/// does not read gamepads yet.
+/// Every control the engine knows. A gamepad stick is here as an axis (`stick.x`, `stick.y`), which a window reads from
+/// the first gamepad and `pulse press` holds with `--value`.
 pub fn bindings() -> Vec<Binding> {
     let all: Vec<Binding> = [
         Binding { control: "Left", action: "camera.orbit", param: "yaw", amount: 0.0 - DEGREES_PER_TICK },

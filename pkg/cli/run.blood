@@ -1,8 +1,8 @@
 /// `pulse run`: shows an example in a window until it is closed or Escape is pressed.
 ///
-/// Keys: Space pauses and resumes, `N` computes one tick while paused, `R` goes back to tick 0, the arrows turn the
-/// camera, `J` and `L` turn the light, `I` and `K` tilt it, the number keys choose what the example offers (the
-/// particles: 1,000, 10,000 or 100,000), the pointer is passed on, Escape quits.
+/// Space pauses and resumes, `N` computes one tick while paused, `R` goes back to tick 0, and Escape quits. Every other
+/// key, the mouse and the wheel go through [[pulse.Devices]] as `pulse event` does: the arrows turn the camera, `J`,
+/// `L`, `I` and `K` the light, the number keys choose, dragging with the left button turns the camera, the wheel zooms.
 namespace pulse.cli
 
 /// What `pulse run` did.
@@ -92,25 +92,32 @@ priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
     gpu.close()
 }
 
-/// The control a window key is, or "" for one that only works the clock or nothing.
-priv fn control_of(key: pulse.platform.Key) -> str {
-    match key {
-        .Left => "Left",
-        .Right => "Right",
-        .Up => "Up",
-        .Down => "Down",
-        .Char(c) => if (c >= '1' && c <= '9') || c == 'J' || c == 'L' || c == 'I' || c == 'K' { std.text.from_scalar(c.to_u32()) } else { "" },
-        _ => "",
-    }
-}
-
 /// The input of the next tick: what the controls that are down give, then where the pointer is. The same actions as
 /// `pulse press` and `pulse input`, through [[pulse.Input.apply]].
-priv fn next_input(mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32) -> pulse.Input {
+priv fn next_input(mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) -> pulse.Input {
     let input = controls.input()
     input.aspect = aspect
     if pointer is .Some(a) { input.apply(a) }
+    for a in once { input.apply(a) }
+    once.clear()
     input
+}
+
+/// Applies what a device event does to the window's controls: the pointer stays where it was put, and other actions
+/// (a drag, the wheel) apply on the next tick once. Gives the number key it tapped, or "".
+priv fn feed(mut devices: pulse.Devices, mut controls: pulse.Controls, mut pointer: Option<pulse.Action>, mut once: Vec<pulse.Action>, e: pulse.DeviceEvent) -> str {
+    let tapped = ""
+    for effect in devices.feed(e) {
+        match effect {
+            .Press { control, ticks, strength } => if pulse.binding(control) is .Some(b) {
+                controls.press(control, pulse.Action { name: b.action.clone(), args: b.args(strength) }, 0, ticks)
+                if b.tap { tapped = control.clone() }
+            },
+            .Release { control } => { let _ = controls.release(control) },
+            .Act { action } => if action.name == "pointer.move" { pointer = .Some(action.clone()) } else { once.push(action.clone()) },
+        }
+    }
+    tapped
 }
 
 /// At most this many ticks are computed for one frame, so a stall does not turn into a long freeze.
@@ -123,6 +130,11 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     renderer.upload(gpu, stage.sim.app.meshes(), stage.sim.app.textures())?
     let controls = pulse.Controls {}
     let pointer: Option<pulse.Action> = .None
+    let devices = pulse.Devices {}
+    // A drag and the wheel act on the next tick once.
+    let once: Vec<pulse.Action> = []
+    let pad = pulse.platform.Gamepad.open()
+    defer { match move pad { .Some(g) => g.close(), .None => () } }
     // The last number key: a reset keeps that choice.
     let chosen = ""
     let resized = false
@@ -131,15 +143,12 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     let owed: u64 = 0
     result.ended_by = "closed"
     while window.is_open() {
+        if pad is .Some(g) {
+            for pe in g.poll() { if pulse.host.pad_event(pe) is .Some(d) { let _ = feed(mut devices, mut controls, mut pointer, mut once, d) } }
+        }
         while window.next_event() is .Some(e) {
             match e {
                 .Resized { width, height } => surface.resize(gpu, width, height),
-                .PointerMoved { x, y } => if !surface.is_empty() {
-                    let at = std.json.object()
-                    at.push("x", std.json.Value.from_f64(std.f32.clamp(x / surface.width().to_f32(), 0.0, 1.0).to_f64()))
-                    at.push("y", std.json.Value.from_f64(std.f32.clamp(y / surface.height().to_f32(), 0.0, 1.0).to_f64()))
-                    pointer = .Some(pulse.Action { name: "pointer.move", args: at.finish() })
-                },
                 .Key { key, pressed } => match key {
                     .Escape => if pressed {
                         result.ended_by = "escape"
@@ -147,22 +156,17 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                         return
                     },
                     .Space => if pressed { stage.sim.paused = !stage.sim.paused },
-                    .Char('N') => if pressed { stage.step(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()))) },
+                    .Char('N') => if pressed { stage.step(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once)) },
                     .Char('R') => if pressed {
                         stage.reset()
-                        if !chosen.is_empty() { press(mut controls, chosen) }
+                        if !chosen.is_empty() { let _ = feed(mut devices, mut controls, mut pointer, mut once, pulse.DeviceEvent.KeyDown { key: chosen.clone() }) }
                     },
-                    _ => {
-                        let control = control_of(key)
-                        if control.is_empty() { continue }
-                        if !pressed {
-                            controls.release(control)
-                            continue
-                        }
-                        if press(mut controls, control) { chosen = control.clone() }
+                    _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) {
+                        let tapped = feed(mut devices, mut controls, mut pointer, mut once, d)
+                        if !tapped.is_empty() { chosen = tapped }
                     },
                 },
-                _ => (),
+                _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = feed(mut devices, mut controls, mut pointer, mut once, d) },
             }
         }
         result.tick = stage.sim.tick
@@ -177,14 +181,14 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
         // While paused, the controls that are down wait for the next tick.
         if !stage.sim.paused && o.frames > 0 {
-            stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height())))
+            stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once))
         } else if !stage.sim.paused {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()))) }
+            for _ in 0..due { stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once)) }
         }
         if surface.is_empty() {
             result.skipped += 1
@@ -211,12 +215,4 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         result.presented += 1
     }
     result.tick = stage.sim.tick
-}
-
-/// Presses a control from the window: held until its key comes up, or for one tick when it is a number key. True for a
-/// number key.
-priv fn press(mut controls: pulse.Controls, control: str) -> bool {
-    let .Some(b) = pulse.binding(control) else { return false }
-    controls.press(control, pulse.Action { name: b.action.clone(), args: b.args(1.0) }, 0, if b.tap { .Some(1) } else { .None })
-    b.tap
 }

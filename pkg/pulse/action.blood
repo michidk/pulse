@@ -132,6 +132,11 @@ pub fn input_actions() -> Vec<ActionSpec> {
             effects: "the camera's yaw and pitch", example: "{\"yaw\":15}",
         },
         ActionSpec {
+            name: "camera.zoom", purpose: "Move the camera toward what it looks at, or away, as the mouse wheel does.",
+            params: [Param { name: "lines", help: "lines of the wheel: toward it when positive, away when negative", unit: "lines", min: .Some(-20.0), max: .Some(20.0) }],
+            effects: "the camera's distance", example: "{\"lines\":2}",
+        },
+        ActionSpec {
             name: "light.turn", purpose: "Turn the far light, for one tick.",
             params: [
                 Param { name: "yaw", help: "how far to turn it around the Y axis", unit: "degrees", default: .Some(0.0), min: .Some(-180.0), max: .Some(180.0) },
@@ -163,7 +168,7 @@ pub fn input_actions_named(names: [str]) -> Vec<ActionSpec> {
 }
 
 /// Whether the engine turns this action into [[Input]] rather than passing it to the game.
-pub fn is_input_action(name: str) -> bool { name == "camera.orbit" || name == "light.turn" || name == "choice.select" || name == "pointer.move" }
+pub fn is_input_action(name: str) -> bool { name == "camera.orbit" || name == "camera.zoom" || name == "light.turn" || name == "choice.select" || name == "pointer.move" }
 
 priv const RADIANS_PER_DEGREE: f64 = 0.017453292519943295
 
@@ -171,6 +176,7 @@ priv const RADIANS_PER_DEGREE: f64 = 0.017453292519943295
 pub fn Input.apply(mut i: Input, a: Action) {
     match a.name {
         "camera.orbit" => i.orbit = i.orbit.add(math.Vec2.new((a.number("yaw") * RADIANS_PER_DEGREE).to_f32(), (a.number("pitch") * RADIANS_PER_DEGREE).to_f32())),
+        "camera.zoom" => i.zoom += a.number("lines").to_f32(),
         "light.turn" => i.light = i.light.add(math.Vec2.new((a.number("yaw") * RADIANS_PER_DEGREE).to_f32(), (a.number("pitch") * RADIANS_PER_DEGREE).to_f32())),
         "choice.select" => i.choice = .Some(a.integer("n").to_u8()),
         "pointer.move" => i.pointer = .Some(math.Vec2.new(a.number("x").to_f32(), a.number("y").to_f32())),

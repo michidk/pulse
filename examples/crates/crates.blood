@@ -55,7 +55,7 @@ priv fn place(mut p: Pile, step: pulse.Step) {
 }
 
 priv fn orbit(mut p: Pile, step: pulse.Step) {
-    p.orbit.turn(step.input.orbit.x, step.input.orbit.y)
+    p.orbit.follow(step.input)
     p.world.locals[p.camera.index.to_u64()] = p.orbit.pose()
 }
 
@@ -84,7 +84,7 @@ impl pulse.App for Pile {
     fn textures(_a: Pile) -> Vec<pulse.Texture> { [pulse.Texture.solid("white", [255, 255, 255, 255])] }
     fn bodies(a: Pile) -> Vec<pulse.Body> { a.bodies.clone() }
     fn systems() -> Vec<str> { ["place", "orbit"] }
-    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit"]) }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit", "camera.zoom"]) }
     fn update(mut a: Pile, system: str, step: pulse.Step) {
         match system {
             "place" => place(mut a, step),

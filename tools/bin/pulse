@@ -22,4 +22,4 @@ if [ "$running" != "true $wanted" ]; then
   docker run -d --name "$name" --init --memory "${PULSE_MEMORY:-8g}" --user "$(id -u):$(id -g)" \
     -e HOME="$state" -e XDG_RUNTIME_DIR=/tmp -v "$state/tmp:/tmp" -v "$mount:$mount" "$image" sleep infinity >/dev/null
 fi
-exec docker exec -i -w "$PWD" -e PULSE_SESSION -e PULSE_SKILLS_DIR -e WGPU_BACKEND -e VK_INSTANCE_LAYERS "$name" "$bin" "$@"
+exec docker exec -i -w "$PWD" -e PULSE_SESSION -e PULSE_SKILLS_DIR -e WGPU_BACKEND -e VK_INSTANCE_LAYERS -e DISPLAY -e WAYLAND_DISPLAY "$name" "$bin" "$@"

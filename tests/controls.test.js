@@ -154,3 +154,76 @@ describe("controls", () => {
     expect(released(s).map((e) => e.data.reason)).toEqual(["release", "reset"]);
   });
 });
+
+describe("device events", () => {
+  const event = (s, ...args) => ok("event", ...args, "--session", s).result;
+  const game = (s) => ok("inspect", "state", "--session", s).result.state.game;
+
+  test("a key held for some ticks turns the camera as the control it is bound to", () => {
+    const [byKey, byControl] = [start("key"), start("key-control")];
+    expect(event(byKey, "key-down", "--key", "Right", "--ticks", "10").effects).toEqual(["pressed Right"]);
+    ok("press", "Right", "--ticks", "10", "--session", byControl);
+    for (const s of [byKey, byControl]) ok("step", "12", "--session", s);
+    expect(ok("inspect", "state", "--session", byKey).result.digest).toBe(ok("inspect", "state", "--session", byControl).result.digest);
+  });
+
+  test("a drag with the left button turns the camera; the wheel zooms; a move the game does not read is ignored", () => {
+    const s = start("drag");
+    const before = game(s).orbit;
+    event(s, "button-down");
+    expect(event(s, "move", "--x", "400", "--y", "300").effects).toEqual(["ignored pointer.move: cube does not read it"]);
+    expect(event(s, "move", "--x", "600", "--y", "300").effects).toEqual(["queued camera.orbit", "ignored pointer.move: cube does not read it"]);
+    event(s, "button-up");
+    expect(event(s, "move", "--x", "200", "--y", "100").effects).toEqual(["ignored pointer.move: cube does not read it"]);
+    expect(event(s, "scroll", "--lines", "2").effects).toEqual(["queued camera.zoom"]);
+    ok("step", "1", "--session", s);
+    const after = game(s).orbit;
+    // 200 of 800 pixels to the right is a quarter of DRAG_DEGREES (180): 45 degrees to the left.
+    expect(after.yaw - before.yaw).toBeCloseTo(-Math.PI / 4, 4);
+    expect(after.distance / before.distance).toBeCloseTo(0.81, 4);
+  });
+
+  test("the pointer and typed number keys reach a game that reads them", () => {
+    const s = start("pointer", "particles");
+    expect(event(s, "move", "--x", "160", "--y", "300").effects).toEqual(["queued pointer.move"]);
+    expect(event(s, "text", "--text", "1").effects).toEqual(["pressed 1"]);
+    ok("step", "1", "--session", s);
+    const g = game(s);
+    expect(g.particles).toBe(1000);
+    expect(g.attractor[0]).toBeLessThan(-1);
+  });
+
+  test("refusals: a key that does not exist, a move outside the picture, an open hold outside play; an unbound key does nothing", () => {
+    const s = start("refused");
+    expect(pulse("event", "key-down", "--key", "q", "--session", s).code).toBe(2);
+    expect(pulse("event", "move", "--x", "900", "--y", "10", "--session", s).code).toBe(2);
+    expect(pulse("event", "key-down", "--key", "Right", "--session", s).json.status).toBe("invalid");
+    expect(event(s, "key-down", "--key", "Q").effects).toEqual(["nothing: no control is bound to that"]);
+  });
+
+  test("a key held through play is let go by its key-up", async () => {
+    const s = start("play-key");
+    const p = play(s);
+    expect((await p.send("event key-down --key Right")).result.effects).toEqual(["pressed Right"]);
+    const before = yaw(s);
+    await p.send("step 5 --role developer");
+    expect((await p.send("event key-up --key Right")).result.effects).toEqual(["released Right"]);
+    await p.send("step 5 --role developer");
+    expect(yaw(s) - before).toBeCloseTo(5 * 0.03, 4);
+    p.proc.stdin.end();
+    await p.proc.exited;
+  });
+});
+
+describe("an example's UI", () => {
+  test("the particles report their size buttons, and taking a button's action selects it", () => {
+    const s = start("ui", "particles");
+    const ui = ok("inspect", "ui", "--session", s).result.ui;
+    expect([ui.role, ui.children.map((b) => [b.label, b.selected])]).toEqual(["toolbar", [["1000 particles", false], ["10000 particles", true], ["100000 particles", false]]]);
+    const first = ui.children[0];
+    ok("input", first.action, "--args", JSON.stringify(first.args), "--session", s);
+    ok("step", "1", "--session", s);
+    expect(ok("inspect", "ui", "--session", s).result.ui.children.map((b) => b.selected)).toEqual([true, false, false]);
+    expect(pulse("inspect", "ui", "--session", start("ui-cube")).json.status).toBe("unavailable");
+  });
+});

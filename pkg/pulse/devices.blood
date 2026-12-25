@@ -1,0 +1,101 @@
+/// Input as devices report it: keys going down and up, the pointer, mouse buttons, the wheel and text. A window and a
+/// session turn it into controls and actions the same way, through [[Devices.feed]], so a person, a script and the
+/// command line take the same path.
+namespace pulse
+
+/// One thing a device reported.
+@derive(Eq) pub enum DeviceEvent {
+    /// A key by its name in [[KEYS]]: `Left`, `Space`, `J`, `3`.
+    KeyDown { key: str },
+    KeyUp { key: str },
+    /// The pointer, from 0 to 1 from the top left of the picture.
+    Moved { x: f32, y: f32 },
+    /// `left`, `right` or `middle`.
+    ButtonDown { button: str },
+    ButtonUp { button: str },
+    /// Lines of the wheel, away from the person when positive.
+    Scrolled { lines: f32 },
+    /// Typed text: each character that names a key taps it.
+    Text { text: str },
+    /// A gamepad stick along `stick.x` or `stick.y`, from -1 to 1 (right and up are positive).
+    Stick { control: str, value: f32 },
+}
+
+/// What an event does: a control held or let go, or an action for the next tick.
+pub enum Effect {
+    /// `ticks` is `.None` while the control is held until it is let go. `strength` is 1 for a key.
+    Press { control: str, ticks: Option<u64>, strength: f64 },
+    Release { control: str },
+    Act { action: Action },
+}
+
+/// The keys a device reports by name, besides the letters A to Z and the digits 0 to 9.
+pub const KEYS: [str; 12] = ["Escape", "Enter", "Space", "Tab", "Backspace", "Left", "Right", "Up", "Down", "Shift", "Control", "Alt"]
+
+/// The mouse buttons.
+pub const BUTTONS: [str; 3] = ["left", "right", "middle"]
+
+/// A stick pushed less far than this counts as let go.
+pub const DEAD_ZONE: f32 = 0.15
+
+/// What a drag with the left button across the whole picture turns the camera, in degrees.
+pub const DRAG_DEGREES: f64 = 180.0
+
+/// Whether a device can report a key of this name.
+pub fn key_known(name: str) -> bool {
+    for k in KEYS { if k == name { return true } }
+    name.len() == 1 && ((name.byte(0) >= 'A' && name.byte(0) <= 'Z') || (name.byte(0) >= '0' && name.byte(0) <= '9'))
+}
+
+/// What the devices hold between events: where the pointer is and which buttons are down.
+pub struct Devices {
+    pub pointer: Option<math.Vec2> = .None
+    pub buttons: Vec<str> = []
+}
+
+/// What an event does. Keys hold the controls of [[bindings]] (a number key taps), a move puts the pointer there and,
+/// with the left button down, turns the camera as a drag, the wheel zooms the camera, text taps the key of each
+/// character it has, and a stick holds its control as far as it is pushed. A key or character no control is bound to
+/// does nothing.
+pub fn Devices.feed(mut d: Devices, e: DeviceEvent) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    match e {
+        .KeyDown { key } => if binding(key) is .Some(b) { out.push(Effect.Press { control: key.clone(), ticks: if b.tap { .Some(1) } else { .None }, strength: 1.0 }) },
+        .KeyUp { key } => if binding(key).is_some() { out.push(Effect.Release { control: key.clone() }) },
+        .Moved { x, y } => {
+            let at = math.Vec2.new(std.f32.clamp(x, 0.0, 1.0), std.f32.clamp(y, 0.0, 1.0))
+            if d.buttons.contains("left") && d.pointer is .Some(was) {
+                let turn = std.json.object()
+                turn.push("yaw", std.json.Value.from_f64((was.x - at.x).to_f64() * DRAG_DEGREES))
+                turn.push("pitch", std.json.Value.from_f64((at.y - was.y).to_f64() * DRAG_DEGREES))
+                out.push(Effect.Act { action: Action { name: "camera.orbit", args: turn.finish() } })
+            }
+            let p = std.json.object()
+            p.push("x", std.json.Value.from_f64(at.x.to_f64()))
+            p.push("y", std.json.Value.from_f64(at.y.to_f64()))
+            out.push(Effect.Act { action: Action { name: "pointer.move", args: p.finish() } })
+            d.pointer = .Some(at)
+        },
+        .ButtonDown { button } => if !d.buttons.contains(button) { d.buttons.push(button.clone()) },
+        .ButtonUp { button } => {
+            let kept: Vec<str> = []
+            for b in d.buttons { if b != button { kept.push(b.clone()) } }
+            d.buttons = kept
+        },
+        .Scrolled { lines } => {
+            let z = std.json.object()
+            z.push("lines", std.json.Value.from_f64(lines.to_f64()))
+            out.push(Effect.Act { action: Action { name: "camera.zoom", args: z.finish() } })
+        },
+        .Text { text } => for i in 0..text.len() {
+            let b = std.text.ascii_upper(text.byte(i))
+            if b >= 128 { continue }
+            let key = std.text.from_scalar(b.to_u32())
+            if binding(key).is_some() { out.push(Effect.Press { control: key, ticks: .Some(1), strength: 1.0 }) }
+        },
+        .Stick { control, value } => if binding(control).is_some() {
+            out.push(if std.f32.abs(value) < DEAD_ZONE { Effect.Release { control: control.clone() } } else { Effect.Press { control: control.clone(), ticks: .None, strength: value.to_f64() } })
+        },
+    }
+    out
+}

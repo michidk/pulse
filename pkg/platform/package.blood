@@ -6,6 +6,6 @@ Package {
         Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu-window", allow_ffi: true, caps: [.Env] }
     ]
-    caps: [.Env]
+    caps: [.Env, .Fs]
     ffi: Ffi {}
 }

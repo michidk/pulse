@@ -216,6 +216,29 @@ impl pulse.App for Show {
         s.push("attractor", pulse.vec3_json(a.attractor))
         s.finish()
     }
+    /// The size buttons, as the number keys give them: the one in use is `selected`.
+    fn ui(a: Show) -> std.json.Value {
+        let buttons: Vec<std.json.Value> = []
+        for i in 0..PRESETS.len() {
+            let b = std.json.object()
+            b.push("role", std.json.Value.Str { value: "button" })
+            b.push("label", std.json.Value.Str { value: "${PRESETS[i]} particles" })
+            b.push("enabled", std.json.Value.Bool { value: true })
+            b.push("selected", std.json.Value.Bool { value: a.cloud.len() == PRESETS[i] })
+            b.push("action", std.json.Value.Str { value: "choice.select" })
+            let args = std.json.object()
+            args.push("n", std.json.Value.from_u64(i + 1))
+            b.push("args", args.finish())
+            b.push("children", pulse.list_of([]))
+            buttons.push(b.finish())
+        }
+        let o = std.json.object()
+        o.push("role", std.json.Value.Str { value: "toolbar" })
+        o.push("label", std.json.Value.Str { value: "Size of the cloud" })
+        o.push("enabled", std.json.Value.Bool { value: true })
+        o.push("children", pulse.list_of(move buttons))
+        o.finish()
+    }
     fn meshes(_a: Show) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, NIGHT)] }
     fn textures(_a: Show) -> Vec<pulse.Texture> { [] }
     fn bodies(_a: Show) -> Vec<pulse.Body> { [] }

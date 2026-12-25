@@ -22,7 +22,7 @@ pub struct Viewer {
 
 /// Puts the camera entity where the orbit says.
 priv fn orbit(mut v: Viewer, step: pulse.Step) {
-    v.orbit.turn(step.input.orbit.x, step.input.orbit.y)
+    v.orbit.follow(step.input)
     v.world.locals[v.camera.index.to_u64()] = v.orbit.pose()
 }
 
@@ -57,7 +57,7 @@ impl pulse.App for Viewer {
     fn textures(a: Viewer) -> Vec<pulse.Texture> { a.textures.clone() }
     fn bodies(_a: Viewer) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["orbit", "light"] }
-    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit", "light.turn"]) }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit", "camera.zoom", "light.turn"]) }
     fn update(mut a: Viewer, system: str, step: pulse.Step) {
         match system {
             "orbit" => orbit(mut a, step),

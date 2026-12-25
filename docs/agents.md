@@ -48,6 +48,16 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   host lets go of everything a connection held when it ends, however it ends (`input.released`, reason `disconnect`).
   Release also happens when the ticks run out (`expired`), on `reset` and on `session stop`. In each tick, held
   controls apply first in the order they were pressed, then queued actions by `seq`.
+- **Device events.** `pulse event KIND` sends what a keyboard, mouse or wheel would: `key-down --key Right --ticks 10`,
+  `key-up`, `move --x --y` (pixels of the session's picture), `button-down`/`button-up --button left|right|middle`,
+  `scroll --lines`, `text --text 2`. The host turns it into controls and actions exactly as a window does, and the
+  reply lists what each event did, or that nothing reads it. A left drag gives `camera.orbit` (half a turn across the
+  picture), the wheel gives `camera.zoom` and a move gives `pointer.move`. A window also reads the first Linux gamepad
+  (`/dev/input/js0`..`js3`): its first stick is `stick.x`/`stick.y` and its buttons 1 to 9 are the number keys.
+- **Visible sessions.** `session start --visible` opens a window that shows the game as the session runs it, at most
+  60 frames a second (`session status` counts `frames_shown`), and feeds the window's keys, mouse, wheel and gamepad
+  into the session like `pulse event`. The session still owns the clock: Space, N and R do not pause, step or reset
+  it. Closing the window stops the session (`session.stopped`, "the window was closed"). It needs a display.
 - **State.** `inspect state` gives the clock, the seed, what the frame shows (camera, light, every draw, and the
   entity a draw draws), where the physics engine has each body, what the game reports through `pulse.App.state`,
   and its entities under `entities.e<index>`. The `coverage` part says where
@@ -61,7 +71,8 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   from before a `reset`, or to a place that another entity took (its generation went up).
 - **Schedule and UI.** `describe state` lists the systems in the order they run each tick, with what each reads and
   writes when the game declares it (`pulse.App.access`). `pulse inspect ui` gives a game's menu as a tree whose
-  nodes name the action and arguments that choosing them sends (`pulse.App.ui`).
+  nodes name the action and arguments that choosing them sends (`pulse.App.ui`). Harbor has a menu; of the examples,
+  the particles have a toolbar that picks the size of the cloud.
 - **Cursors.** `observe`, `events` and `session status` give a cursor, `g<world generation>.r<revision>.e<event>`.
   `observe --since CURSOR` gives the events and the state changes (`path`, `from`, `to`) since then. A session keeps
   the last 32 observed states and 4096 events; an older cursor, or one from before a `reset`, answers `resync: true`.
@@ -237,7 +248,5 @@ workspace.
 
 ## What is not built yet
 
-`pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
-sessions, physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in
-a window, a UI tree for the examples, profiling, and a game's state beyond
-what it reports.
+`pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: profiling, and a
+game's state beyond what it reports.

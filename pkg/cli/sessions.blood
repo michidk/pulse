@@ -60,7 +60,7 @@ pub fn all_games(project: Option<str>) -> Vec<Game> needs { std.sys.Fs } {
 
 /// `pulse session host --game G --name N [--paused] [--seed N] [--width N] [--height N]`: what `session start` runs
 /// in the background. Not in the registry: no one types it.
-pub fn host_main(args: [str]) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+pub fn host_main(args: [str]) -> u8 needs { Machine, pulse.platform.System, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
     let o = try { pulse.host.host_options(args)? } catch { pulse.host.Invalid { message } => {
         std.sys.Stdio.eprintln("pulse session host: $message")
         return 2
@@ -339,8 +339,7 @@ priv fn with_evidence(reply: str, path: str) -> str {
 
 /// `pulse session start`: runs a session host in the background and waits until it answers.
 pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
-    if p.flag("visible") { return finish(local_reply("session start", "unavailable", std.json.Value.Null, "visible sessions are not built yet: a session draws only when asked to capture", "leave out --visible; `pulse run GAME` shows a window without a session"), p.flag("json")) }
-    let h = Hosted { game: p.text("game") ?? "", name: p.text("name") ?? "", paused: p.flag("paused"), record: p.flag("record"), seed: p.integer("seed"), width: p.integer("width") ?? 800, height: p.integer("height") ?? 600, project: p.text("project") }
+    let h = Hosted { game: p.text("game") ?? "", name: p.text("name") ?? "", paused: p.flag("paused"), record: p.flag("record"), seed: p.integer("seed"), width: p.integer("width") ?? 800, height: p.integer("height") ?? 600, project: p.text("project"), visible: p.flag("visible") }
     finish(start_host(h), p.flag("json"))
 }
 
@@ -355,6 +354,8 @@ priv struct Hosted {
     height: u64
     /// The directory of the game's manifest; the working directory when left out, for a game that is not an example.
     project: Option<str>
+    /// Show it in a window too.
+    visible: bool = false
 }
 
 /// Runs a session host in the background and waits until it answers. Gives its status, as `session start` replies.
@@ -391,6 +392,7 @@ priv fn start_host(h: Hosted) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Un
     }
     if h.paused { args.push("--paused") }
     if h.record { args.push("--record") }
+    if h.visible { args.push("--visible") }
     if h.seed is .Some(seed) {
         args.push("--seed")
         args.push("$seed")

@@ -1,0 +1,48 @@
+/// A window's input as device events, for `pulse run` and a visible session: the same [[pulse.Devices]] table turns
+/// them into controls and actions as `pulse event` does.
+namespace pulse.host
+
+/// A key's name as `pulse event` takes it, or "" for one Pulse does not name.
+pub fn key_name(k: pulse.platform.Key) -> str {
+    match k {
+        .Escape => "Escape", .Enter => "Enter", .Space => "Space", .Tab => "Tab", .Backspace => "Backspace",
+        .Left => "Left", .Right => "Right", .Up => "Up", .Down => "Down", .Shift => "Shift", .Control => "Control", .Alt => "Alt",
+        .Char(c) => { let name = std.text.from_scalar(c.to_u32()); if pulse.key_known(name) { name } else { "" } },
+        .Other => "",
+    }
+}
+
+/// What a gamepad reported, as a device event: the first two axes are the stick (`stick.x`, and `stick.y` with up
+/// positive), and buttons 0 to 8 are the number keys 1 to 9.
+pub fn pad_event(e: pulse.platform.PadEvent) -> Option<pulse.DeviceEvent> {
+    match e {
+        .Axis { number, value } => match number {
+            0 => .Some(pulse.DeviceEvent.Stick { control: "stick.x", value }),
+            1 => .Some(pulse.DeviceEvent.Stick { control: "stick.y", value: 0.0 - value }),
+            _ => .None,
+        },
+        .Button { number, pressed } => {
+            if number > 8 { return .None }
+            let key = "${number.to_u64() + 1}"
+            .Some(if pressed { pulse.DeviceEvent.KeyDown { key } } else { pulse.DeviceEvent.KeyUp { key } })
+        },
+    }
+}
+
+/// What a window reported, as a device event, with the pointer from 0 to 1 in its `width` x `height` picture.
+pub fn device_event(e: pulse.platform.Event, width: u32, height: u32) -> Option<pulse.DeviceEvent> {
+    match e {
+        .Key { key, pressed } => {
+            let name = key_name(key)
+            if name.is_empty() { return .None }
+            .Some(if pressed { pulse.DeviceEvent.KeyDown { key: name } } else { pulse.DeviceEvent.KeyUp { key: name } })
+        },
+        .PointerMoved { x, y } => if width == 0 || height == 0 { .None } else { .Some(pulse.DeviceEvent.Moved { x: x / width.to_f32(), y: y / height.to_f32() }) },
+        .Button { button, pressed } => {
+            let name = match button { .Left => "left", .Right => "right", .Middle => "middle" }
+            .Some(if pressed { pulse.DeviceEvent.ButtonDown { button: name } } else { pulse.DeviceEvent.ButtonUp { button: name } })
+        },
+        .Scrolled { lines } => .Some(pulse.DeviceEvent.Scrolled { lines }),
+        _ => .None,
+    }
+}

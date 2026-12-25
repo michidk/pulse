@@ -39,7 +39,7 @@ priv fn spin(mut c: Cube, step: pulse.Step) {
 }
 
 /// Moves the camera around the cube as the person asks.
-priv fn orbit(mut c: Cube, step: pulse.Step) { c.orbit.turn(step.input.orbit.x, step.input.orbit.y) }
+priv fn orbit(mut c: Cube, step: pulse.Step) { c.orbit.follow(step.input) }
 
 impl pulse.App for Cube {
     fn asset() -> str { "" }
@@ -48,7 +48,7 @@ impl pulse.App for Cube {
     fn textures(_a: Cube) -> Vec<pulse.Texture> { [] }
     fn bodies(_a: Cube) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["spin", "orbit"] }
-    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit"]) }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit", "camera.zoom"]) }
     fn edits() -> Vec<pulse.ActionSpec> {
         [pulse.ActionSpec {
             name: "cube.angle", purpose: "Turn the cube to an angle. It goes on turning from there.",

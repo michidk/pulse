@@ -26,6 +26,8 @@ pub struct Options {
     /// The directory of a game's `pulse-game.json`, or "" for an example: a recording names it so that a replay can
     /// start the same game.
     pub project: str = ""
+    /// Show the game in a window as it runs, and take that window's input.
+    pub visible: bool = false
 }
 
 priv struct Logged {
@@ -84,7 +86,11 @@ pub struct Session<A> {
     priv last: std.json.Value = std.json.Value.Null
     /// The game as it was before each kept edit, with the revision the edit made.
     priv undo: Vec<(u64, A)> = []
+    /// Where the pointer is and which mouse buttons are down, for `pulse event`.
+    priv devices: pulse.Devices = pulse.Devices {}
     priv stopping: bool = false
+    /// Frames a visible session's window has shown.
+    priv frames_shown: u64 = 0
     priv developer_token: str = ""
     priv player_token: str = ""
     priv pid: i64 = 0
@@ -118,7 +124,7 @@ fn u(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
 pub fn Session.new<A: std.Clone + pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene, o.seed)
     stage.sim.paused = o.paused
-    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged, record: o.record, project: o.project.clone() } }
+    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged, record: o.record, project: o.project.clone(), visible: o.visible } }
     s.origin = s.state()
     s.last = s.origin.clone()
     s.log("session.started", std.json.Value.Null)
@@ -203,6 +209,7 @@ fn Session.restart<A: std.Clone + pulse.App>(mut s: Session<A>, reason: str) nee
     s.applied.clear()
     s.frames.clear()
     s.undo.clear()
+    s.devices = pulse.Devices {}
     for control in s.controls.release_all() { s.released(control, reason) }
     s.origin = s.state()
     s.last = s.origin.clone()
@@ -225,7 +232,8 @@ priv fn Session.status<A: std.Clone + pulse.App>(s: Session<A>, role: Role) -> s
     o.push("game", text_of(s.o.game))
     o.push("name", text_of(s.o.name))
     o.push("pid", std.json.Value.from_i64(s.pid))
-    o.push("visible", std.json.Value.Bool { value: false })
+    o.push("visible", std.json.Value.Bool { value: s.o.visible })
+    if s.o.visible { o.push("frames_shown", u(s.frames_shown)) }
     o.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
     o.push("seed", match s.o.seed { .Some(n) => u(n), .None => std.json.Value.Null })
     o.push("width", u(s.o.width.to_u64()))
@@ -330,6 +338,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         }
         "input" => s.queue_action(p.text("action") ?? "", field(p.args, "args")),
         "press" => s.press(p.text("control") ?? "", p.integer("ticks"), field(p.args, "value").as_f64() ?? 1.0, if stream { owner } else { 0 }, stream && owner != 0),
+        "event" => s.device_event(p, owner, stream),
         "release" => {
             let gone: Vec<str> = []
             if p.flag("all") {
@@ -532,6 +541,79 @@ priv fn Session.press<A: std.Clone + pulse.App>(mut s: Session<A>, control: str,
     o.push("applies_from_tick", u(s.stage.sim.tick + 1))
     o.push("held", s.held())
     done(o.finish())
+}
+
+/// `pulse event`: one thing a device reported, turned into controls and actions by [[pulse.Devices.feed]].
+priv fn Session.device_event<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, owner: u64, stream: bool) -> Outcome {
+    let kind = p.text("kind") ?? ""
+    let key = p.text("key") ?? ""
+    if (kind == "key-down" || kind == "key-up") && !pulse.key_known(key) { return refused("invalid", "'$key' is not a key: Escape, Enter, Space, Tab, Backspace, Left, Right, Up, Down, Shift, Control, Alt, A to Z or 0 to 9", "pulse event key-down --key Left --ticks 30") }
+    let x = field(p.args, "x").as_f64()
+    let y = field(p.args, "y").as_f64()
+    if kind == "move" && (x.is_none() || y.is_none()) { return refused("invalid", "a move needs --x and --y, in pixels from the top left", "pulse event move --x 400 --y 300") }
+    let w = s.o.width.to_f64()
+    let h = s.o.height.to_f64()
+    if kind == "move" && ((x ?? 0.0) > w || (y ?? 0.0) > h) { return refused("invalid", "(${x ?? 0.0}, ${y ?? 0.0}) is outside the ${s.o.width} x ${s.o.height} picture") }
+    let lines = field(p.args, "lines").as_f64()
+    if kind == "scroll" && lines.is_none() { return refused("invalid", "a scroll needs --lines", "pulse event scroll --lines 2") }
+    let text = p.text("text") ?? ""
+    if kind == "text" && text.is_empty() { return refused("invalid", "text needs --text", "pulse event text --text 2") }
+    let button = p.text("button") ?? "left"
+    let e = match kind {
+        "key-down" => pulse.DeviceEvent.KeyDown { key },
+        "key-up" => pulse.DeviceEvent.KeyUp { key },
+        "move" => pulse.DeviceEvent.Moved { x: ((x ?? 0.0) / w).to_f32(), y: ((y ?? 0.0) / h).to_f32() },
+        "button-down" => pulse.DeviceEvent.ButtonDown { button },
+        "button-up" => pulse.DeviceEvent.ButtonUp { button },
+        "scroll" => pulse.DeviceEvent.Scrolled { lines: (lines ?? 0.0).to_f32() },
+        _ => pulse.DeviceEvent.Text { text },
+    }
+    let fed = s.feed_device(e, if kind == "key-down" { p.integer("ticks") } else { .None }, if stream { owner } else { 0 }, stream && owner != 0)
+    if fed.status != "ok" { return fed }
+    let effects: Vec<std.json.Value> = []
+    for i in 0..fed.result.len() { effects.push(item(fed.result, i)) }
+    if effects.is_empty() { effects.push(text_of(if kind == "key-down" || kind == "key-up" || kind == "text" { "nothing: no control is bound to that" } else { "nothing yet: it changes what a later event does" })) }
+    let o = std.json.object()
+    o.push("event", text_of(kind))
+    o.push("effects", pulse.list_of(move effects))
+    o.push("pointer", if s.devices.pointer is .Some(at) { pulse.list_of([std.json.Value.from_f64(at.x.to_f64() * w), std.json.Value.from_f64(at.y.to_f64() * h)]) } else { std.json.Value.Null })
+    let buttons: Vec<std.json.Value> = []
+    for b in s.devices.buttons { buttons.push(text_of(b)) }
+    o.push("buttons", pulse.list_of(move buttons))
+    o.push("held", s.held())
+    done(o.finish())
+}
+
+/// Applies what a device event does, from `pulse event` or a visible session's window: a key-down held for `ticks`
+/// when given. The result is the list of what it did.
+fn Session.feed_device<A: std.Clone + pulse.App>(mut s: Session<A>, e: pulse.DeviceEvent, ticks: Option<u64>, owner: u64, held_open: bool) -> Outcome {
+    let reads: Vec<str> = []
+    for spec in pulse.App.actions<A>() { reads.push(spec.name.clone()) }
+    let effects: Vec<std.json.Value> = []
+    for effect in s.devices.feed(e) {
+        match effect {
+            .Press { control, ticks: given, strength } => {
+                let length: Option<u64> = if ticks.is_some() { ticks } else { given }
+                let r = s.press(control, length, strength, owner, held_open)
+                if r.status != "ok" { return r }
+                effects.push(text_of("pressed $control"))
+            },
+            .Release { control } => if s.controls.release(control) {
+                s.released(control, "key-up")
+                effects.push(text_of("released $control"))
+            },
+            .Act { action } => {
+                if !reads.contains(action.name) {
+                    effects.push(text_of("ignored ${action.name}: ${s.o.game} does not read it"))
+                    continue
+                }
+                let r = s.queue_action(action.name, action.args)
+                if r.status != "ok" { return r }
+                effects.push(text_of("queued ${action.name}"))
+            },
+        }
+    }
+    done(pulse.list_of(move effects))
 }
 
 priv fn Session.released<A>(mut s: Session<A>, control: str, reason: str) {
@@ -808,6 +890,10 @@ pub fn host_options(args: [str]) -> Options fails { Invalid } {
             continue
         }
         if word == "--headless" { continue }
+        if word == "--visible" {
+            o.visible = true
+            continue
+        }
         if word == "--record" {
             o.record = true
             continue
@@ -831,7 +917,7 @@ pub fn host_options(args: [str]) -> Options fails { Invalid } {
 
 /// Serves a session until it is stopped: listens on its socket, ticks while it runs, answers one request per
 /// connection. Gives the exit code of the host process.
-pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, pulse.platform.System, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
     if !valid_name(o.name) { return fail_with("'${o.name}' is not a session name") }
     let _dir = try { ensure_session_dir()? } catch { Unreachable { message } => return fail_with(message) }
     let path = socket_path(o.name)
@@ -861,7 +947,7 @@ pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, std.sy
     let listener = try { std.sys.Unix.listen(path, 16)? } catch { std.sys.IoError { .. } => { s.close(); return fail_with("cannot listen at $path") } }
     let info = SessionInfo { schema_version: SCHEMA_VERSION, name: o.name.clone(), game: o.game.clone(), pid: s.pid, socket: path.clone(), developer_token: s.developer_token.clone(), player_token: s.player_token.clone() }
     std.sys.Fs.write(info_path(o.name), std.bytes.of_str(std.json.encode(info))) ?? ()
-    let code = s.listen(listener, uid)
+    let code = if o.visible { s.listen_visible(listener, uid) } else { s.listen(listener, uid) }
     std.sys.Net.close_quiet(move listener)
     std.sys.Fs.remove(path) ?? ()
     std.sys.Fs.remove(info_path(o.name)) ?? ()
@@ -869,7 +955,7 @@ pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, std.sy
     code
 }
 
-priv fn fail_with(message: str) -> u8 needs { std.sys.Stdio } {
+fn fail_with(message: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("pulse session host: $message")
     6
 }
@@ -881,35 +967,45 @@ priv fn Session.listen<A: std.Clone + pulse.App>(mut s: Session<A>, listener: st
     let registered = try std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
     if registered is .Err(_) { return 6 }
     let ready: Vec<std.sys.PollEvent> = []
-    while !s.stopping {
-        let now = std.sys.Clock.now()
-        if !s.stage.sim.paused && s.next_tick_ns == 0 { s.next_tick_ns = now + TICK_NS }
-        let timeout: Option<u64> = if s.stage.sim.paused { .None } else if s.next_tick_ns > now { .Some(s.next_tick_ns - now) } else { .Some(0) }
-        // Idle connections are looked at every half second.
-        if !s.conns.is_empty() { timeout = .Some(std.num.min(timeout ?? 500_000_000, 500_000_000)) }
-        ready.clear()
-        let _n = std.sys.Poll.wait(mut poller, mut ready, timeout) ?? 0
-        for e in ready {
-            if e.token.raw == 1 { s.accept(mut poller, listener, uid) } else { s.serve_ready(mut poller, e.token.raw) }
-        }
-        s.close_idle(mut poller)
-        if !s.stage.sim.paused {
-            let at = std.sys.Clock.now()
-            let caught: u64 = 0
-            while at >= s.next_tick_ns && caught < 5 {
-                s.tick()
-                s.next_tick_ns += TICK_NS
-                caught += 1
-            }
-            // Behind by more than five ticks: drop them rather than run ever faster.
-            if at >= s.next_tick_ns { s.next_tick_ns = at + TICK_NS }
-        }
+    while !s.stopping { s.serve_once(mut poller, listener, uid, mut ready, .None) }
+    s.hang_up_all(mut poller)
+    0
+}
+
+/// Waits for requests or the next tick, at most `cap` nanoseconds when given, answers what came, and runs the ticks
+/// that are due.
+fn Session.serve_once<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, listener: std.os.Fd, uid: u32, mut ready: Vec<std.sys.PollEvent>, cap: Option<u64>) needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let now = std.sys.Clock.now()
+    if !s.stage.sim.paused && s.next_tick_ns == 0 { s.next_tick_ns = now + TICK_NS }
+    let timeout: Option<u64> = if s.stage.sim.paused { .None } else if s.next_tick_ns > now { .Some(s.next_tick_ns - now) } else { .Some(0) }
+    // Idle connections are looked at every half second.
+    if !s.conns.is_empty() { timeout = .Some(std.num.min(timeout ?? 500_000_000, 500_000_000)) }
+    if cap is .Some(c) { timeout = .Some(std.num.min(timeout ?? c, c)) }
+    ready.clear()
+    let _n = std.sys.Poll.wait(mut poller, mut ready, timeout) ?? 0
+    for e in ready {
+        if e.token.raw == 1 { s.accept(mut poller, listener, uid) } else { s.serve_ready(mut poller, e.token.raw) }
     }
+    s.close_idle(mut poller)
+    if !s.stage.sim.paused {
+        let at = std.sys.Clock.now()
+        let caught: u64 = 0
+        while at >= s.next_tick_ns && caught < 5 {
+            s.tick()
+            s.next_tick_ns += TICK_NS
+            caught += 1
+        }
+        // Behind by more than five ticks: drop them rather than run ever faster.
+        if at >= s.next_tick_ns { s.next_tick_ns = at + TICK_NS }
+    }
+}
+
+/// Hangs up every connection and closes the poller.
+fn Session.hang_up_all<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
     let tokens: Vec<u64> = []
     for c in s.conns { tokens.push(c.token) }
     for t in tokens { s.hang_up(mut poller, t, "stop") }
     std.sys.Poll.close(mut poller) ?? ()
-    0
 }
 
 /// Takes a new connection. A peer of another user is refused before anything is read.
