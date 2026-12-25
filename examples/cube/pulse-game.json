@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "cube",
+  "purpose": "A cube with a color on each face, turning, in front of a camera that orbits it.",
+  "command": [
+    "../../build/examples/cube"
+  ],
+  "root": "../..",
+  "actions": [
+    "camera.orbit",
+    "camera.zoom"
+  ],
+  "events": [
+    "cube.turned"
+  ]
+}

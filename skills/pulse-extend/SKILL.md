@@ -56,11 +56,13 @@ makes it again.
 
 Three files beside the gameplay package, as in `consumers/harbor`:
 
-- a host package whose `main` provides the GPU and physics services and calls `pulse.host.serve<YourGame>` with
-  `pulse.host.host_options` (copy `consumers/harbor/host/main.blood`). Set `privileged` to false in a distribution
-  build: that build never grants the developer role.
-- a `pulse-game.json`: `schema_version`, `name`, `purpose`, `command` (the binary, relative to the manifest),
-  `actions` and `events`.
+- a host package whose `main` provides the GPU and physics services and calls
+  `pulse.host.game_main<YourGame>("yourgame", args, DEVELOPMENT)` (copy `consumers/harbor/host/main.blood`). It
+  serves sessions and answers `pulse capture`, `pulse run` and `pulse describe actions --game` for the game. Pass
+  false in a distribution build: that build never grants the developer role. For `pulse verify yourgame`, answer
+  `verify` first, as `examples/cube/host/main.blood` does.
+- a `pulse-game.json`: `schema_version`, `name`, `purpose`, `command` (the binary, relative to the manifest), `root`
+  (the directory it runs in, `.` by default), `actions` and `events`.
 - the binary itself: `tools/bl blood build harbor.host.main -o consumers/harbor/build/harbor --release`.
 
 Pulse takes bgpu from a submodule, not as a fetched dependency, so the game's packages are members of Pulse's workspace

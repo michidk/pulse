@@ -24,7 +24,7 @@ test "every command's example parses, as the command it belongs to" {
 
 test "arguments are typed, defaulted and range checked" {
     let p = try { parse(["capture", "triangle", "--width", "640", "--out=t.png", "--json"])? } catch { Invalid { .. } => return assert false }
-    assert p.text("example") == .Some("triangle") && p.integer("width") == .Some(640) && p.integer("height") == .Some(600)
+    assert p.text("game") == .Some("triangle") && p.integer("width") == .Some(640) && p.integer("height") == .Some(600)
     assert p.flag("json") && p.text("out") == .Some("t.png")
     let step = try { parse(["step", "59", "--session", "orbit"])? } catch { Invalid { .. } => return assert false }
     assert step.integer("count") == .Some(59) && step.text("role") == .Some("developer")

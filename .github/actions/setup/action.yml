@@ -1,0 +1,44 @@
+name: Set up
+description: Installs Blood beside the repository (where tools/bl looks for it), Bun and just, fetches the Blood dependencies, and with `native` puts the Rapier library in pkg/physics/native/lib, from the cache when its sources have not changed.
+
+inputs:
+  native:
+    description: Whether the job links the physics library (any game binary does).
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Blood
+      shell: bash
+      run: |
+        dir="$(dirname "$GITHUB_WORKSPACE")/.blood"
+        mkdir -p "$dir" && cd "$dir"
+        archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+        curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
+        echo "$BLOOD_SHA256  $archive" | sha256sum -c -
+        tar -xzf "$archive" && rm "$archive"
+
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: 1.4.5
+
+    - name: Install just
+      shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends just
+
+    - name: Fetch dependencies
+      shell: bash
+      run: tools/bl blood pkg fetch
+
+    - id: physics
+      if: inputs.native == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: pkg/physics/native/lib
+        key: physics-linux-${{ hashFiles('pkg/physics/native/Cargo.toml', 'pkg/physics/native/Cargo.lock', 'pkg/physics/native/src/**', 'tools/cargo') }}
+
+    - name: Build the physics library
+      if: inputs.native == 'true' && steps.physics.outputs.cache-hit != 'true'
+      shell: bash
+      run: just native

@@ -1,9 +1,9 @@
-namespace pulse.cli
+namespace pulse.host
 
-priv fn solid(r: u8, g: u8, b: u8) -> pulse.host.Shot {
+priv fn solid(r: u8, g: u8, b: u8) -> Shot {
     let pixels: Vec<u8> = []
     for _ in 0..16 { for c in [r, g, b, 255] { pixels.push(c) } }
-    pulse.host.Shot { width: 4, height: 4, pixels, draws: 0, adapter: pulse.gpu.AdapterReport { name: "", backend: "vulkan", device_type: "cpu", driver: "", driver_info: "", vendor_id: 0, device_id: 0 } }
+    Shot { width: 4, height: 4, pixels, draws: 0, adapter: pulse.gpu.AdapterReport { name: "", backend: "vulkan", device_type: "cpu", driver: "", driver_info: "", vendor_id: 0, device_id: 0 } }
 }
 
 test "a probe holds inside its range and says what it saw outside it" {

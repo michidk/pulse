@@ -1,5 +1,6 @@
 /// The acceptance checks of the particle example: its light, its layouts, its controls, blending and depth.
-namespace pulse.cli
+/// `pulse verify particles` runs them through this binary.
+namespace particles.host
 
 /// What a picture of the night shows: pixels that glow, how many of them are warm and how many cool, and where
 /// the middle of the light is from left to right.
@@ -41,12 +42,12 @@ priv fn night_failures(shot: pulse.host.Shot) -> Vec<str> {
     out
 }
 
-priv fn night(tick: u64, first: pulse.Input) -> pulse.host.Shot needs { std.tasks.Tasks, Machine, std.sys.Fs } fails { pulse.gpu.Error } { shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
+priv fn night(tick: u64, first: pulse.Input) -> pulse.host.Shot needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } fails { pulse.gpu.Error } { pulse.host.shoot_app<particles.Show>(tick, 800, 600, false, pulse.Scene {}, first)? }
 
 /// A frame with squares of the particle shader in front of a camera at z = 5, and maybe a cube before them.
 priv fn sprite_frame(squares: [(math.Vec3, f32, math.Vec3)], cube_at: Option<math.Vec3>, depth: bool) -> pulse.Frame {
     let frame = pulse.Frame { camera: pulse.Camera.perspective(math.Vec3.new(0.0, 0.0, 5.0), math.Vec3.ZERO, 0.7853982, 1.0) }
-    if cube_at is .Some(at) { frame.draws.push(pulse.Draw { material: pulse.Material { shader: cube.SHADER }, mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(at) }) }
+    if cube_at is .Some(at) { frame.draws.push(pulse.Draw { material: pulse.Material { shader: particles.SOLID_SHADER }, mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(at) }) }
     let batch = pulse.Instances { count: 0, bytes: [] }
     for (middle, size, color) in squares { batch.push(middle, size, color.extend(1.0)) }
     frame.draws.push(pulse.Draw { material: pulse.Material { shader: particles.SPRITE_SHADER, depth, cull_back: false, blend: .Additive }, vertices: 6, instances: .Some(batch) })
@@ -58,34 +59,34 @@ priv const SECOND_LIGHT: math.Vec3 = math.Vec3 { x: 0.1, y: 0.2, z: 0.3 }
 priv const BLOCK: math.Vec3 = math.Vec3 { x: 0.3, y: 0.02, z: 0.02 }
 
 /// Two lights in one place must add up, in linear light; and a solid in front must hide them.
-priv fn verify_sprites(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+priv fn verify_sprites(dir: str, mut v: pulse.host.Verify) needs { pulse.host.Machine, std.sys.Fs } {
     let name = "particles.blending"
     let block: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [BLOCK; 6])]
     let one = try { pulse.host.shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let two = try { pulse.host.shoot(block, [], sprite_frame([(math.Vec3.ZERO, 2.0, FIRST), (math.Vec3.ZERO, 2.0, SECOND_LIGHT)], .None, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let (a, b) = (one.at(200, 200), two.at(200, 200))
-    let (want_a, want_b) = (srgb_of(FIRST), srgb_of(FIRST.add(SECOND_LIGHT)))
-    let ok = near(a, want_a, 3) && near(b, want_b, 3) && one.draws == 1 && two.draws == 1
-    v.add(name, ok, "one light in the middle is (${a[0]}, ${a[1]}, ${a[2]}), expected (${want_a[0]}, ${want_a[1]}, ${want_a[2]}); two in one draw are (${b[0]}, ${b[1]}, ${b[2]}), expected their sum (${want_b[0]}, ${want_b[1]}, ${want_b[2]})", save(two, "$dir/particles-blending.png"))
+    let (want_a, want_b) = (pulse.host.srgb_of(FIRST), pulse.host.srgb_of(FIRST.add(SECOND_LIGHT)))
+    let ok = pulse.host.near(a, want_a, 3) && pulse.host.near(b, want_b, 3) && one.draws == 1 && two.draws == 1
+    v.add(name, ok, "one light in the middle is (${a[0]}, ${a[1]}, ${a[2]}), expected (${want_a[0]}, ${want_a[1]}, ${want_a[2]}); two in one draw are (${b[0]}, ${b[1]}, ${b[2]}), expected their sum (${want_b[0]}, ${want_b[1]}, ${want_b[2]})", pulse.host.save(two, "$dir/particles-blending.png"))
 
     // A cube one unit before a light that is wider than it: the cube keeps its color, and the light shows beside it.
     let name = "particles.depth"
     let light: Vec<(math.Vec3, f32, math.Vec3)> = [(math.Vec3.new(0.0, 0.0, -1.0), 4.0, SECOND_LIGHT)]
     let hidden = try { pulse.host.shoot(block, [], sprite_frame(light, .Some(math.Vec3.new(0.0, 0.0, 1.0)), true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let (middle, beside) = (hidden.at(200, 200), hidden.at(200, 90))
-    let want = srgb_of(BLOCK)
-    v.add(name, near(middle, want, 2) && beside[2] > 60, "behind the cube the light adds nothing: the middle is (${middle[0]}, ${middle[1]}, ${middle[2]}), the cube's own (${want[0]}, ${want[1]}, ${want[2]}); beside the cube the light is (${beside[0]}, ${beside[1]}, ${beside[2]})", save(hidden, "$dir/particles-depth.png"))
+    let want = pulse.host.srgb_of(BLOCK)
+    v.add(name, pulse.host.near(middle, want, 2) && beside[2] > 60, "behind the cube the light adds nothing: the middle is (${middle[0]}, ${middle[1]}, ${middle[2]}), the cube's own (${want[0]}, ${want[1]}, ${want[2]}); beside the cube the light is (${beside[0]}, ${beside[1]}, ${beside[2]})", pulse.host.save(hidden, "$dir/particles-depth.png"))
     let through = try { pulse.host.shoot(block, [], sprite_frame(light, .Some(math.Vec3.new(0.0, 0.0, 1.0)), false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.depth_negative_control", false, message) }
     let lit = through.at(200, 200)
-    v.add("particles.depth_negative_control", !near(lit, want, 2) && lit[2].to_u32() > middle[2].to_u32() + 40, "with the depth test off the light shines through the cube: the middle is (${lit[0]}, ${lit[1]}, ${lit[2]})", save(through, "$dir/particles-no-depth.png"))
+    v.add("particles.depth_negative_control", !pulse.host.near(lit, want, 2) && lit[2].to_u32() > middle[2].to_u32() + 40, "with the depth test off the light shines through the cube: the middle is (${lit[0]}, ${lit[1]}, ${lit[2]})", pulse.host.save(through, "$dir/particles-no-depth.png"))
 }
 
-priv fn verify_particles(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
+fn verify_particles(dir: str, mut v: pulse.host.Verify) needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs, std.sys.Clock } {
     let still = pulse.Input {}
     let shot = try { night(240, still)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.pixels", false, message) }
     let wrong = night_failures(shot)
     let g = glow_of(shot)
-    v.add("particles.pixels", wrong.is_empty() && shot.draws == 4, if wrong.is_empty() { "tick 240 of 10000 particles: ${g.lit} pixels glow, ${g.warm} warm and ${g.cool} cool, under a dark sky, in ${shot.draws} draws" } else { std.text.join(wrong, "; ") }, save(shot, "$dir/particles.png"))
+    v.add("particles.pixels", wrong.is_empty() && shot.draws == 4, if wrong.is_empty() { "tick 240 of 10000 particles: ${g.lit} pixels glow, ${g.warm} warm and ${g.cool} cool, under a dark sky, in ${shot.draws} draws" } else { std.text.join(wrong, "; ") }, pulse.host.save(shot, "$dir/particles.png"))
 
     let again = try { night(240, still)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.repeatable", false, message) }
     v.add("particles.repeatable", again.pixels == shot.pixels, if again.pixels == shot.pixels { "the fixed seed gives the same pixels at tick 240 twice" } else { "tick 240 drawn twice gives different pixels" })
@@ -95,7 +96,7 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machi
     let _ = frame.draws.pop() catch { NotFound { .. } => return v.add("particles.negative_control", false, "the frame has no draws") }
     let dark = try { pulse.host.shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("particles.negative_control", false, message) }
     let caught = night_failures(dark)
-    v.add("particles.negative_control", caught.len() == 3 && dark.draws == 3, if caught.len() == 3 { "with the instanced draw left out, nothing glows: ${caught[0]}" } else { "with the instanced draw left out, ${caught.len()} checks fail, not 3" }, save(dark, "$dir/particles-no-draw.png"))
+    v.add("particles.negative_control", caught.len() == 3 && dark.draws == 3, if caught.len() == 3 { "with the instanced draw left out, nothing glows: ${caught[0]}" } else { "with the instanced draw left out, ${caught.len()} checks fail, not 3" }, pulse.host.save(dark, "$dir/particles-no-draw.png"))
 
     // The two layouts: the same positions, the same bytes for the GPU, the same picture.
     let name = "particles.layouts"
@@ -118,7 +119,7 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machi
     let left = try { night(120, pulse.Input { pointer: .Some(math.Vec2.new(0.2, 0.5)), aspect: pulse.host.aspect_of(800, 600) })? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let right = try { night(120, pulse.Input { pointer: .Some(math.Vec2.new(0.8, 0.5)), aspect: pulse.host.aspect_of(800, 600) })? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let (lx, mx, rx) = (glow_of(left).middle_x, glow_of(middle).middle_x, glow_of(right).middle_x)
-    v.add(name, lx + 80.0 < mx && mx + 80.0 < rx, "at tick 120 the middle of the light is at x = ${lx.to_u64()} with the pointer on the left, ${mx.to_u64()} without it and ${rx.to_u64()} with it on the right", save(left, "$dir/particles-left.png"))
+    v.add(name, lx + 80.0 < mx && mx + 80.0 < rx, "at tick 120 the middle of the light is at x = ${lx.to_u64()} with the pointer on the left, ${mx.to_u64()} without it and ${rx.to_u64()} with it on the right", pulse.host.save(left, "$dir/particles-left.png"))
 
     let name = "particles.presets"
     let seen: Vec<str> = []
@@ -130,7 +131,7 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machi
         let drawn = try { pulse.host.shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
         if count != particles.PRESETS[key.to_u64() - 1] || drawn.draws != 4 || glow_of(drawn).lit < 1000 { ok = false }
         seen.push("key $key draws $count particles in ${drawn.draws} draws, ${glow_of(drawn).lit} pixels glow")
-        let _ = save(drawn, "$dir/particles-preset$key.png")
+        let _ = pulse.host.save(drawn, "$dir/particles-preset$key.png")
     }
     v.add(name, ok, std.text.join(seen, "; "))
 
@@ -140,4 +141,67 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machi
     let b = bench([1000], particles.SEED, 5, "$dir/bench")
     let ok = b.ok && b.layouts_equal && b.runs.len() == 2 && b.runs[0].instances == 1000 && b.runs[0].update.p50_ms > 0.0 && b.raw.is_some()
     v.add("particles.bench", ok, b.error ?? "5 frames of 1000 particles in both layouts: equal checksums, every part timed, raw numbers in ${b.raw ?? "?"}")
+}
+
+// The acceptance checks of post processing: the HDR path changes nothing by itself, tone mapping gives the colors its
+// curve gives, and bloom spreads light that is not there without it.
+
+/// Light brighter than a screen shows, in linear light.
+priv const HOT: math.Vec3 = math.Vec3 { x: 3.0, y: 1.0, z: 0.25 }
+
+/// Narkowicz's fit of the ACES curve, as `fs_finish` computes it.
+priv fn aces(x: f32) -> f32 { (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14) }
+
+priv fn with_post(frame: pulse.Frame, post: pulse.Post) -> pulse.Frame {
+    let f = frame.clone()
+    f.post = post
+    f
+}
+
+/// The largest difference of one channel between two pictures of the same size.
+priv fn largest_difference(a: pulse.host.Shot, b: pulse.host.Shot) -> u32 {
+    let most: u32 = 0
+    for i in 0..a.pixels.len() {
+        let (x, y) = (a.pixels[i].to_u32(), b.pixels[i].to_u32())
+        most = std.num.max(most, if x > y { x - y } else { y - x })
+    }
+    most
+}
+
+fn verify_post(dir: str, mut v: pulse.host.Verify) needs { pulse.host.Machine, std.sys.Fs } {
+    let block: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [BLOCK; 6])]
+    let lights = sprite_frame([(math.Vec3.ZERO, 2.0, FIRST), (math.Vec3.new(0.4, 0.3, 0.0), 1.5, SECOND_LIGHT)], .Some(math.Vec3.new(-0.6, -0.5, 1.0)), true)
+
+    // Through the HDR picture with no bloom and the colors cut off at 1, as without post processing.
+    let name = "post.hdr_alone"
+    let direct = try { pulse.host.shoot(block, [], lights, 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let through = try { pulse.host.shoot(block, [], with_post(lights, pulse.Post { bloom: .Some(pulse.Bloom { intensity: 0.0 }) }), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let most = largest_difference(direct, through)
+    v.add(name, most <= 1 && through.draws == direct.draws, "drawn through the HDR picture, no channel of any pixel differs by more than $most from the picture drawn straight to the target", pulse.host.save(through, "$dir/post-hdr-alone.png"))
+
+    // One light brighter than 1: cut off, then with each curve.
+    let name = "post.tonemapping"
+    let hot = sprite_frame([(math.Vec3.ZERO, 2.0, HOT)], .None, true)
+    let shots: Vec<pulse.host.Shot> = []
+    for t in [pulse.Tonemapping.Clamp, .Reinhard, .AcesFitted] {
+        // Clamp alone would not go through post processing; a bloom of nothing makes it.
+        shots.push(try { pulse.host.shoot([], [], with_post(hot, pulse.Post { bloom: .Some(pulse.Bloom { intensity: 0.0 }), tonemapping: t }), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) })
+    }
+    let (clamped, reinhard, filmic) = (shots[0].at(200, 200), shots[1].at(200, 200), shots[2].at(200, 200))
+    let want_clamped = pulse.host.srgb_of(HOT.min(math.Vec3.ONE))
+    let want_reinhard = pulse.host.srgb_of(math.Vec3.new(HOT.x / (1.0 + HOT.x), HOT.y / (1.0 + HOT.y), HOT.z / (1.0 + HOT.z)))
+    let want_filmic = pulse.host.srgb_of(math.Vec3.new(std.num.min(aces(HOT.x), 1.0), aces(HOT.y), aces(HOT.z)))
+    let ok = pulse.host.near(clamped, want_clamped, 2) && pulse.host.near(reinhard, want_reinhard, 2) && pulse.host.near(filmic, want_filmic, 2) && !pulse.host.near(reinhard, want_clamped, 10)
+    v.add(name, ok, "a light of (3, 1, 0.25) is (${clamped[0]}, ${clamped[1]}, ${clamped[2]}) cut off, expected (${want_clamped[0]}, ${want_clamped[1]}, ${want_clamped[2]}); (${reinhard[0]}, ${reinhard[1]}, ${reinhard[2]}) with Reinhard, expected (${want_reinhard[0]}, ${want_reinhard[1]}, ${want_reinhard[2]}); (${filmic[0]}, ${filmic[1]}, ${filmic[2]}) with ACES, expected (${want_filmic[0]}, ${want_filmic[1]}, ${want_filmic[2]})", pulse.host.save(shots[1], "$dir/post-reinhard.png"))
+
+    // A small bright light: with bloom, light reaches pixels its dot does not cover.
+    let name = "post.bloom"
+    let dot = sprite_frame([(math.Vec3.ZERO, 0.4, HOT)], .None, true)
+    let plain = try { pulse.host.shoot([], [], dot, 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let glowing = try { pulse.host.shoot([], [], with_post(dot, pulse.Post { bloom: .Some(pulse.Bloom { intensity: 0.3 }) }), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let (dark, lit) = (plain.at(240, 200), glowing.at(240, 200))
+    v.add(name, dark[0] == 0 && lit[0] >= 20, "40 pixels right of the light, outside its dot, the red is ${dark[0]} without bloom and ${lit[0]} with it", pulse.host.save(glowing, "$dir/post-bloom.png"))
+    let none = try { pulse.host.shoot([], [], with_post(dot, pulse.Post { bloom: .Some(pulse.Bloom { intensity: 0.0 }) }), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("post.bloom_negative_control", false, message) }
+    let off = none.at(240, 200)
+    v.add("post.bloom_negative_control", off[0] == 0, "with a bloom of intensity 0 the same pixel has a red of ${off[0]}")
 }

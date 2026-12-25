@@ -1,0 +1,162 @@
+/// Acceptance checks of a game, which its own binary runs for `pulse verify GAME`: pictures read back from the GPU
+/// and held to probes, and two checks every game gets, a run with the Vulkan validation layers and a run in a window.
+namespace pulse.host
+
+/// One check that ran.
+@derive(std.Json) pub struct Check {
+    pub name: str
+    pub ok: bool
+    /// What was seen, or what was wrong.
+    pub detail: str
+    /// A file that shows it, if there is one.
+    pub evidence: Option<str>
+}
+
+/// One check that could not run here, which is not a failure of Pulse.
+@derive(std.Json) pub struct Skipped {
+    pub name: str
+    pub reason: str
+}
+
+/// What `pulse verify GAME` found.
+@derive(std.Json) pub struct Verify {
+    pub schema_version: u64
+    pub command: str
+    /// Whether every check that ran passed.
+    pub ok: bool
+    pub adapter: Option<pulse.gpu.AdapterReport>
+    pub checks: Vec<Check>
+    pub skipped: Vec<Skipped>
+}
+
+/// A place in a picture, as fractions of its width and height, and the color it must have there: each of red, green
+/// and blue from `lo` to `hi`, sRGB encoded.
+pub struct Probe {
+    pub name: str
+    pub x: f64
+    pub y: f64
+    pub lo: [u8; 3]
+    pub hi: [u8; 3]
+}
+
+/// What is wrong with a picture, one line per probe that does not hold. Empty if all hold.
+pub fn failures(shot: Shot, probes: [Probe]) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in probes {
+        let x = std.num.min((p.x * shot.width.to_f64()).to_u64().to_u32(), shot.width - 1)
+        let y = std.num.min((p.y * shot.height.to_f64()).to_u64().to_u32(), shot.height - 1)
+        let c = shot.at(x, y)
+        let ok = c[0] >= p.lo[0] && c[0] <= p.hi[0] && c[1] >= p.lo[1] && c[1] <= p.hi[1] && c[2] >= p.lo[2] && c[2] <= p.hi[2]
+        if !ok { out.push("${p.name} at ($x, $y) is (${c[0]}, ${c[1]}, ${c[2]}), not within (${p.lo[0]}, ${p.lo[1]}, ${p.lo[2]}) to (${p.hi[0]}, ${p.hi[1]}, ${p.hi[2]})") }
+    }
+    out
+}
+
+/// An empty report, to add checks to.
+pub fn Verify.new() -> Verify { Verify { schema_version: SCHEMA_VERSION, command: "verify", ok: false, adapter: .None, checks: [], skipped: [] } }
+
+/// Adds a check.
+pub fn Verify.add(mut v: Verify, name: str, ok: bool, detail: str, evidence: Option<str> = .None) { v.checks.push(Check { name: name.clone(), ok, detail: detail.clone(), evidence: evidence.clone() }) }
+
+/// Sets `ok`: some check ran, and every one passed.
+pub fn Verify.finish(mut v: Verify) {
+    v.ok = v.checks.len() > 0
+    for c in v.checks { if !c.ok { v.ok = false } }
+}
+
+pub fn Verify.text(v: Verify) -> str {
+    let out = ""
+    for c in v.checks { out.push("${if c.ok { "pass" } else { "FAIL" }}  ${c.name}: ${c.detail}\n") }
+    for s in v.skipped { out.push("skip  ${s.name}: ${s.reason}\n") }
+    out.push(if v.ok { "ok" } else { "failed" })
+    out
+}
+
+/// Writes a picture a check looked at, and gives its path if that worked.
+pub fn save(shot: Shot, path: str) -> Option<str> needs { std.sys.Fs } {
+    if shot.write_png(path) is .Some(_) { .None } else { .Some(path.clone()) }
+}
+
+/// A color in linear light as the 8-bit sRGB value a target stores.
+pub fn srgb8(linear: f64) -> u8 {
+    let c = std.num.clamp(linear, 0.0, 1.0)
+    let encoded = if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f64.pow(c, 1.0 / 2.4) - 0.055 }
+    (encoded * 255.0 + 0.5).to_u64().to_u8()
+}
+
+pub fn srgb_of(c: math.Vec3) -> [u8; 3] { [srgb8(c.x.to_f64()), srgb8(c.y.to_f64()), srgb8(c.z.to_f64())] }
+
+/// Whether the red, green and blue of a pixel are each within `tolerance` of a color.
+pub fn near(pixel: [u8; 4], want: [u8; 3], tolerance: u8) -> bool {
+    for i in 0..3 {
+        let d = if pixel[i] > want[i] { pixel[i] - want[i] } else { want[i] - pixel[i] }
+        if d > tolerance { return false }
+    }
+    true
+}
+
+/// A box of pixels: its edges, with `right` and `bottom` being the last pixel inside.
+@derive(Copy, Eq) pub struct Bounds { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+
+/// The box around every pixel that is not the background, give or take 8 a channel. `.None` if all are background.
+pub fn drawn_bounds(shot: Shot, background: [u8; 3]) -> Option<Bounds> {
+    let (left, top, right, bottom): (u32, u32, u32, u32) = (shot.width, shot.height, 0, 0)
+    let found = false
+    for y in 0..shot.height {
+        for x in 0..shot.width {
+            let c = shot.at(x, y)
+            let same = near(c, background, 8)
+            if same { continue }
+            found = true
+            left = std.num.min(left, x)
+            right = std.num.max(right, x)
+            top = std.num.min(top, y)
+            bottom = std.num.max(bottom, y)
+        }
+    }
+    if found { .Some(Bounds { left: left.to_f32(), top: top.to_f32(), right: right.to_f32(), bottom: bottom.to_f32() }) } else { .None }
+}
+
+priv const LAYER: str = "VK_LAYER_KHRONOS_validation"
+
+/// The lines of a run's standard error that the Vulkan validation layers or the driver wrote as warnings or errors.
+pub fn validation_messages(stderr: str) -> Vec<str> {
+    [line.clone() for line in stderr.lines() if line.starts_with("ERROR VALIDATION") || line.starts_with("WARN VALIDATION") || line.starts_with("ERROR GENERAL") || line.starts_with("wgpu error")]
+}
+
+/// Whether the loader's log says it put the validation layer in.
+pub fn layer_was_loaded(stderr: str) -> bool {
+    for line in stderr.lines() { if line.contains("Insert instance layer") && line.contains(LAYER) { return true } }
+    false
+}
+
+/// Vulkan's validation messages go straight to the standard error, so this runs the game's own binary as a child to
+/// capture `game` with validation on and the loader's log turned up, and reads what it wrote.
+pub fn check_validation(game: str, dir: str, mut v: Verify) needs { std.sys.Process } {
+    let name = "$game.validation"
+    let picture = "$dir/$game-validated.png"
+    // The shell's parent is this program, which Linux names under /proc.
+    let cmd = std.sys.command("sh")
+    for a in ["-c", "VK_LOADER_DEBUG=layer exec /proc/$$PPID/exe \"$$@\"", "pulse", "capture", game.clone(), "--tick", "30", "--validation", "--out", picture.clone()] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 120_000_000_000)
+    let out = std.sys.run_bytes(cmd, 0) catch { std.sys.IoError { .. } => return v.skipped.push(Skipped { name, reason: "could not run a capture as a child process" }) }
+    let stderr = std.text.from_utf8_slice(out.stderr) catch { std.Malformed { .. } => return v.skipped.push(Skipped { name, reason: "what the capture wrote to the standard error is not text" }) }
+    if !layer_was_loaded(stderr) { return v.skipped.push(Skipped { name, reason: "$LAYER is not installed, or the loader did not load it" }) }
+    let messages = validation_messages(stderr)
+    let ran = out.status == std.sys.Exit.Code { code: 0 }
+    let detail = if !ran { "the capture with validation on failed" } else if messages.is_empty() { "$LAYER was loaded and reported nothing" } else { std.text.join(messages, "; ") }
+    v.add(name, ran && messages.is_empty(), detail, .Some(picture))
+}
+
+/// Shows a game in a window, resizes it on the way and closes it. `asset` is the GLB file it loads, empty for none.
+pub fn check_window<A: pulse.App>(game: str, asset: str, mut v: Verify) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let name = "$game.window"
+    if std.os.target() is std.os.Os.Linux && std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
+        return v.skipped.push(Skipped { name, reason: "no display: neither DISPLAY nor WAYLAND_DISPLAY is set (just verify runs on a virtual one)" })
+    }
+    let scene = try { read_scene(asset)? } catch { AssetError { message } => return v.add(name, false, message) }
+    let r = run_app<A>(game, RunOptions { frames: 20, resize_to: .Some((640, 480)) }, scene)
+    if r.error is .Some(e) { return v.add(name, false, e) }
+    let ok = r.presented >= 10 && r.width == 640 && r.height == 480 && r.configured >= 2 && r.ended_by == "frames" && r.tick == r.presented + r.skipped
+    v.add(name, ok, "${r.presented} frames shown and ${r.skipped} skipped, at tick ${r.tick}; resized from 800 x 600 to ${r.width} x ${r.height}; surface configured ${r.configured} times; ended by ${r.ended_by}")
+}

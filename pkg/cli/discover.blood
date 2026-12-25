@@ -52,18 +52,15 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             r.push("commands", pulse.list_of(move all))
         }
         "actions" => {
-            let .Some(game) = p.text("game") else { return finish(local_reply("describe", "invalid", std.json.Value.Null, "actions belong to a game: give --game NAME, or --session NAME for a running one", "pulse games list"), json) }
-            let .Some(entries) = static_actions(game) else { return finish(local_reply("describe", "unavailable", std.json.Value.Null, "no example is called '$game'; a game with a manifest is described through a session", "pulse games list"), json) }
-            r.push("game", s(game))
-            r.push("actions", entries)
-            r.push("note", s("whether an action is available now depends on the game's state: start a session and describe it there"))
+            // With --game, the game's own binary answers before this.
+            return pulse.host.finish(pulse.host.local_reply("describe", "invalid", std.json.Value.Null, "actions belong to a game: give --game NAME, or --session NAME for a running one", "pulse games list"), json)
         }
         "controls" => {
-            let specs: Vec<pulse.ActionSpec> = match p.text("game") { .Some(game) => static_specs(game) ?? [], .None => pulse.input_actions() }
-            r.push("controls", pulse.host.controls_of(specs))
+            // These are the engine's; with --game, the game's own binary answers before this.
+            r.push("controls", pulse.host.controls_of(pulse.input_actions()))
             r.push("note", s("hold: gives its action every tick while down; tap: one tick per press; axis: --value from -1 to 1 scales it. pulse press CONTROL --ticks N holds for N ticks; without --ticks only pulse play may hold, and the control is let go when it ends"))
         }
-        "components" => return finish(local_reply("describe", "invalid", std.json.Value.Null, "components belong to a running game's entities: give --session NAME", "pulse session start crates --name crates --headless --paused --json"), json),
+        "components" => return pulse.host.finish(pulse.host.local_reply("describe", "invalid", std.json.Value.Null, "components belong to a running game's entities: give --session NAME", "pulse session start crates --name crates --headless --paused --json"), json),
         "input" => {
             r.push("layers", strings([
                 "actions: each game lists what it accepts (pulse describe actions); pulse input NAME --args JSON queues one for the next tick",
@@ -115,31 +112,9 @@ pub fn describe(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
         }
         "games" => r.push("games", encoded(all_games(p.text("project")))),
         "skills" => r.push("skills", skills_json()),
-        _ => return finish(local_reply("describe", "invalid", std.json.Value.Null, "no topic '$topic'"), json),
+        _ => return pulse.host.finish(pulse.host.local_reply("describe", "invalid", std.json.Value.Null, "no topic '$topic'"), json),
     }
-    finish(local_reply("describe", "ok", r.finish()), json)
-}
-
-/// The actions of an example, without knowing whether each is available now.
-priv fn static_actions(game: str) -> Option<std.json.Value> {
-    let .Some(specs) = static_specs(game) else { return .None }
-    let out: Vec<std.json.Value> = []
-    for a in specs { out.push(pulse.host.action_entry(a, .None)) }
-    .Some(pulse.list_of(move out))
-}
-
-priv fn static_specs(game: str) -> Option<Vec<pulse.ActionSpec>> {
-    let specs: Vec<pulse.ActionSpec> = match game {
-        "triangle" => triangle.Triangle.actions(),
-        "cube" => cube.Cube.actions(),
-        "scene" => scene.Viewer.actions(),
-        "particles" => particles.Show.actions(),
-        "crates" => crates.Pile.actions(),
-        "inventory" => inventory.Store.actions(),
-        "blocks" => blocks.World.actions(),
-        _ => return .None,
-    }
-    .Some(specs)
+    pulse.host.finish(pulse.host.local_reply("describe", "ok", r.finish()), json)
 }
 
 /// The JSON schema of an action spec as `pulse describe actions` gives it.
@@ -149,7 +124,7 @@ pub const ACTION_SCHEMA: str = "{\"$$schema\":\"https://json-schema.org/draft/20
 pub fn games_list(p: pulse.host.Parsed) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let r = std.json.object()
     r.push("games", encoded(all_games(p.text("project"))))
-    finish(local_reply("games list", "ok", r.finish()), p.flag("json"))
+    pulse.host.finish(pulse.host.local_reply("games list", "ok", r.finish()), p.flag("json"))
 }
 
 /// A skill as found on disk.
@@ -222,7 +197,7 @@ pub fn skills_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.F
     let json = p.flag("json")
     let op = p.spec.name.clone()
     let found = skills_found()
-    if found.is_empty() { return finish(local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()}", "set PULSE_SKILLS_DIR to the skills/ directory of a pulse checkout"), json) }
+    if found.is_empty() { return pulse.host.finish(pulse.host.local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()}", "set PULSE_SKILLS_DIR to the skills/ directory of a pulse checkout"), json) }
     let r = std.json.object()
     match op {
         "skills list" => r.push("skills", skills_json()),
@@ -238,11 +213,11 @@ pub fn skills_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.F
                 r.push("description", s(k.description))
                 r.push("path", s(k.path))
                 r.push("text", s(k.text))
-                return finish(local_reply(op, "ok", r.finish()), json)
+                return pulse.host.finish(pulse.host.local_reply(op, "ok", r.finish()), json)
             }
             let names: Vec<str> = []
             for k in found { names.push(k.name.clone()) }
-            return finish(local_reply(op, "unavailable", std.json.Value.Null, "no skill '$want'; there is: ${std.text.join(names, ", ")}"), json)
+            return pulse.host.finish(pulse.host.local_reply(op, "unavailable", std.json.Value.Null, "no skill '$want'; there is: ${std.text.join(names, ", ")}"), json)
         }
         "skills check" => {
             let problems: Vec<std.json.Value> = []
@@ -267,12 +242,12 @@ pub fn skills_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.F
             r.push("commands_checked", std.json.Value.from_u64(commands))
             let ok = problems.is_empty()
             r.push("problems", pulse.list_of(move problems))
-            return finish(local_reply(op, if ok { "ok" } else { "failed" }, r.finish(), if ok { "" } else { "some skills have problems" }), json)
+            return pulse.host.finish(pulse.host.local_reply(op, if ok { "ok" } else { "failed" }, r.finish(), if ok { "" } else { "some skills have problems" }), json)
         }
         "skills export" => return skills_export(p, found),
-        _ => return finish(local_reply(op, "invalid", std.json.Value.Null, "no command '$op'"), json),
+        _ => return pulse.host.finish(pulse.host.local_reply(op, "invalid", std.json.Value.Null, "no command '$op'"), json),
     }
-    finish(local_reply(op, "ok", r.finish()), json)
+    pulse.host.finish(pulse.host.local_reply(op, "ok", r.finish()), json)
 }
 
 /// The lines of the fenced code blocks of a skill that run `pulse`.
@@ -365,13 +340,13 @@ priv fn skills_export(p: pulse.host.Parsed, found: Vec<Skill>) -> u8 needs { std
     let apply = p.flag("apply")
     let files: Vec<std.json.Value> = []
     let (conflicts, failed) = export_skills(found, dest, apply, mut files)
-    if failed is .Some(why) { return finish(local_reply("skills export", "unavailable", std.json.Value.Null, why), json) }
+    if failed is .Some(why) { return pulse.host.finish(pulse.host.local_reply("skills export", "unavailable", std.json.Value.Null, why), json) }
     let r = std.json.object()
     r.push("dest", s(dest))
     r.push("applied", std.json.Value.Bool { value: apply })
     r.push("files", pulse.list_of(move files))
-    if conflicts > 0 { return finish(local_reply("skills export", "conflict", r.finish(), "$conflicts skill file(s) were changed since they were exported and are kept as they are", "compare them with `pulse skills show NAME`, then merge by hand"), json) }
-    finish(local_reply("skills export", "ok", r.finish(), "", if apply { "" } else { "nothing was written: add --apply" }), json)
+    if conflicts > 0 { return pulse.host.finish(pulse.host.local_reply("skills export", "conflict", r.finish(), "$conflicts skill file(s) were changed since they were exported and are kept as they are", "compare them with `pulse skills show NAME`, then merge by hand"), json) }
+    pulse.host.finish(pulse.host.local_reply("skills export", "ok", r.finish(), "", if apply { "" } else { "nothing was written: add --apply" }), json)
 }
 
 /// The lines that open and close the block `pulse onboard` keeps in a project's AGENTS.md.
@@ -406,12 +381,12 @@ pub fn onboard(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     let found = skills_found()
     let block_path = std.path.join(skills_dir(), "agents-block.md")
     let read: Option<str> = try std.sys.Fs.read_text(block_path)
-    let .Some(block) = read else { return finish(local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()} (or no agents-block.md there)", "set PULSE_SKILLS_DIR to the skills/ directory of a pulse installation"), json) }
-    if found.is_empty() { return finish(local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()}"), json) }
+    let .Some(block) = read else { return pulse.host.finish(pulse.host.local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()} (or no agents-block.md there)", "set PULSE_SKILLS_DIR to the skills/ directory of a pulse installation"), json) }
+    if found.is_empty() { return pulse.host.finish(pulse.host.local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()}"), json) }
     let dest = std.path.join(dir, "skills")
     let files: Vec<std.json.Value> = []
     let (conflicts, failed) = export_skills(found, dest, apply, mut files)
-    if failed is .Some(why) { return finish(local_reply(op, "unavailable", std.json.Value.Null, why), json) }
+    if failed is .Some(why) { return pulse.host.finish(pulse.host.local_reply(op, "unavailable", std.json.Value.Null, why), json) }
     let agents = std.path.join(dir, "AGENTS.md")
     let existing: Option<str> = try std.sys.Fs.read_text(agents)
     let record_path = "$dest/.pulse-skills.json"
@@ -419,7 +394,7 @@ pub fn onboard(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     let (action, text) = merge_block(existing ?? "", existing.is_some(), block, pulse.host.field(recorded, "AGENTS.md").as_str() ?? "")
     if apply && (action == "create" || action == "append" || action == "update") {
         let wrote = try std.sys.Fs.write(agents, std.bytes.of_str(text))
-        if wrote is .Err(_) { return finish(local_reply(op, "unavailable", std.json.Value.Null, "cannot write $agents"), json) }
+        if wrote is .Err(_) { return pulse.host.finish(pulse.host.local_reply(op, "unavailable", std.json.Value.Null, "cannot write $agents"), json) }
     }
     if apply {
         // The skills' record was just written without the block's digest; put it back, new unless the block was kept.
@@ -442,6 +417,6 @@ pub fn onboard(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     r.push("files", pulse.list_of(move files))
     r.push("block", s(block))
     let kept = conflicts + if action == "conflict" { 1 } else { 0 }
-    if kept > 0 { return finish(local_reply(op, "conflict", r.finish(), "$kept file(s) were changed since pulse wrote them and are kept as they are", "merge by hand: `pulse skills show NAME`, and the block in this reply"), json) }
-    finish(local_reply(op, "ok", r.finish(), "", if apply { "" } else { "nothing was written: add --apply" }), json)
+    if kept > 0 { return pulse.host.finish(pulse.host.local_reply(op, "conflict", r.finish(), "$kept file(s) were changed since pulse wrote them and are kept as they are", "merge by hand: `pulse skills show NAME`, and the block in this reply"), json) }
+    pulse.host.finish(pulse.host.local_reply(op, "ok", r.finish(), "", if apply { "" } else { "nothing was written: add --apply" }), json)
 }

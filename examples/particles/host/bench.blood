@@ -1,4 +1,4 @@
-/// `pulse bench particles`: times the particle example frame by frame, in both memory layouts.
+/// `pulse bench particles`, which runs this binary: times the particle example frame by frame, in both memory layouts.
 ///
 /// One frame is: update (one tick of the simulation, every system once), extract (the application writes its frame, with one record for
 /// each particle), upload (the renderer copies the records and uniforms to the GPU), submit (the pass is recorded and
@@ -8,7 +8,7 @@
 ///
 /// With `--profiling`, each cloud also runs with its systems timed, as `pulse profile` times them, so that the cost of
 /// that instrumentation shows next to the same run without it.
-namespace pulse.cli
+namespace particles.host
 
 /// Frames that are drawn before the measured ones, so that pipelines and buffers exist.
 priv const WARMUP: u64 = 10
@@ -71,7 +71,7 @@ priv const WARMUP: u64 = 10
 priv fn timing(ns: Vec<u64>) -> pulse.host.Timing { pulse.host.timing(ns) }
 
 /// Runs one cloud for `WARMUP + frames` frames and appends each measured frame to `raw`.
-priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, instrumented: bool, frames: u64, mut raw: str) -> BenchRun needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed: u64, layout: particles.Layout, instrumented: bool, frames: u64, mut raw: str) -> BenchRun needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(target.format)
     let sim: pulse.Sim<particles.Show> = pulse.Sim { app: particles.Show.with(count, seed, layout), scene: pulse.Scene {}, tick: 0, paused: false, timed: instrumented, spent: [], allocated: [] }
     renderer.upload(gpu, sim.app.meshes(), sim.app.textures())?
@@ -112,7 +112,7 @@ priv fn bench_run(gpu: pulse.gpu.Gpu, target: pulse.gpu.Target, count: u64, seed
 
 priv fn ratio(timed: f64, plain: f64) -> f64 { if plain > 0.0 { timed / plain } else { 0.0 } }
 
-priv fn bench_all(counts: [u64], seed: u64, frames: u64, profiling: bool, mut out: Bench, mut raw: str) needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn bench_all(counts: [u64], seed: u64, frames: u64, profiling: bool, mut out: Bench, mut raw: str) needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open()?
     defer gpu.close()
     let report = gpu.report()
@@ -143,9 +143,9 @@ priv fn bench_all(counts: [u64], seed: u64, frames: u64, profiling: bool, mut ou
 }
 
 /// Measures a cloud of each of `counts` particles in both layouts, and writes every frame's numbers to `dir`.
-pub fn bench(counts: [u64], seed: u64, frames: u64, dir: str, profiling: bool = false) -> Bench needs { std.tasks.Tasks, Machine, std.sys.Fs, std.sys.Clock } {
+fn bench(counts: [u64], seed: u64, frames: u64, dir: str, profiling: bool = false) -> Bench needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs, std.sys.Clock } {
     let out = Bench {
-        schema_version: SCHEMA_VERSION, command: "bench", ok: false, subject: "particles", seed, frames, warmup: WARMUP, width: 800, height: 600, adapter: .None, software: false, gpu_ms: .None,
+        schema_version: pulse.host.SCHEMA_VERSION, command: "bench", ok: false, subject: "particles", seed, frames, warmup: WARMUP, width: 800, height: 600, adapter: .None, software: false, gpu_ms: .None,
         note: "", layouts_equal: false, overhead: [], runs: [], raw: .None, error: .None,
     }
     let raw = "count,layout,instrumented,frame,update_ns,extract_ns,upload_ns,submit_ns,wait_ns,gpu_ns\n"
@@ -172,7 +172,7 @@ priv fn ms(x: f64) -> str {
 
 priv fn text_of(t: pulse.host.Timing) -> str { "${ms(t.p50_ms)} / ${ms(t.p95_ms)}" }
 
-pub fn Bench.text(b: Bench) -> str {
+fn Bench.text(b: Bench) -> str {
     let lines: Vec<str> = ["particles, seed ${b.seed}, ${b.frames} frames after ${b.warmup} of warmup, ${b.width} x ${b.height} off screen; milliseconds as p50 / p95"]
     if b.adapter is .Some(a) { lines.push("${a.name}, driver ${a.driver} ${a.driver_info}") }
     lines.push(b.note.clone())
@@ -183,4 +183,15 @@ pub fn Bench.text(b: Bench) -> str {
     lines.push(if b.layouts_equal { "every run of a count ends with the same positions" } else { "runs of one count end with DIFFERENT positions" })
     if b.raw is .Some(path) { lines.push("every frame: $path") }
     std.text.join(lines, "\n")
+}
+
+priv fn counts_of(text: str) -> Vec<u64> fails { pulse.host.Invalid } {
+    let counts: Vec<u64> = []
+    for part in text.split(",") {
+        let count = std.num.parse_u64(part) catch { _ => fail pulse.host.Invalid { message: "--counts takes numbers with commas between them, not '$text'" } }
+        if count == 0 || count > 2_000_000 { fail pulse.host.Invalid { message: "each of --counts must be from 1 to 2000000" } }
+        counts.push(count)
+    }
+    if counts.len() > 8 { fail pulse.host.Invalid { message: "--counts takes at most 8 numbers" } }
+    counts
 }

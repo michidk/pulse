@@ -1,5 +1,6 @@
 /// The acceptance checks of the scene example: what was loaded, and what the pixels show of it.
-namespace pulse.cli
+/// `pulse verify scene` runs them through this binary.
+namespace scene.host
 
 /// The second file, which is built in another way: see `tools/make_assets.py`.
 priv const SECOND: str = "assets/second.glb"
@@ -44,22 +45,22 @@ priv fn sign_failures(shot: pulse.host.Shot, app: scene.Viewer, upside_down: boo
             out.push("the ${q.name} of the sign is outside the picture")
             continue
         }
-        let want: [u8; 3] = [srgb8(linear_of(q.color[0]) * light.x.to_f64()), srgb8(linear_of(q.color[1]) * light.y.to_f64()), srgb8(linear_of(q.color[2]) * light.z.to_f64())]
+        let want: [u8; 3] = [pulse.host.srgb8(linear_of(q.color[0]) * light.x.to_f64()), pulse.host.srgb8(linear_of(q.color[1]) * light.y.to_f64()), pulse.host.srgb8(linear_of(q.color[2]) * light.z.to_f64())]
         let c = shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
-        if !near(c, want, 6) { out.push("the ${q.name} of the sign at (${p.x.to_u64()}, ${p.y.to_u64()}) is (${c[0]}, ${c[1]}, ${c[2]}), not (${want[0]}, ${want[1]}, ${want[2]})") }
+        if !pulse.host.near(c, want, 6) { out.push("the ${q.name} of the sign at (${p.x.to_u64()}, ${p.y.to_u64()}) is (${c[0]}, ${c[1]}, ${c[2]}), not (${want[0]}, ${want[1]}, ${want[2]})") }
     }
     out
 }
 
 /// Draws the viewer one tick in, with an input on that tick, and checks the sign.
-priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: Verify) -> Option<pulse.host.Shot> needs { std.tasks.Tasks, Machine, std.sys.Fs } {
-    let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, loaded, first)? } catch { pulse.gpu.Error { message, .. } => {
+priv fn sign_check(name: str, what: str, loaded: pulse.Scene, first: pulse.Input, dir: str, mut v: pulse.host.Verify) -> Option<pulse.host.Shot> needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } {
+    let shot = try { pulse.host.shoot_app<scene.Viewer>(1, 800, 600, false, loaded, first)? } catch { pulse.gpu.Error { message, .. } => {
         v.add(name, false, message)
         return .None
     } }
     let sim: pulse.Sim<scene.Viewer> = pulse.Sim.at(1, loaded, first)
     let wrong = sign_failures(shot, sim.app)
-    v.add(name, wrong.is_empty(), if wrong.is_empty() { what } else { std.text.join(wrong, "; ") }, save(shot, "$dir/$name.png"))
+    v.add(name, wrong.is_empty(), if wrong.is_empty() { what } else { std.text.join(wrong, "; ") }, pulse.host.save(shot, "$dir/$name.png"))
     .Some(shot)
 }
 
@@ -89,7 +90,7 @@ priv fn demo_failures(s: pulse.Scene) -> Vec<str> {
     out
 }
 
-priv fn verify_scene(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, std.sys.Fs } {
+fn verify_scene(dir: str, mut v: pulse.host.Verify) needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } {
     let loaded = try { pulse.host.read_scene(scene.ASSET)? } catch { pulse.host.AssetError { message } => return v.add("scene.asset", false, message) }
     let wrong = demo_failures(loaded)
     v.add("scene.asset", wrong.is_empty(), if wrong.is_empty() { "${scene.ASSET}: 6 nodes, 5 meshes drawn 6 times, 5 surfaces, 2 textures; the crates share a mesh, and the marker is where its three parents put it" } else { std.text.join(wrong, "; ") })
@@ -118,8 +119,8 @@ priv fn verify_scene(dir: str, mut v: Verify) needs { std.tasks.Tasks, Machine, 
 
     // Another file, built in another way, through the same viewer and renderer.
     let other = try { pulse.host.read_scene(SECOND)? } catch { pulse.host.AssetError { message } => return v.add("scene.second_asset", false, message) }
-    let shot = try { shoot_app<scene.Viewer>(1, 800, 600, false, other)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.second_asset", false, message) }
-    let background: [u8; 3] = [srgb8(scene.BACKGROUND.r), srgb8(scene.BACKGROUND.g), srgb8(scene.BACKGROUND.b)]
-    let ok = other.nodes.len() == 2 && other.instances() == 2 && shot.draws == 2 && drawn_bounds(shot, background).is_some() && shot.pixels != first.pixels
-    v.add("scene.second_asset", ok, "$SECOND: ${other.nodes.len()} nodes and ${other.triangles()} triangles loaded and drawn in ${shot.draws} draws, with no change to the renderer", save(shot, "$dir/scene-second.png"))
+    let shot = try { pulse.host.shoot_app<scene.Viewer>(1, 800, 600, false, other)? } catch { pulse.gpu.Error { message, .. } => return v.add("scene.second_asset", false, message) }
+    let background: [u8; 3] = [pulse.host.srgb8(scene.BACKGROUND.r), pulse.host.srgb8(scene.BACKGROUND.g), pulse.host.srgb8(scene.BACKGROUND.b)]
+    let ok = other.nodes.len() == 2 && other.instances() == 2 && shot.draws == 2 && pulse.host.drawn_bounds(shot, background).is_some() && shot.pixels != first.pixels
+    v.add("scene.second_asset", ok, "$SECOND: ${other.nodes.len()} nodes and ${other.triangles()} triangles loaded and drawn in ${shot.draws} draws, with no change to the renderer", pulse.host.save(shot, "$dir/scene-second.png"))
 }

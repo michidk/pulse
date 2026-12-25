@@ -1,0 +1,123 @@
+/// The acceptance checks of the cube example, which `pulse verify cube` runs through this binary.
+namespace cube.host
+
+/// The eight corners of the cube example, in the world.
+priv fn cube_corners(world: math.Mat4) -> Vec<math.Vec3> {
+    let h = cube.HALF
+    let out: Vec<math.Vec3> = []
+    for x in [-h, h] { for y in [-h, h] { for z in [-h, h] { out.push(world.transform_point3(math.Vec3.new(x, y, z))) } } }
+    out
+}
+
+/// What is wrong with a picture of the cube example at a state, worked out on the CPU from the same camera: where its
+/// outline must be, and which face colors must be seen where. Empty if nothing is.
+priv fn cube_failures(shot: pulse.host.Shot, state: cube.Cube) -> Vec<str> {
+    let out: Vec<str> = []
+    let camera = state.orbit.camera(pulse.host.aspect_of(shot.width, shot.height))
+    let world = state.transform()
+    let (left, top, right, bottom): (f32, f32, f32, f32) = (std.f32.MAX, std.f32.MAX, std.f32.MIN, std.f32.MIN)
+    for corner in cube_corners(world) {
+        let .Some(p) = camera.project(corner, shot.width, shot.height) else { continue }
+        left = std.num.min(left, p.x)
+        right = std.num.max(right, p.x)
+        top = std.num.min(top, p.y)
+        bottom = std.num.max(bottom, p.y)
+    }
+    let background: [u8; 3] = [pulse.host.srgb8(cube.BACKGROUND.r), pulse.host.srgb8(cube.BACKGROUND.g), pulse.host.srgb8(cube.BACKGROUND.b)]
+    let .Some(seen) = pulse.host.drawn_bounds(shot, background) else {
+        out.push("nothing but the background was drawn")
+        return out
+    }
+    // A pixel is drawn if its middle is covered, so an edge at 100.3 fills pixels from 100 on: within 2 pixels.
+    for (name, got, want) in [("left", seen.left, left), ("top", seen.top, top), ("right", seen.right, right - 1.0), ("bottom", seen.bottom, bottom - 1.0)] {
+        if (got - want).abs() > 2.0 { out.push("the $name edge of the cube is at pixel $got, not at $want") }
+    }
+    // Each face that looks at the camera must show its own color at its middle. A wrong winding, a flipped Y axis
+    // or a missing depth test would show another face there.
+    let normals: [math.Vec3; 6] = [math.Vec3.X, math.Vec3.X.neg(), math.Vec3.Y, math.Vec3.Y.neg(), math.Vec3.Z, math.Vec3.Z.neg()]
+    let visible: u32 = 0
+    for i in 0..6 {
+        let middle = world.transform_point3(normals[i].scale(cube.HALF))
+        let toward = world.transform_vector3(normals[i]).dot(state.orbit.eye().sub(middle))
+        if toward <= 0.0 { continue }
+        visible += 1
+        let .Some(p) = camera.project(middle, shot.width, shot.height) else { continue }
+        let want = pulse.host.srgb_of(cube.FACES[i])
+        let c = shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
+        if !pulse.host.near(c, want, 6) {
+            out.push("face $i at (${p.x.to_u64()}, ${p.y.to_u64()}) is (${c[0]}, ${c[1]}, ${c[2]}), not (${want[0]}, ${want[1]}, ${want[2]})")
+        }
+    }
+    if visible == 0 { out.push("no face looks at the camera") }
+    out
+}
+
+priv fn cube_check(name: str, tick: u64, width: u32, height: u32, dir: str, mut v: pulse.host.Verify) -> Option<pulse.host.Shot> needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } {
+    let shot = try { pulse.host.shoot_app<cube.Cube>(tick, width, height)? } catch { pulse.gpu.Error { message, .. } => {
+        v.add(name, false, message)
+        return .None
+    } }
+    let sim: pulse.Sim<cube.Cube> = pulse.Sim.at(tick)
+    let wrong = cube_failures(shot, sim.app)
+    let detail = if wrong.is_empty() { "tick $tick at $width x $height: the outline is where the camera puts it, and each face toward the camera shows its color" } else { std.text.join(wrong, "; ") }
+    v.add(name, wrong.is_empty(), detail, pulse.host.save(shot, "$dir/$name.png"))
+    .Some(shot)
+}
+
+fn verify_cube(dir: str, mut v: pulse.host.Verify) needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } {
+    let .Some(first) = cube_check("cube.tick0", 0, 800, 600, dir, mut v) else { return }
+    let .Some(later) = cube_check("cube.tick60", 60, 800, 600, dir, mut v) else { return }
+    v.add("cube.turns", first.pixels != later.pixels, if first.pixels != later.pixels { "the pictures at tick 0 and tick 60 differ" } else { "the pictures at tick 0 and tick 60 are the same" })
+    let again = try { pulse.host.shoot_app<cube.Cube>(60, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.repeatable", false, message) }
+    v.add("cube.repeatable", again.pixels == later.pixels, if again.pixels == later.pixels { "tick 60 drawn twice gives the same pixels" } else { "tick 60 drawn twice gives different pixels" })
+
+    // Twice as wide: the cube must keep its height in pixels and its shape, not stretch with the picture.
+    let .Some(wide) = cube_check("cube.wide", 60, 1200, 600, dir, mut v) else { return }
+    let background: [u8; 3] = [pulse.host.srgb8(cube.BACKGROUND.r), pulse.host.srgb8(cube.BACKGROUND.g), pulse.host.srgb8(cube.BACKGROUND.b)]
+    if pulse.host.drawn_bounds(later, background) is .Some(a) && pulse.host.drawn_bounds(wide, background) is .Some(b) {
+        let same = ((a.bottom - a.top) - (b.bottom - b.top)).abs() <= 2.0 && ((a.right - a.left) - (b.right - b.left)).abs() <= 2.0
+        v.add("cube.proportions", same, "the cube is ${a.right - a.left + 1.0} x ${a.bottom - a.top + 1.0} pixels at 800 x 600 and ${b.right - b.left + 1.0} x ${b.bottom - b.top + 1.0} at 1200 x 600")
+    }
+
+    let sim: pulse.Sim<cube.Cube> = pulse.Sim.at(60)
+    let frame = sim.app.frame(pulse.host.aspect_of(800, 600))
+    frame.draws.clear()
+    let blank = try { pulse.host.shoot(sim.app.meshes(), [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.negative_control", false, message) }
+    let caught = cube_failures(blank, sim.app)
+    v.add("cube.negative_control", caught.len() > 0, if caught.is_empty() { "with the draw left out, the cube checks still pass" } else { "with the draw left out: ${caught[0]}" })
+}
+
+priv const NEAR: math.Vec3 = math.Vec3 { x: 1.0, y: 0.35, z: 0.02 }
+priv const FAR: math.Vec3 = math.Vec3 { x: 0.02, y: 0.5, z: 0.6 }
+
+/// A small cube in front of a large one, seen from the front. `near_first` is the order they are drawn in.
+priv fn overlap_frame(near_first: bool, depth: bool) -> pulse.Frame {
+    let material = pulse.Material { shader: cube.SHADER, depth }
+    let near = pulse.Draw { material: material.clone(), mesh: .Some(pulse.MeshId { index: 0 }), transform: math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, 1.5)) }
+    let far = pulse.Draw { material, mesh: .Some(pulse.MeshId { index: 1 }), transform: math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, -1.5)) }
+    let camera = pulse.Camera.perspective(math.Vec3.new(0.0, 0.0, 8.0), math.Vec3.ZERO, 0.7853982, pulse.host.aspect_of(400, 400))
+    pulse.Frame { clear: cube.BACKGROUND, camera, draws: if near_first { [near, far] } else { [far, near] } }
+}
+
+/// Depth, not the order of the draws, must decide what is seen where two things overlap.
+fn verify_occlusion(dir: str, mut v: pulse.host.Verify) needs { pulse.host.Machine, std.sys.Fs } {
+    let name = "cube.occlusion"
+    let meshes: Vec<pulse.Mesh> = [pulse.Mesh.cube(0.5, [NEAR; 6]), pulse.Mesh.cube(1.5, [FAR; 6])]
+    let a = try { pulse.host.shoot(meshes, [], overlap_frame(true, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let b = try { pulse.host.shoot(meshes, [], overlap_frame(false, true), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    // The middle is covered by both cubes; a little way out, only by the far one.
+    let probes: Vec<pulse.host.Probe> = [
+        pulse.host.Probe { name: "the near cube in the middle", x: 0.5, y: 0.5, lo: [245, 150, 30], hi: [255, 170, 50] },
+        pulse.host.Probe { name: "the far cube beside it", x: 0.72, y: 0.5, lo: [30, 180, 195], hi: [50, 195, 215] },
+    ]
+    let wrong = pulse.host.failures(a, probes)
+    for w in pulse.host.failures(b, probes) { wrong.push("drawn far first: $w") }
+    if a.pixels != b.pixels { wrong.push("the two orders of drawing give different pictures") }
+    let detail = if wrong.is_empty() { "near first and far first give the same picture, with the near cube in front" } else { std.text.join(wrong, "; ") }
+    v.add(name, wrong.is_empty(), detail, pulse.host.save(b, "$dir/cube-occlusion.png"))
+
+    // Without the depth test the same far-last order must put the far cube on top, or the check above proves nothing.
+    let flat = try { pulse.host.shoot(meshes, [], overlap_frame(true, false), 400, 400)? } catch { pulse.gpu.Error { message, .. } => return v.add("cube.occlusion_negative_control", false, message) }
+    let caught = pulse.host.failures(flat, probes)
+    v.add("cube.occlusion_negative_control", caught.len() == 1, if caught.len() == 1 { "with depth off and the far cube drawn last, it covers the near one" } else { "with depth off, ${caught.len()} probes fail instead of 1" }, pulse.host.save(flat, "$dir/cube-occlusion-no-depth.png"))
+}

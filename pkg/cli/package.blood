@@ -1,4 +1,5 @@
-/// `pulse.cli`: the `pulse` command and the native host. The one place that wires the GPU and holds FFI rights.
+/// `pulse.cli`: the `pulse` command, tooling to develop games with the engine. It depends on no game: each game, the
+/// examples too, is its own binary that `pulse` finds through its `pulse-game.json`.
 Package {
     name: "pulse.cli"
     src: "."
@@ -8,13 +9,6 @@ Package {
         Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "pulse.render", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env, .Fs] }
-        Dep { name: "triangle" }
-        Dep { name: "cube" }
-        Dep { name: "scene" }
-        Dep { name: "particles" }
-        Dep { name: "crates" }
-        Dep { name: "inventory" }
-        Dep { name: "blocks" }
         Dep { name: "pulse.physics", allow_ffi: true }
         Dep { name: "pulse.host", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random] }
         Dep { name: "pulse.gltf" }

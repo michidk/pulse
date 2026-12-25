@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "triangle",
+  "purpose": "One colored triangle. Takes no input.",
+  "command": [
+    "../../build/examples/triangle"
+  ],
+  "root": "../..",
+  "actions": [],
+  "events": []
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "particles",
+  "purpose": "A cloud of glowing particles pulled toward the pointer; number keys choose its size.",
+  "command": [
+    "../../build/examples/particles"
+  ],
+  "root": "../..",
+  "actions": [
+    "choice.select",
+    "pointer.move"
+  ],
+  "events": []
+}

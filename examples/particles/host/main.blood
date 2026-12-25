@@ -1,0 +1,40 @@
+/// The particles example's binary. `pulse` finds it through `examples/particles/pulse-game.json` and runs it for sessions,
+/// captures, runs in a window, `pulse verify particles` and `pulse bench particles`.
+namespace particles.host
+
+pub const GAME: str = "particles"
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null, std.tasks.PoolTasks } { run(std.os.args()) } }
+}
+
+priv fn run(args: [str]) -> u8 needs { std.tasks.Tasks, pulse.host.Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    if pulse.host.command_of(args) == "verify" {
+        let (dir, json) = try { pulse.host.verify_options(args)? } catch { pulse.host.Invalid { message } => {
+            std.sys.Stdio.eprintln("$GAME: $message")
+            return 2
+        } }
+        let v = pulse.host.verify_start(dir)
+        verify_particles(dir, mut v)
+        verify_post(dir, mut v)
+        return pulse.host.verify_end<particles.Show>(GAME, "", dir, mut v, json)
+    }
+    if pulse.host.command_of(args) == "bench" {
+        let p = try { pulse.host.parse(args)? } catch { pulse.host.Invalid { message } => {
+            std.sys.Stdio.eprintln("$GAME: $message")
+            return 2
+        } }
+        let counts = try { counts_of(p.text("counts") ?? "1000,10000,100000")? } catch { pulse.host.Invalid { message } => {
+            std.sys.Stdio.eprintln("$GAME: $message")
+            return 2
+        } }
+        let frames = p.integer("frames") ?? 0
+        let b = bench(counts, p.integer("seed") ?? 17, if frames == 0 { 120 } else { frames }, p.text("out") ?? "build/bench", p.flag("profiling"))
+        if b.error is .Some(e) { std.sys.Stdio.eprintln("$GAME: $e") }
+        let shown = if p.flag("json") { std.json.encode(b) } else { b.text() }
+        if p.flag("json") || b.ok { std.sys.Stdio.write_out(std.bytes.of_str("$shown\n")) ?? () }
+        return if b.ok { 0 } else { 1 }
+    }
+    // An example is for development, so its sessions let a client own the clock.
+    pulse.host.game_main<particles.Show>(GAME, args, true, "")
+}

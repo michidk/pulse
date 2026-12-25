@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "scene",
+  "purpose": "A scene from a GLB file, lit by a far light; the camera and the light can turn.",
+  "command": [
+    "../../build/examples/scene"
+  ],
+  "root": "../..",
+  "actions": [
+    "camera.orbit",
+    "camera.zoom",
+    "light.turn"
+  ],
+  "events": []
+}

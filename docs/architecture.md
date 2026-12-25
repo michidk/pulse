@@ -12,11 +12,11 @@ them.
 | `pulse.gpu` | `pkg/gpu` | Adapter selection, opaque handles, targets, pipelines, command recording, submission, readback, window surfaces and presentation | bgpu |
 | `pulse.platform` | `pkg/platform` | The optional window and its input; hands a surface source to `pulse.gpu` | `pulse.gpu`, bgpu-window |
 | `pulse.render` | `pkg/render` | Turns a `pulse.Frame` into `pulse.gpu` calls and keeps what frames share, such as pipelines | `pulse`, `pulse.gpu` |
-| `pulse.host` | `pkg/host` | The command registry; session hosts (one game, one clock, a private Unix socket); the state, digest and changes a session reports; drawing one frame off screen | `pulse`, `pulse.gpu`, `pulse.render`, `pulse.physics`, `pulse.gltf` |
-| `pulse.cli` | `pkg/cli` | The `pulse` command and the native host | everything above, the examples |
+| `pulse.host` | `pkg/host` | Everything a game's own binary needs: the command registry; session hosts (one game, one clock, a private Unix socket); the state, digest and changes a session reports; capture at a tick, a run in a window and acceptance-check helpers (`game_main`) | `pulse`, `pulse.gpu`, `pulse.render`, `pulse.physics`, `pulse.gltf` |
+| `pulse.cli` | `pkg/cli` | The `pulse` command: tooling that finds each game's binary through its `pulse-game.json`, starts it for a session or hands it a command | everything above, no game |
 | `pulse.web` | `pkg/web` | The bytes the web page reads: a frame's draws with their uniforms, and an example's meshes and textures | `pulse` |
 | `pulse.wasm` | `web` | The WebAssembly module of the web page: opens, steps and draws the examples behind `pulse_web_*` exports | `pulse`, `pulse.gltf`, `pulse.physics`, `pulse.web`, the examples |
-| examples | `examples/<name>` | One runnable scene each | `pulse` |
+| examples | `examples/<name>/game`, `examples/<name>/host` | One runnable scene each, started from its `pulse-game.json`; the host package is its binary (`build/examples/<name>`) and holds its acceptance checks | `pulse`; the host also `pulse.host`, `pulse.gpu`, `pulse.physics` |
 | harbor | `consumers/harbor/game`, `consumers/harbor/host` | A game outside the engine, started from its `pulse-game.json`; the host package is its binary | `pulse`; the host also `pulse.host`, `pulse.gpu`, `pulse.physics` |
 
 ```
@@ -25,7 +25,8 @@ examples/*  ──►  pulse (frame data)  ◄──  pulse.render  ──►  p
                                           pulse.platform  ───────┘
 pulse.gltf  ──►  pulse (scene data)
 pulse.physics  ──►  pulse (bodies)  ──►  Rapier (Rust static library)
-pulse.cli (native host) links all of it, reads the files and runs the examples
+each game's host package (examples/*/host, consumers/harbor/host) links all of it and runs its game
+pulse.cli links no game: it finds a game's binary through its pulse-game.json and runs it
 pulse.wasm (web host) links the examples, pulse.gltf and pulse.physics; site/ draws its frames with WebGPU
 ```
 
@@ -96,10 +97,13 @@ control in `pulse verify`) without touching the example.
   the structs lie where the Blood code writes them.
 - **Colors are linear.** Shaders and `pulse.Color` are in linear light. Targets are sRGB encoded, off screen
   (`Rgba8UnormSrgb`) and in a window (the surface's format seen as sRGB), so both show the same picture.
-- **Acceptance checks live in the host.** The probes of `pulse verify` are in `pkg/cli/verify.blood`, not in the
-  examples, and each has a negative control that must fail.
+- **The engine holds no game.** No package under `pkg/` depends on an example (`tests/boundary.test.js`), so the
+  `pulse` command links none. `pulse capture GAME`, `run GAME`, `verify GAME`, `bench GAME` and
+  `describe actions --game GAME` run the game's own binary with the same words.
+- **Acceptance checks live in the example's host.** The probes of `pulse verify NAME` are in
+  `examples/NAME/host/checks.blood`, apart from the game package, and each has a negative control that must fail.
 - **Validation is watched from outside.** The Vulkan layers write to the standard error from inside the driver, where
-  no Blood service can catch them. `pulse verify` runs a capture as a child with the loader's log on, confirms the
+  no Blood service can catch them. `pulse verify GAME` runs the game's binary for a capture as a child with the loader's log on, confirms the
   layer was inserted and fails on any warning or error it wrote.
 - **Nothing ahead of need.** No render graph, no second hardware abstraction, no per-entity dynamic dispatch. Each
   milestone adds the interface its example needs: target, pipeline, clear, draw, submit, readback and present in M1;
@@ -296,6 +300,10 @@ The web page runs the same examples, with the same fixed ticks, as the desktop b
 - **Clang 20 for WebAssembly.** Blood's WebAssembly back end writes LLVM IR that Clang 18 cannot read. `tools/llvm`
   unpacks Ubuntu's Clang 20 onto the mounted disk for `tools/web`, so the dev image stays as it is.
 
-`.github/workflows/pages.yml` runs `sh tools/web`, `bun test site/` and `just verify-web` on every push to `main` and
-publishes `build/site` to GitHub Pages. `.github/workflows/test.yml` runs `just check`, `just test`, `just verify` and `just test-session`
-(sessions, skills, harbor and the game built in a project of its own) on every push to `main` and every pull request.
+`.github/workflows/test.yml` runs on every push to `main` and every pull request, in jobs side by side because each
+game binary takes minutes to build: `just check` and `just test`; one job per binary that builds it and runs
+`just verify-example NAME` on Vulkan and OpenGL; then, with those binaries, `just test-session` (sessions, skills,
+harbor and the game built in a project of its own) and `sh tools/web`, `bun test site/` and `just verify-web`.
+`.github/workflows/pages.yml` publishes the page that run built to GitHub Pages once it passes on `main`.
+`.github/workflows/platforms.yml` builds pulse and each example on Windows and macOS, a job each, and runs each
+example's checks there.

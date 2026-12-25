@@ -47,11 +47,12 @@ You need Docker, [just](https://github.com/casey/just) and the [Blood 0.0.23](ht
 git clone --recurse-submodules https://github.com/michidk/pulse && cd pulse
 export BLOOD_HOME=/path/to/blood   # the directory with `blood` and its `std-store`; default ../.blood
 PULSE_PULL=1 just build            # the first build pulls the Rust image for the physics library (about 2 GB)
+just examples                      # each example is its own binary, in build/examples
 just capture triangle --out triangle.png
-just verify                        # the acceptance checks
+just verify                        # every example's acceptance checks
 ```
 
-`just capture` writes `triangle.png` and prints one JSON object with `"ok":true`; `just verify` prints one `pass` line per check and ends with `ok`. `just --list` shows every recipe. `pulse COMMAND --help` explains a command and `--schema` gives its arguments as JSON. Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
+The `pulse` command holds no game: it finds each example's binary through its `pulse-game.json`, as it finds any other game. `just capture` writes `triangle.png` and prints one JSON object with `"ok":true`; `just verify` prints one `pass` line per check and ends with `ok`. `just --list` shows every recipe. `pulse COMMAND --help` explains a command and `--schema` gives its arguments as JSON. Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
 
 ## Drive it from the command line
 

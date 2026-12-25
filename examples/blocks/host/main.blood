@@ -1,0 +1,23 @@
+/// The blocks example's binary. `pulse` finds it through `examples/blocks/pulse-game.json` and runs it for sessions,
+/// captures, runs in a window and `pulse verify blocks`.
+namespace blocks.host
+
+pub const GAME: str = "blocks"
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null, std.tasks.PoolTasks } { run(std.os.args()) } }
+}
+
+priv fn run(args: [str]) -> u8 needs { std.tasks.Tasks, pulse.host.Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    if pulse.host.command_of(args) == "verify" {
+        let (dir, json) = try { pulse.host.verify_options(args)? } catch { pulse.host.Invalid { message } => {
+            std.sys.Stdio.eprintln("$GAME: $message")
+            return 2
+        } }
+        let v = pulse.host.verify_start(dir)
+        verify_blocks(dir, mut v)
+        return pulse.host.verify_end<blocks.World>(GAME, "", dir, mut v, json)
+    }
+    // An example is for development, so its sessions let a client own the clock.
+    pulse.host.game_main<blocks.World>(GAME, args, true, "")
+}

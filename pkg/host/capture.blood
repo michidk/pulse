@@ -1,0 +1,58 @@
+/// A game drawn off screen at a tick, without a session: what a game's own binary does for `pulse capture GAME`.
+namespace pulse.host
+
+/// Draws an application as it is after exactly `tick` ticks. `scene` is its loaded asset, and the first tick gets
+/// `first` as its input.
+pub fn shoot_app<A: pulse.App>(tick: u64, width: u32, height: u32, validation: bool = false, scene: pulse.Scene = pulse.Scene {}, first: pulse.Input = pulse.Input {}) -> Shot needs { std.tasks.Tasks, Machine, std.sys.Fs } fails { pulse.gpu.Error } {
+    let input = first
+    input.aspect = aspect_of(width, height)
+    let stage: pulse.physics.Stage<A> = pulse.physics.Stage.at(tick, scene, input)
+    defer stage.close()
+    shoot(stage.sim.app.meshes(), stage.sim.app.textures(), stage.sim.app.frame(aspect_of(width, height)), width, height, validation)?
+}
+
+/// What `pulse capture GAME` did.
+@derive(std.Json) pub struct Capture {
+    pub schema_version: u64
+    pub command: str
+    pub ok: bool
+    pub game: str
+    pub tick: u64
+    /// The GLB file that was loaded, if the game loads one.
+    pub asset: Option<str>
+    pub width: u32
+    pub height: u32
+    /// The PNG that was written.
+    pub out: Option<str>
+    /// How many draws the frame recorded.
+    pub draws: u32
+    /// The update systems that ran each tick, in order.
+    pub systems: Vec<str>
+    /// Whether bgpu's checks and the Vulkan validation layers were asked for.
+    pub validation: bool
+    pub adapter: Option<pulse.gpu.AdapterReport>
+    pub error: Option<str>
+}
+
+/// Draws `game` at `tick` and writes it to `out`. `asset` is the GLB file it loads, empty for none. The first tick
+/// gets `first` as its input.
+pub fn capture<A: pulse.App>(game: str, tick: u64, width: u32, height: u32, out: str, validation: bool, asset: str, first: pulse.Input = pulse.Input {}) -> Capture needs { std.tasks.Tasks, Machine, std.sys.Fs } {
+    let result = Capture { schema_version: SCHEMA_VERSION, command: "capture", ok: false, game: game.clone(), tick, asset: if asset.is_empty() { .None } else { .Some(asset.clone()) }, width, height, out: .None, draws: 0, systems: pulse.App.systems<A>(), validation, adapter: .None, error: .None }
+    let scene = try { read_scene(asset)? } catch { AssetError { message } => {
+        result.error = .Some(message)
+        return result
+    } }
+    let shot = try { shoot_app<A>(tick, width, height, validation, scene, first)? } catch { pulse.gpu.Error { message, .. } => {
+        result.error = .Some(message)
+        return result
+    } }
+    result.draws = shot.draws
+    result.adapter = .Some(shot.adapter.clone())
+    if shot.write_png(out) is .Some(why) {
+        result.error = .Some(why)
+        return result
+    }
+    result.out = .Some(out.clone())
+    result.ok = true
+    result
+}

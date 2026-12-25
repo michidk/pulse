@@ -1,0 +1,20 @@
+/// The inventory example's binary: the native host that provides the GPU and the physics engine, serves sessions, draws
+/// captures and runs the example's acceptance checks. The example itself is the `inventory` package, which has no
+/// capabilities.
+Package {
+    name: "inventory.host"
+    src: "."
+    entry: "inventory.host.main"
+    deps: [
+        Dep { name: "inventory" }
+        Dep { name: "pulse" }
+        Dep { name: "pulse.host", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random] }
+        Dep { name: "pulse.gpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "pulse.render", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "pulse.physics", allow_ffi: true }
+        Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "math", source: .Blood }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random, .Scheduler]
+    ffi: Ffi {}
+}

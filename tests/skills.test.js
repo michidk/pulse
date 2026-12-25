@@ -52,6 +52,7 @@ describe("the shipped skills", () => {
       mkdirSync(join(dir, "checks"), { recursive: true });
       // The skills name the harbor game by its place in the repository.
       symlinkSync(join(root, "consumers"), join(dir, "consumers"));
+      symlinkSync(join(root, "examples"), join(dir, "examples"));
       symlinkSync(join(root, "scenarios"), join(dir, "scenarios"));
       writeFileSync(join(dir, "checks/hold.txt"), "press Right\nstep 30 --role developer\nrelease Right\n");
       writeFileSync(join(dir, "checks/play.json"), JSON.stringify([{ op: "step" }, { op: "assert", path: "paused", equals: true }]));

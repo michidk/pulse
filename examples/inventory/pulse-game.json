@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "inventory",
+  "purpose": "Two walkers on a grid, one for each local player, who pick things up and carry them.",
+  "command": [
+    "../../build/examples/inventory"
+  ],
+  "root": "../..",
+  "actions": [
+    "camera.orbit",
+    "walker.move",
+    "item.take",
+    "inventory.equip"
+  ],
+  "events": [
+    "item.taken",
+    "item.equipped"
+  ]
+}

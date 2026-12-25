@@ -1,8 +1,11 @@
 name: Test
 
-# The checks a change must pass, as a developer runs them: type check and lint, unit tests, the render checks, and
-# real sessions driven through the pulse command (the skills, the harbor game, recordings, scenarios, and a game
-# built in a project of its own). Every recipe runs in the dev container that tools/bl builds.
+# The checks a change must pass, as a developer runs them, split into jobs that run side by side, because each game
+# binary takes minutes to build: the type check, lint and unit tests; one job for each binary, which builds it and runs
+# its render checks on Vulkan and OpenGL; then, with those binaries, real sessions driven through the pulse command (the
+# skills, the harbor game, recordings, scenarios, and a game built in a project of its own), and the web page drawn
+# and compared with them. Pages publishes the page this workflow built once it passes on main. Every recipe runs in
+# the dev container that tools/bl builds.
 on:
   push:
     branches: [main]
@@ -27,34 +30,17 @@ env:
   PULSE_CONTAINER: 1
 
 jobs:
-  test:
+  check:
+    name: Check and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           persist-credentials: false
 
-      # tools/bl looks for the toolchain beside the repository, in ../.blood.
-      - name: Install Blood
-        run: |
-          dir="$(dirname "$GITHUB_WORKSPACE")/.blood"
-          mkdir -p "$dir" && cd "$dir"
-          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
-          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
-          tar -xzf "$archive" && rm "$archive"
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
-
-      - name: Install just
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends just
-
-      - name: Fetch dependencies
-        run: tools/bl blood pkg fetch
+      - uses: ./.github/actions/setup
 
       - name: Type check and lint
         run: just check
@@ -62,15 +48,104 @@ jobs:
       - name: Unit tests
         run: just test
 
+  build:
+    name: Build ${{ matrix.game }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [triangle, cube, scene, particles, crates, blocks, inventory, harbor]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          native: true
+
+      - name: Build
+        run: if [ "${{ matrix.game }}" = harbor ]; then just --no-deps harbor; else just --no-deps example "${{ matrix.game }}"; fi
+
       - name: Render checks
-        run: just verify
+        if: matrix.game != 'harbor'
+        run: just --no-deps verify-example "${{ matrix.game }}"
 
       - name: Render checks on OpenGL
-        run: WGPU_BACKEND=gl just verify
+        if: matrix.game != 'harbor'
+        run: WGPU_BACKEND=gl just --no-deps verify-example "${{ matrix.game }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: game-${{ matrix.game }}
+          path: ${{ matrix.game == 'harbor' && 'consumers/harbor/build/harbor' || format('build/examples/{0}', matrix.game) }}
+          if-no-files-found: error
+          retention-days: 3
+
+  sessions:
+    name: Sessions, skills and the external game
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      # The external game is built in a project of its own, so it links the physics library too.
+      - uses: ./.github/actions/setup
+        with:
+          native: true
+
+      - uses: ./.github/actions/games
+
+      - name: Build pulse
+        run: just --no-deps build && just --no-deps dist
 
       - name: Sessions, skills and the external game
-        run: just test-session
+        run: just --no-deps test-session
 
       - name: Stop the session container
         if: always()
         run: tools/bin/pulse --stop-container
+
+  web:
+    name: Web page
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - uses: ./.github/actions/games
+
+      - name: Build pulse
+        run: just --no-deps build
+
+      - name: Build the page
+        run: sh tools/web
+
+      - name: Test the modules
+        run: bun test site/
+
+      # Draws every demo through the page's renderer on WebGPU (Deno, lavapipe) and compares it with `pulse capture`.
+      - name: Compare with the desktop build
+        run: just --no-deps verify-web
+
+      - name: Record the revision
+        run: printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build/site/deployment.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: build/site
+          if-no-files-found: error
+          retention-days: 7

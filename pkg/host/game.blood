@@ -1,0 +1,124 @@
+/// What a game's own binary answers. `pulse` knows no game: it finds a game's binary through its `pulse-game.json` and
+/// runs it, with `session host ...` for a session and with the words of `pulse capture GAME`, `pulse run GAME`,
+/// `pulse describe actions --game GAME`, `pulse verify GAME` and `pulse bench GAME` for the rest. [[game_main]]
+/// answers all but `verify` and `bench`, which belong to each game: its binary answers those itself, before.
+namespace pulse.host
+
+/// The command `args` name, or "" if they name none.
+pub fn command_of(args: [str]) -> str {
+    let parsed = try parse(args)
+    match parsed {
+        .Ok(p) => p.spec.name.clone(),
+        .Err(_) => "",
+    }
+}
+
+/// Serves `game` for `pulse`. `development` lets a session's client own the clock, reset and stop; a distribution
+/// build passes false. `asset` is the GLB file the game loads, empty for none.
+pub fn game_main<A: std.Clone + pulse.App>(game: str, args: [str], development: bool, asset: str = "") -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if args.len() >= 2 && args[0] == "session" && args[1] == "host" {
+        let o = try { host_options(args[2..args.len()])? } catch { Invalid { message } => {
+            std.sys.Stdio.eprintln("$game: $message")
+            return 2
+        } }
+        o.privileged = development
+        return serve<A>(o)
+    }
+    if args.len() == 1 && args[0] == "--version" {
+        print_line("$game ${VERSION}")
+        return 0
+    }
+    let p = try { parse(args)? } catch { bad => {
+        std.sys.Stdio.eprintln("$game: ${bad.message}")
+        return 2
+    } }
+    if p.help {
+        print_line(p.spec.help())
+        return 0
+    }
+    let json = p.flag("json")
+    let named = p.text("game") ?? game
+    if named != game { return finish(local_reply(p.spec.name, "unavailable", std.json.Value.Null, "this is the binary of '$game', not of '$named'"), json) }
+    match p.spec.name {
+        "capture" => {
+            let first = try { first_input(p)? } catch { Invalid { message } => return finish(local_reply("capture", "invalid", std.json.Value.Null, message), json) }
+            let c = capture<A>(game, p.integer("tick") ?? 0, (p.integer("width") ?? 800).to_u32(), (p.integer("height") ?? 600).to_u32(), p.text("out") ?? "$game.png", p.flag("validation"), p.text("asset") ?? asset, first)
+            if c.error is .Some(e) { std.sys.Stdio.eprintln("$game: $e") }
+            if json { print_line(std.json.encode(c)) } else if c.out is .Some(to) { print_line("wrote $to") }
+            if c.ok { 0 } else { 1 }
+        }
+        "run" => {
+            let scene = try { read_scene(p.text("asset") ?? asset)? } catch { AssetError { message } => return finish(local_reply("run", "failed", std.json.Value.Null, message), json) }
+            let r = run_app<A>(game, RunOptions { width: (p.integer("width") ?? 800).to_u32(), height: (p.integer("height") ?? 600).to_u32(), frames: p.integer("frames") ?? 0, validation: p.flag("validation") }, scene)
+            if r.error is .Some(e) { std.sys.Stdio.eprintln("$game: $e") }
+            if json { print_line(std.json.encode(r)) }
+            if r.ok { 0 } else { 1 }
+        }
+        "describe" => {
+            let topic = p.text("topic") ?? "overview"
+            let r = std.json.object()
+            r.push("game", std.json.Value.Str { value: game.clone() })
+            match topic {
+                "actions" => {
+                    let entries: Vec<std.json.Value> = []
+                    for a in pulse.App.actions<A>() { entries.push(action_entry(a, .None)) }
+                    r.push("actions", pulse.list_of(move entries))
+                    r.push("note", std.json.Value.Str { value: "whether an action is available now depends on the game's state: start a session and describe it there" })
+                }
+                "controls" => r.push("controls", controls_of(pulse.App.actions<A>())),
+                "events" => {
+                    let names: Vec<std.json.Value> = []
+                    for e in pulse.App.event_names<A>() { names.push(std.json.Value.Str { value: e.clone() }) }
+                    r.push("events", pulse.list_of(move names))
+                }
+                _ => return finish(local_reply("describe", "invalid", std.json.Value.Null, "a game's binary describes only its actions, controls and events, not '$topic'", "pulse describe $topic"), json),
+            }
+            finish(local_reply("describe", "ok", r.finish()), json)
+        }
+        _ => finish(local_reply(p.spec.name, "unavailable", std.json.Value.Null, "the binary of '$game' has no '${p.spec.name}'"), json),
+    }
+}
+
+/// Where `pulse verify GAME` keeps its pictures, and whether it answers in JSON.
+pub fn verify_options(args: [str]) -> (str, bool) fails { Invalid } {
+    let p = parse(args)?
+    (p.text("out") ?? "build/verify", p.flag("json"))
+}
+
+/// An empty report whose pictures go to `dir`.
+pub fn verify_start(dir: str) -> Verify needs { std.sys.Fs } {
+    let v = Verify.new()
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => v.skipped.push(Skipped { name: "evidence", reason: "cannot make the directory $dir, so no pictures are kept" }) }
+    v
+}
+
+/// Adds the checks every game gets, a capture with validation on and a run in a window, then prints the report.
+/// Gives 0 if every check passed.
+pub fn verify_end<A: pulse.App>(game: str, asset: str, dir: str, mut v: Verify, json: bool) -> u8 needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    check_validation(game, dir, mut v)
+    check_window<A>(game, asset, mut v)
+    v.finish()
+    print_line(if json { std.json.encode(v) } else { v.text() })
+    if v.ok { 0 } else { 1 }
+}
+
+/// The input of the first tick of a capture without a session.
+priv fn first_input(p: Parsed) -> pulse.Input fails { Invalid } {
+    let i = pulse.Input {}
+    if p.text("orbit") is .Some(v) { i.orbit = pair("--orbit", v)? }
+    if p.text("light") is .Some(v) { i.light = pair("--light", v)? }
+    if p.text("pointer") is .Some(v) { i.pointer = .Some(pair("--pointer", v)?) }
+    if p.integer("preset") is .Some(n) { i.choice = .Some(n.to_u8()) }
+    let none = pulse.Input {}
+    if i != none && (p.integer("tick") ?? 0) == 0 { fail Invalid { message: "--orbit, --light, --pointer and --preset are the input of the first tick, so they need --tick 1 or more" } }
+    i
+}
+
+/// Two numbers with a comma between them.
+priv fn pair(word: str, value: str) -> math.Vec2 fails { Invalid } {
+    let parts = value.split(",")
+    if parts.len() != 2 { fail Invalid { message: "$word takes two numbers with a comma between them, not '$value'" } }
+    let x = std.num.parse_f64(parts[0]) catch { _ => fail Invalid { message: "$word takes two numbers with a comma between them, not '$value'" } }
+    let y = std.num.parse_f64(parts[1]) catch { _ => fail Invalid { message: "$word takes two numbers with a comma between them, not '$value'" } }
+    math.Vec2.new(x.to_f32(), y.to_f32())
+}

@@ -1,18 +1,18 @@
-/// `pulse run`: shows an example in a window until it is closed or Escape is pressed.
+/// `pulse run GAME`: a game's own binary shows it in a window until it is closed or Escape is pressed.
 ///
 /// Space pauses and resumes (so does `P`, the only pause key in a game that jumps with Space), `N` computes one tick
 /// while paused, `R` goes back to tick 0, and Escape quits. Every other key, the mouse and the wheel go through
 /// [[pulse.Devices]] as `pulse event` does: the arrows turn the camera, `J`, `L`, `I` and `K` the light, `W`, `A`, `S`
 /// and `D` walk, the number keys choose, dragging with the left button turns the camera, a click clicks, the wheel
 /// zooms.
-namespace pulse.cli
+namespace pulse.host
 
-/// What `pulse run` did.
+/// What `pulse run GAME` did.
 @derive(std.Json) pub struct Run {
     pub schema_version: u64
     pub command: str
     pub ok: bool
-    pub demo: str
+    pub game: str
     /// Frames that were shown, and frames that had nothing to draw on.
     pub presented: u64
     pub skipped: u64
@@ -42,53 +42,30 @@ namespace pulse.cli
     pub validation: bool = false
 }
 
-/// Runs an example by name. `asset` replaces the GLB file it loads.
-pub fn run_demo(demo: str, o: RunOptions, asset: Option<str> = .None) -> Run needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
-    let scene = try { pulse.host.read_scene(asset ?? asset_of(demo))? } catch { pulse.host.AssetError { message } => {
-        let r = Run.new(demo, o)
-        r.error = .Some(message)
-        return r
-    } }
-    match demo {
-        "triangle" => run_app<triangle.Triangle>(demo, o, scene),
-        "cube" => run_app<cube.Cube>(demo, o, scene),
-        "scene" => run_app<scene.Viewer>(demo, o, scene),
-        "particles" => run_app<particles.Show>(demo, o, scene),
-        "crates" => run_app<crates.Pile>(demo, o, scene),
-        "inventory" => run_app<inventory.Store>(demo, o, scene),
-        "blocks" => run_app<blocks.World>(demo, o, scene),
-        _ => {
-            let r = Run.new(demo, o)
-            r.error = .Some("no example is called '$demo'; there is: $DEMOS")
-            r
-        }
-    }
-}
-
-priv fn Run.new(demo: str, o: RunOptions) -> Run {
+priv fn Run.new(game: str, o: RunOptions) -> Run {
     Run {
-        schema_version: SCHEMA_VERSION, command: "run", ok: false, demo: demo.clone(), presented: 0, skipped: 0, tick: 0, width: 0, height: 0, configured: 0,
+        schema_version: SCHEMA_VERSION, command: "run", ok: false, game: game.clone(), presented: 0, skipped: 0, tick: 0, width: 0, height: 0, configured: 0,
         ended_by: "", validation: o.validation, adapter: .None, error: .None,
     }
 }
 
-pub fn run_app<A: pulse.App>(demo: str, o: RunOptions, scene: pulse.Scene) -> Run needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
-    let result = Run.new(demo, o)
-    let window = try { pulse.platform.Window.open("Pulse: $demo", o.width, o.height)? } catch { pulse.platform.Error { message } => {
+pub fn run_app<A: pulse.App>(game: str, o: RunOptions, scene: pulse.Scene) -> Run needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } {
+    let result = Run.new(game, o)
+    let window = try { pulse.platform.Window.open("Pulse: $game", o.width, o.height)? } catch { pulse.platform.Error { message } => {
         result.error = .Some("no window: $message")
         return result
     } }
-    try { windowed<A>(o, scene, mut window, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
+    try { run_windowed<A>(o, scene, mut window, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
     result.ok = result.error.is_none()
     window.close()
     result
 }
 
-/// Opens the GPU for the window, shows the example and closes the GPU again.
-priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+/// Opens the GPU for the window, shows the game and closes the GPU again.
+priv fn run_windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, mut result: Run) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let (gpu, surface) = pulse.gpu.Gpu.open_window(window.source(), o.width, o.height, pulse.gpu.Options { validation: o.validation })?
     result.adapter = .Some(gpu.report())
-    try { show<A>(o, scene, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
+    try { run_show<A>(o, scene, mut window, gpu, mut surface, mut result)? } catch { pulse.gpu.Error { message, .. } => result.error = .Some(message) }
     result.width = surface.width()
     result.height = surface.height()
     result.configured = surface.configured
@@ -99,7 +76,7 @@ priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
 /// Computes one tick from what the controls that are down give, then where the pointer is, then the actions of this
 /// frame: the same actions as `pulse press` and `pulse input`, through [[pulse.Input.apply]], and the game's own (a
 /// click on its UI) go along to its systems.
-priv fn tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) needs { std.tasks.Tasks, pulse.physics.Engine } {
+priv fn run_tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) needs { std.tasks.Tasks, pulse.physics.Engine } {
     let input = controls.input()
     input.aspect = aspect
     if pointer is .Some(a) { input.apply(a) }
@@ -110,7 +87,7 @@ priv fn tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: puls
 
 /// Applies what a device event does to the window's controls: the pointer stays where it was put, and other actions
 /// (a drag, the wheel) apply on the next tick once. Gives the number key it tapped, or "".
-priv fn feed<A: pulse.App>(mut devices: pulse.Devices, app: A, mut controls: pulse.Controls, mut pointer: Option<pulse.Action>, mut once: Vec<pulse.Action>, e: pulse.DeviceEvent) -> str {
+priv fn run_feed<A: pulse.App>(mut devices: pulse.Devices, app: A, mut controls: pulse.Controls, mut pointer: Option<pulse.Action>, mut once: Vec<pulse.Action>, e: pulse.DeviceEvent) -> str {
     let tapped = ""
     for effect in devices.feed_app(app, e) {
         match effect {
@@ -128,7 +105,7 @@ priv fn feed<A: pulse.App>(mut devices: pulse.Devices, app: A, mut controls: pul
 /// At most this many ticks are computed for one frame, so a stall does not turn into a long freeze.
 priv const MAX_TICKS_PER_FRAME: u64 = 5
 
-priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
+priv fn run_show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.platform.Window, gpu: pulse.gpu.Gpu, mut surface: pulse.gpu.Surface, mut result: Run) needs { std.tasks.Tasks, Machine, pulse.platform.System, std.sys.Fs, std.sys.Clock } fails { pulse.gpu.Error } {
     let renderer = pulse.render.Renderer.new(surface.format)
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene)
     defer stage.close()
@@ -150,7 +127,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     result.ended_by = "closed"
     while window.is_open() {
         if pad is .Some(g) {
-            for pe in g.poll() { if pulse.host.pad_event(pe) is .Some(d) { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } }
+            for pe in g.poll() { if pad_event(pe) is .Some(d) { let _ = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } }
         }
         while window.next_event() is .Some(e) {
             match e {
@@ -162,19 +139,19 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                         return
                     },
                     // A game that jumps takes Space; P still pauses.
-                    .Space => if jumps { if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } } else if pressed { stage.sim.paused = !stage.sim.paused },
+                    .Space => if jumps { if device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } } else if pressed { stage.sim.paused = !stage.sim.paused },
                     .Char('P') => if pressed { stage.sim.paused = !stage.sim.paused },
-                    .Char('N') => if pressed { tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once) },
+                    .Char('N') => if pressed { run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once) },
                     .Char('R') => if pressed {
                         stage.reset()
-                        if !chosen.is_empty() { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, pulse.DeviceEvent.KeyDown { key: chosen.clone() }) }
+                        if !chosen.is_empty() { let _ = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, pulse.DeviceEvent.KeyDown { key: chosen.clone() }) }
                     },
-                    _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) {
-                        let tapped = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d)
+                    _ => if device_event(e, surface.width(), surface.height()) is .Some(d) {
+                        let tapped = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d)
                         if !tapped.is_empty() { chosen = tapped }
                     },
                 },
-                _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) },
+                _ => if device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) },
             }
         }
         result.tick = stage.sim.tick
@@ -189,21 +166,21 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
         // While paused, the controls that are down wait for the next tick.
         if !stage.sim.paused && o.frames > 0 {
-            tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once)
+            run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once)
         } else if !stage.sim.paused {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once) }
+            for _ in 0..due { run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once) }
         }
         if surface.is_empty() {
             result.skipped += 1
             std.sys.Clock.sleep(std.time.millis(10))
             continue
         }
-        let frame = stage.sim.app.frame(pulse.host.aspect_of(surface.width(), surface.height()))
+        let frame = stage.sim.app.frame(aspect_of(surface.width(), surface.height()))
         renderer.prepare(gpu, frame, surface.width(), surface.height())?
         let picture = try { surface.acquire(gpu)? } catch { why => {
             if why is .Lost {

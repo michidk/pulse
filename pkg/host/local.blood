@@ -1,0 +1,62 @@
+/// Replies made without a session, by the `pulse` command or a game's own binary, in the shape a session host gives.
+namespace pulse.host
+
+/// A reply made here rather than by a session host, in the same shape.
+pub fn local_reply(command: str, status: str, result: std.json.Value, message: str = "", hint: str = "", session: Option<str> = .None, evidence: Vec<str> = [], bad: Invalid = Invalid { message: "" }) -> str {
+    let o = std.json.object()
+    o.push("schema_version", std.json.Value.from_u64(SCHEMA_VERSION))
+    o.push("request_id", std.json.Value.Str { value: "" })
+    o.push("status", std.json.Value.Str { value: status.clone() })
+    o.push("command", std.json.Value.Str { value: command.clone() })
+    o.push("role", std.json.Value.Str { value: "local" })
+    o.push("session", match session { .Some(s) => std.json.Value.Str { value: s.clone() }, .None => std.json.Value.Null })
+    for k in ["game", "world_generation", "tick", "revision"] { o.push(k, std.json.Value.Null) }
+    let build = std.json.object()
+    build.push("pulse", std.json.Value.Str { value: VERSION })
+    build.push("schema", std.json.Value.from_u64(SCHEMA_VERSION))
+    o.push("build", build.finish())
+    let ev: Vec<std.json.Value> = []
+    for e in evidence { ev.push(std.json.Value.Str { value: e.clone() }) }
+    o.push("evidence", pulse.list_of(move ev))
+    o.push("result", result)
+    if status == "ok" {
+        o.push("error", std.json.Value.Null)
+    } else {
+        let e = std.json.object()
+        e.push("message", std.json.Value.Str { value: message.clone() })
+        e.push("hint", std.json.Value.Str { value: hint.clone() })
+        e.push("field", if bad.field.is_empty() { std.json.Value.Null } else { std.json.Value.Str { value: bad.field.clone() } })
+        e.push("expected", if bad.expected.is_empty() { std.json.Value.Null } else { std.json.Value.Str { value: bad.expected.clone() } })
+        e.push("actual", bad.actual)
+        o.push("error", e.finish())
+    }
+    o.finish().encode()
+}
+
+/// Prints a reply: as it is with --json, else in a line or two. Gives the exit code of its status.
+pub fn finish(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
+    let parsed = try std.json.Value.parse(reply)
+    let .Ok(v) = parsed else {
+        std.sys.Stdio.eprintln("pulse: the reply is not JSON: $reply")
+        return 6
+    }
+    let status = field(v, "status").as_str() ?? "internal"
+    if json {
+        print_line(reply)
+    } else {
+        let tick = field(v, "tick")
+        let head = "$status ${field(v, "command").as_str() ?? ""}${if tick.is_null() { "" } else { " at tick ${tick.encode()}, revision ${field(v, "revision").encode()}" }}"
+        print_line(head)
+        let result = field(v, "result")
+        if !result.is_null() { print_line(result.encode()) }
+    }
+    if status != "ok" {
+        let e = field(v, "error")
+        std.sys.Stdio.eprintln("pulse: ${field(e, "message").as_str() ?? status}")
+        let hint = field(e, "hint").as_str() ?? ""
+        if !hint.is_empty() { std.sys.Stdio.eprintln("hint: $hint") }
+    }
+    exit_code(status)
+}
+
+priv fn print_line(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }

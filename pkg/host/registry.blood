@@ -61,7 +61,9 @@ priv fn text(name: str, help: str) -> ArgSpec { ArgSpec { name: name.clone(), he
 
 priv fn named_session() -> ArgSpec { ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true } }
 
-priv fn demo_arg() -> ArgSpec { ArgSpec { name: "example", help: "an example: triangle, cube, scene, particles, crates, blocks or inventory", positional: true, required: true } }
+priv fn game_arg() -> ArgSpec { ArgSpec { name: "game", help: "a game from `pulse games list`; its own binary does the work", positional: true, required: true } }
+
+priv fn project_arg() -> ArgSpec { text("project", "where to look for the game's pulse-game.json: this directory and two levels below it (default: the working directory)") }
 
 /// The statuses and their exit codes.
 pub fn exit_code(status: str) -> u8 {
@@ -84,7 +86,7 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec {
             name: "describe", topic: "discovery",
             purpose: "Say what pulse can do: a short overview, or one topic in full.",
-            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "edits", "controls", "components", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
+            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "edits", "controls", "components", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions or controls of a game without starting a session, through its own binary"), project_arg(), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
             result: "for overview: commands, topics, games, skills, exit codes and what is not supported; for a topic: its entries",
             errors: ["invalid", "unavailable"], example: "pulse describe actions --game cube --json", runs: .Either,
         },
@@ -93,9 +95,9 @@ pub fn commands() -> Vec<CommandSpec> {
             result: "ok, adapter, error, x11_display, wayland_display", errors: ["failed"], example: "pulse doctor --json",
         },
         CommandSpec {
-            name: "games list", topic: "discovery", purpose: "List the games a session can start: the examples, and any game whose manifest is in --project.",
-            args: [text("project", "a directory with a pulse-game.json manifest")],
-            result: "games: name, purpose, source (builtin or the manifest), actions", errors: ["invalid"], example: "pulse games list --json",
+            name: "games list", topic: "discovery", purpose: "List the games a session can start: each pulse-game.json in --project or up to two directories below it.",
+            args: [project_arg()],
+            result: "games: name, purpose, source (the manifest), actions, events", errors: ["invalid"], example: "pulse games list --json",
         },
         CommandSpec {
             name: "session start", topic: "session", purpose: "Start a game in a named session that later commands attach to.",
@@ -110,7 +112,7 @@ pub fn commands() -> Vec<CommandSpec> {
                 ArgSpec { name: "seed", kind: .Integer, help: "what a game that uses chance starts from; without one, the game's own", min: .Some(0.0) },
                 ArgSpec { name: "width", kind: .Integer, help: "the picture's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
                 ArgSpec { name: "height", kind: .Integer, help: "the picture's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
-                text("project", "a directory with a pulse-game.json manifest, for a game that is not an example"),
+                project_arg(),
             ],
             result: "the session's status", errors: ["invalid", "conflict", "unavailable", "timeout"], role: .Developer,
             effects: "starts a background process that serves the session", example: "pulse session start cube --name orbit --headless --paused --seed 17 --json",
@@ -321,14 +323,15 @@ pub fn commands() -> Vec<CommandSpec> {
             effects: "those of its operations", example: "pulse batch --session orbit --file checks/orbit.json --json", runs: .Session,
         },
         CommandSpec {
-            name: "capture", topic: "evidence", purpose: "Draw a frame with the real renderer and write it as a PNG: a session's current frame, or an example at a tick.",
+            name: "capture", topic: "evidence", purpose: "Draw a frame with the real renderer and write it as a PNG: a session's current frame, or a game at a tick, drawn by its own binary.",
             args: [
-                ArgSpec { name: "example", help: "without --session: an example: triangle, cube, scene, particles or crates", positional: true },
+                ArgSpec { name: "game", help: "without --session: a game from `pulse games list`", positional: true },
+                project_arg(),
                 text("out", "the PNG to write"),
                 ArgSpec { name: "width", kind: .Integer, help: "without --session: the picture's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
                 ArgSpec { name: "height", kind: .Integer, help: "without --session: the picture's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
                 count("tick", "without --session: the tick to draw", "0", 1000000.0, "ticks"),
-                text("asset", "without --session: a GLB file in place of the example's"),
+                text("asset", "without --session: a GLB file in place of the game's"),
                 text("orbit", "without --session: YAW,PITCH radians to turn the camera on the first tick"),
                 text("light", "without --session: YAW,PITCH radians to turn the light on the first tick"),
                 text("pointer", "without --session: X,Y (0 to 1 from the top left) for the first tick"),
@@ -380,8 +383,8 @@ pub fn commands() -> Vec<CommandSpec> {
             effects: "writes the file", example: "pulse record --session orbit --out artifacts/orbit.recording.json --json", role: .Developer, runs: .Session,
         },
         CommandSpec {
-            name: "run", topic: "tooling", purpose: "Show an example in a window (needs a display).",
-            args: [demo_arg(), ArgSpec { name: "width", kind: .Integer, help: "the window's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, ArgSpec { name: "height", kind: .Integer, help: "the window's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, count("frames", "stop after this many frames; 0 runs until closed", "0", 100000000.0), text("asset", "a GLB file in place of the example's"), flag("validation", "turn on the validation layers"), text("attach", "also make it a session of this name that pulse commands attach to, as session start --visible does; it ends when the window is closed")],
+            name: "run", topic: "tooling", purpose: "Show a game in a window through its own binary (needs a display).",
+            args: [game_arg(), project_arg(), ArgSpec { name: "width", kind: .Integer, help: "the window's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, ArgSpec { name: "height", kind: .Integer, help: "the window's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" }, count("frames", "stop after this many frames; 0 runs until closed", "0", 100000000.0), text("asset", "a GLB file in place of the game's"), flag("validation", "turn on the validation layers"), text("attach", "also make it a session of this name that pulse commands attach to, as session start --visible does; it ends when the window is closed")],
             result: "frames, ticks, resizes; with --attach, the session start reply", errors: ["failed", "conflict", "unavailable"], effects: "opens a window", example: "pulse run cube --frames 30 --json",
         },
         CommandSpec {
@@ -390,13 +393,13 @@ pub fn commands() -> Vec<CommandSpec> {
             result: "meshes, textures, nodes", errors: ["failed"], example: "pulse inspect scene --asset assets/demo.glb --json",
         },
         CommandSpec {
-            name: "bench", topic: "tooling", purpose: "Time the particle example in both memory layouts; with --profiling, also what timing its systems costs.",
-            args: [ArgSpec { name: "example", help: "only 'particles'", positional: true, required: true, choices: ["particles"] }, text("counts", "particle counts, with commas between them"), count("seed", "what the clouds are made from", "17", 1000000000.0), count("frames", "frames to time; 0 means 120", "0", 10000.0), text("out", "a directory for the results"), flag("profiling", "also run the columns with every system timed, and say what that costs")],
+            name: "bench", topic: "tooling", purpose: "Run a game's benchmark through its own binary: the particles example times both of its memory layouts, and with --profiling also what timing its systems costs.",
+            args: [ArgSpec { name: "game", help: "a game whose binary has a benchmark, such as particles", positional: true, required: true }, project_arg(), text("counts", "particle counts, with commas between them"), count("seed", "what the clouds are made from", "17", 1000000000.0), count("frames", "frames to time; 0 means 120", "0", 10000.0), text("out", "a directory for the results"), flag("profiling", "also run the columns with every system timed, and say what that costs")],
             result: "runs", errors: ["failed"], effects: "writes results to --out", example: "pulse bench particles --counts 1000,10000 --json",
         },
         CommandSpec {
-            name: "verify", topic: "tooling", purpose: "Run the acceptance checks.",
-            args: [text("out", "a directory for the pictures")], result: "checks, skipped", errors: ["failed"], effects: "writes pictures to --out", example: "pulse verify --json",
+            name: "verify", topic: "tooling", purpose: "Run a game's acceptance checks through its own binary: pictures read back from the GPU, a run with the Vulkan validation layers and a run in a window.",
+            args: [game_arg(), project_arg(), text("out", "a directory for the pictures")], result: "checks, skipped", errors: ["failed", "unavailable"], effects: "writes pictures to --out", example: "pulse verify cube --json",
         },
         CommandSpec {
             name: "skills list", topic: "skills", purpose: "List the agent skills that ship with pulse.",

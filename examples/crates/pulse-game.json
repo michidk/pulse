@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "crates",
+  "purpose": "Rigid bodies falling onto a ground, through the Rapier physics engine.",
+  "command": [
+    "../../build/examples/crates"
+  ],
+  "root": "../..",
+  "actions": [
+    "camera.orbit",
+    "camera.zoom"
+  ],
+  "events": []
+}

@@ -15,7 +15,9 @@ just check                # finish gate: type check and lint, both clean
 just capture scene --json
 just inspect assets/demo.glb --json
 just bench --counts 1000,10000 --json
-just verify --json        # acceptance checks, on a virtual display
+just examples             # each example's own binary, in build/examples
+just verify --json        # every example's acceptance checks, on a virtual display
+just verify-example cube  # one example's checks with its own binary, without pulse
 just test-web             # the web page's modules in Bun: every example starts, steps and draws
 just verify-web           # the web renderer's pictures equal pulse capture's, pixel for pixel
 just test-session         # sessions through the pulse command (examples and consumers/harbor), and every command the skills show
@@ -48,14 +50,18 @@ result per call with `--json`, no network and no model.
 
 ## Rules
 
-- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli`, and a game's own host package such as
-  `consumers/harbor/host`, provide `std.Unsafe`, the GPU services and `pulse.physics.Engine`.
-- An example implements `pulse.App` and depends on `pulse` and `math` alone. To add one, add its package under
-  `examples/`, its name to `DEMOS`, `shoot_demo`, `systems_of` (and `asset_of` if it loads a GLB file) in
-  `pkg/cli/capture.blood`, to `run_demo` in `pkg/cli/run.blood`, to `builtin_games` and `host_main` in
-  `pkg/cli/sessions.blood` and to `static_actions` in `pkg/cli/discover.blood`, list the actions it reads in
-  `App.actions`, its checks to `pkg/cli/verify*.blood` with a
-  negative control, and its picture to `just screenshots` and the README.
+- Only `pkg/gpu` and `pkg/platform` may depend on bgpu packages. Only `pkg/cli` and a game's own host package
+  (`examples/*/host`, `consumers/harbor/host`) provide `std.Unsafe`, the GPU services and `pulse.physics.Engine`.
+- The engine holds no game. Nothing under `pkg/` depends on an example, so the `pulse` command links none: it is
+  tooling, and finds each game's own binary through the game's `pulse-game.json`. What a game binary needs to answer
+  `pulse` goes in `pulse.host` for every game (`pulse.host.game_main`), never in `pkg/cli` for one.
+- An example is `examples/NAME/game`, a package that implements `pulse.App` and depends on `pulse` and `math` alone,
+  and `examples/NAME/host`, its binary: a `main` that calls `pulse.host.game_main` and runs its acceptance checks
+  (`checks.blood`, each with a negative control) for `pulse verify NAME`. To add one, add both to `workspace.blood`,
+  write `examples/NAME/pulse-game.json` (its actions and events, which `tests/examples.test.js` compares with the
+  binary), add its name to `examples` in the `justfile`, `EXAMPLES` in `tests/` and the `game` matrices of the test and
+  platforms workflows, and its
+  picture to `just screenshots` and the README.
 - An example with rigid bodies returns them from `App.bodies` and reads `step.poses`; it never depends on
   `pulse.physics`. The Rust side is `pkg/physics/native`: build it with `just native` (`tools/cargo`), never with a
   bare `cargo`, and commit `Cargo.lock`.

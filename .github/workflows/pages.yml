@@ -1,11 +1,12 @@
 name: Pages
 
-# Builds the demo page (the examples compiled to WebAssembly, drawn with WebGPU) and publishes it to GitHub Pages.
-# Every step is the same command a developer runs: `sh tools/web`, `bun test site/` and `just verify-web`.
+# Publishes the demo page (the examples compiled to WebAssembly, drawn with WebGPU) to GitHub Pages: the page the Test
+# workflow built and compared with the desktop build, once Test passes on a push to main.
 on:
-  push:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,54 +16,20 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
-env:
-  BLOOD_VERSION: 0.0.23
-  BLOOD_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
-  # tools/cargo pulls the Rust image only when asked to.
-  PULSE_PULL: 1
-
 jobs:
   build:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
+    permissions:
+      actions: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          submodules: true
-          persist-credentials: false
-
-      # tools/bl looks for the toolchain beside the repository, in ../.blood.
-      - name: Install Blood
-        run: |
-          dir="$(dirname "$GITHUB_WORKSPACE")/.blood"
-          mkdir -p "$dir" && cd "$dir"
-          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
-          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
-          tar -xzf "$archive" && rm "$archive"
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
-
-      - name: Install just
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends just
-
-      - name: Fetch dependencies
-        run: tools/bl blood pkg fetch
-
-      - name: Build the page
-        run: sh tools/web
-
-      - name: Test the modules
-        run: bun test site/
-
-      # Draws every demo through the page's renderer on WebGPU (Deno, lavapipe) and compares it with `pulse capture`.
-      - name: Compare with the desktop build
-        run: just verify-web
-
-      - name: Record the published revision
-        run: printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build/site/deployment.json
+          name: site
+          path: build/site
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
@@ -87,9 +54,10 @@ jobs:
       - name: Check the published revision
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          REVISION: ${{ github.event.workflow_run.head_sha }}
         run: |
           for _ in $(seq 1 30); do
-            if curl -fsS --max-time 20 "${PAGE_URL}deployment.json?commit=$GITHUB_SHA" | grep -q "\"$GITHUB_SHA\""; then
+            if curl -fsS --max-time 20 "${PAGE_URL}deployment.json?commit=$REVISION" | grep -q "\"$REVISION\""; then
               for file in index.html main.js pulse.wasm physics.wasm assets/demo.glb examples/scene/scene.wgsl; do
                 curl -fsS --head --max-time 20 "${PAGE_URL}${file}" -o /dev/null
               done
@@ -97,5 +65,5 @@ jobs:
             fi
             sleep 5
           done
-          echo "the page at $PAGE_URL does not show $GITHUB_SHA" >&2
+          echo "the page at $PAGE_URL does not show $REVISION" >&2
           exit 1

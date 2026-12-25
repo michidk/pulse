@@ -309,16 +309,28 @@ impl pulse.App for Boat {
 
 The host has already checked `amount` against its range when the system sees it.
 
+## Games are binaries of their own
+
+`pulse` holds no game, not even the examples. Each game is its own binary, and its `pulse-game.json` says where it
+is (`command`, relative to the manifest), the directory it runs in (`root`, which its shader and asset paths are
+relative to), what it is for, and its actions and events. `pulse games list` and `pulse session start GAME` look for
+manifests in `--project` (the working directory by default) and up to two directories below it, so from the root of
+this repository they find the seven examples in `examples/*/` and harbor. For a session, `pulse` starts the binary
+with `session host ...`; `pulse capture GAME`, `pulse run GAME`, `pulse describe actions|controls|events --game GAME`,
+`pulse verify GAME` and `pulse bench GAME` run it with the same words. A game's host package answers all of that by
+calling `pulse.host.game_main<G>`, and answers `verify` (and `bench`) itself first. `just examples` builds the
+examples' binaries into `build/examples`.
+
 ## A game outside the engine
 
-[`consumers/harbor`](../consumers/harbor) is a game that is not built into `pulse`: a boat that carries crates
+[`consumers/harbor`](../consumers/harbor) is a game outside this repository's examples: a boat that carries crates
 between two piers, with its own actions (`boat.steer`, `sail.trim`, `cargo.load`, `cargo.unload`, `boat.equip`,
 `gate.open`, `menu.open`, `menu.choose`), events, entities with generations, a declared schedule, a menu, a voyage
 timer, a warehouse gate that is locked until a crate is delivered, and a crate the harbor master will inspect, which
 it lists in `pulse.App.hidden`. Its gameplay package uses only
 Pulse's public API and has no capabilities; a small host package provides the GPU and physics services and calls
-`pulse.host.serve<harbor.Harbor>`. Its `pulse-game.json` names that binary, so
-`pulse session start harbor --project consumers/harbor` starts it like any example. `just harbor` builds it;
+`pulse.host.game_main<harbor.Harbor>`. Its `pulse-game.json` names that binary, so
+`pulse session start harbor` starts it like any example. `just harbor` builds it;
 `tests/harbor.test.js` drives it as an agent would, and the `pulse-extend` skill shows how to do the same for
 another game. Pulse takes bgpu from a submodule, not as a dependency, and Blood takes workspace members only from real directories
 inside the project, so a game in a repository of its own vendors Pulse under `third_party/pulse` (a submodule) and
@@ -329,7 +341,7 @@ installed `pulse` alone.
 ## Installing pulse and onboarding a project
 
 `just dist` makes a version-matched installation in `build/dist/pulse` (and `build/dist/pulse.tar.gz`): `bin/pulse`
-with the skills, shaders and assets it reads, which it finds next to its `bin/` directory. `PULSE_BIN` makes
+with the skills and assets it reads (no example: each is its own binary), which it finds next to its `bin/` directory. `PULSE_BIN` makes
 `tools/bin/pulse` run that binary in the dev container. In a game's project, `pulse onboard` shows what using pulse
 adds: the six skills under `skills/` and a block in `AGENTS.md` between `<!-- pulse:begin -->` and
 `<!-- pulse:end -->` ([`skills/agents-block.md`](../skills/agents-block.md), the same block as in this repository's

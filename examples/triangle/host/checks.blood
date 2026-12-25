@@ -1,0 +1,40 @@
+/// The acceptance checks of the triangle example, which `pulse verify triangle` runs through this binary.
+namespace triangle.host
+
+/// The triangle: its corners are at (0.5, 0.1), (0.1, 0.9) and (0.9, 0.9) of the picture. Probes stay well inside
+/// the face or well outside it, away from the edges, where drivers may round differently.
+priv fn triangle_probes() -> Vec<pulse.host.Probe> {
+    // The background (0.005, 0.008, 0.02) in linear light is about (16, 23, 38) sRGB encoded.
+    let lo: [u8; 3] = [10, 17, 32]
+    let hi: [u8; 3] = [22, 29, 44]
+    [
+        pulse.host.Probe { name: "near the red corner", x: 0.5, y: 0.2, lo: [200, 0, 0], hi: [255, 130, 130] },
+        pulse.host.Probe { name: "near the green corner", x: 0.2, y: 0.85, lo: [0, 200, 0], hi: [130, 255, 130] },
+        pulse.host.Probe { name: "near the blue corner", x: 0.8, y: 0.85, lo: [0, 0, 200], hi: [130, 130, 255] },
+        // A third of each color in linear light is 156 sRGB encoded.
+        pulse.host.Probe { name: "the middle of the face", x: 0.5, y: 0.6333, lo: [140, 140, 140], hi: [172, 172, 172] },
+        pulse.host.Probe { name: "between red and green", x: 0.3, y: 0.5, lo: [150, 150, 0], hi: [215, 215, 60] },
+        pulse.host.Probe { name: "the top left", x: 0.05, y: 0.05, lo, hi },
+        pulse.host.Probe { name: "the top right", x: 0.95, y: 0.05, lo, hi },
+        pulse.host.Probe { name: "left of the face", x: 0.15, y: 0.4, lo, hi },
+        pulse.host.Probe { name: "right of the face", x: 0.85, y: 0.4, lo, hi },
+        pulse.host.Probe { name: "below the face", x: 0.5, y: 0.96, lo, hi },
+    ]
+}
+
+fn verify_triangle(dir: str, mut v: pulse.host.Verify) needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } {
+    let shot = try { pulse.host.shoot_app<triangle.Triangle>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.pixels", false, message) }
+    v.adapter = .Some(shot.adapter.clone())
+    let wrong = pulse.host.failures(shot, triangle_probes())
+    let detail = if wrong.is_empty() { "10 regions of an 800 x 600 frame have the expected colors, ${shot.draws} draw" } else { std.text.join(wrong, "; ") }
+    v.add("triangle.pixels", wrong.is_empty(), detail, pulse.host.save(shot, "$dir/triangle.png"))
+
+    // The same frame without its draws must fail the same probes, or the probes prove nothing.
+    let frame = triangle.Triangle.new(pulse.Scene {}).frame(pulse.host.aspect_of(800, 600))
+    frame.draws.clear()
+    let blank = try { pulse.host.shoot([], [], frame, 800, 600)? } catch { pulse.gpu.Error { message, .. } => return v.add("triangle.negative_control", false, message) }
+    let caught = pulse.host.failures(blank, triangle_probes())
+    let ok = caught.len() == 5 && blank.draws == 0
+    let detail = if ok { "with the draw left out, the 5 probes inside the face fail and the 5 outside still hold" } else { "with the draw left out, ${caught.len()} probes fail instead of 5" }
+    v.add("triangle.negative_control", ok, detail, pulse.host.save(blank, "$dir/triangle-no-draw.png"))
+}
