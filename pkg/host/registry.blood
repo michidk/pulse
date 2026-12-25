@@ -346,7 +346,7 @@ pub fn commands() -> Vec<CommandSpec> {
             name: "record", topic: "evidence", purpose: "Write what the session did since tick 0 as a recording: the seed, the actions at their ticks, the state at tick 0, and the digest and changes of every tick when started with --record. Never moves time.",
             args: [ArgSpec { name: "out", help: "the JSON file to write", required: true }],
             result: "out, ticks, inputs, per_tick (how many ticks were kept), digest", errors: ["invalid", "unavailable"],
-            effects: "writes the file", example: "pulse record --session orbit --out artifacts/orbit.recording.json --json", runs: .Session,
+            effects: "writes the file", example: "pulse record --session orbit --out artifacts/orbit.recording.json --json", role: .Developer, runs: .Session,
         },
         CommandSpec {
             name: "run", topic: "tooling", purpose: "Show an example in a window (needs a display).",

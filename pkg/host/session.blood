@@ -120,6 +120,12 @@ fn text_of(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
 
 fn u(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
 
+priv fn strings_of(xs: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for x in xs { out.push(text_of(x)) }
+    pulse.list_of(move out)
+}
+
 /// A session of game `A` at tick 0, not yet listening. Tests drive one directly with [[Session.request]].
 pub fn Session.new<A: std.Clone + pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene, o.seed)
@@ -220,6 +226,14 @@ fn Session.restart<A: std.Clone + pulse.App>(mut s: Session<A>, reason: str) nee
 
 /// The world's state and its digest, as one snapshot.
 pub fn Session.state<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } { world_state(s.stage, s.aspect()) }
+
+/// The state as `role` may read it: without the game's hidden paths unless it is the developer.
+fn Session.view<A: std.Clone + pulse.App>(s: Session<A>, role: Role, state: std.json.Value) -> std.json.Value {
+    if role == .Developer { return state.clone() }
+    let seen = state.clone()
+    for path in pulse.App.hidden<A>() { seen = without(seen, path) }
+    seen
+}
 
 priv fn Session.remember<A>(mut s: Session<A>, state: std.json.Value) {
     for k in s.snapshots { if k.generation == s.generation && k.revision == s.revision { return } }
@@ -358,7 +372,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
             o.push("held", s.held())
             done(o.finish())
         }
-        "observe" => s.observe(p.text("since")),
+        "observe" => s.observe(p.text("since"), role),
         "query" => query_rows(s.stage.sim.app.entities(), s.generation, p.text("has") ?? "", p.text("name") ?? "", p.text("fields") ?? "", p.integer("limit") ?? 50, p.text("after") ?? ""),
         "inspect ui" => {
             let ui = s.stage.sim.app.ui()
@@ -369,10 +383,12 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         }
         "inspect entity" => inspect_entity(s.stage.sim.app.entities(), s.generation, p.text("ref") ?? "", p.text("fields") ?? ""),
         "inspect state" => {
-            let state = s.state()
+            let full = s.state()
+            let state = s.view(role, full)
             let o = std.json.object()
             o.push("digest", text_of(digest(state)))
             o.push("state", state)
+            if role != .Developer { o.push("hidden", strings_of(pulse.App.hidden<A>())) }
             o.push("coverage", coverage(s.stage))
             o.push("applied", pulse.list_of(s.applied.clone()))
             o.push("held", s.held())
@@ -449,10 +465,10 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
                 _ => refused("invalid", "a session describes actions, edits, controls, components, state and events; '$topic' is described without --session"),
             }
         }
-        "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
+        "capture" => s.capture(p.text("out") ?? "${s.o.name}.png", role),
         "profile" => s.profile(p.integer("ticks") ?? 120, p.integer("warmup") ?? 10, p.text("out") ?? "${s.o.name}.profile.csv"),
         "record" => s.record_to(p.text("out") ?? ""),
-        "pick" => s.pick(p.integer("x") ?? 0, p.integer("y") ?? 0),
+        "pick" => s.pick(p.integer("x") ?? 0, p.integer("y") ?? 0, role),
         "test" => s.test(field(p.args, "scenario"), p.text("file") ?? "", p.text("out") ?? ""),
         "edit" => {
             let changes = field(p.args, "changes")
@@ -656,8 +672,9 @@ pub fn controls_of(actions: Vec<pulse.ActionSpec>) -> std.json.Value {
     pulse.list_of(move out)
 }
 
-priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Option<str>) -> Outcome needs { pulse.physics.Engine } {
-    let state = s.state()
+priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Option<str>, role: Role) -> Outcome needs { pulse.physics.Engine } {
+    let full = s.state()
+    let state = s.view(role, full)
     let o = std.json.object()
     o.push("cursor", text_of(s.cursor()))
     o.push("tick", u(s.stage.sim.tick))
@@ -677,14 +694,14 @@ priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Opti
         // A cursor from before a reset names another world: its state cannot be compared with this one.
         if c.generation == s.generation { for k in s.snapshots { if k.generation == c.generation && k.revision == c.revision { before = .Some(k.state.clone()) } } }
         match before {
-            .Some(old) => diff(old, state, "", mut changes, 200),
+            .Some(old) => diff(s.view(role, old), state, "", mut changes, 200),
             .None => resync = true,
         }
     }
     o.push("events", pulse.list_of(move events))
     o.push("changes", pulse.list_of(move changes))
     o.push("resync", std.json.Value.Bool { value: resync })
-    s.remember(state)
+    s.remember(full)
     done(o.finish())
 }
 
@@ -723,7 +740,7 @@ priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, rol
     }
 }
 
-priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str, role: Role) -> Outcome needs { Machine, std.sys.Fs } {
     let state = s.state()
     let meshes = s.stage.sim.app.meshes()
     let frame = s.stage.sim.app.frame(s.aspect())
@@ -733,7 +750,7 @@ priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str) -
     o.push("out", text_of(out))
     o.push("tick", u(s.stage.sim.tick))
     o.push("revision", u(s.revision))
-    o.push("digest", text_of(digest(state)))
+    o.push("digest", text_of(digest(s.view(role, state))))
     o.push("width", u(s.o.width.to_u64()))
     o.push("height", u(s.o.height.to_u64()))
     o.push("draws", u(shot.draws.to_u64()))
@@ -752,7 +769,7 @@ priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json
     for i in 0..ops.len() {
         let op = item(ops, i)
         let name = field(op, "op").as_str() ?? ""
-        let outcome = if name == "assert" { s.assert_op(op) } else if name == "batch" || name.starts_with("session ") { refused("invalid", "a batch cannot hold '$name'") } else {
+        let outcome = if name == "assert" { s.assert_op(op, role) } else if name == "batch" || name.starts_with("session ") { refused("invalid", "a batch cannot hold '$name'") } else {
             let args = std.json.object()
             if op.is_object() {
                 let std.json.Value.Object { keys, values } = op else { return refused("invalid", "operation ${i} is not an object") }
@@ -783,8 +800,8 @@ priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json
 }
 
 /// What a batch's `assert` and a scenario's conditions read: `{tick, revision, world_generation, digest, paused, state}`.
-fn Session.observed<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } {
-    let state = s.state()
+fn Session.observed<A: std.Clone + pulse.App>(s: Session<A>, role: Role = .Developer) -> std.json.Value needs { pulse.physics.Engine } {
+    let state = s.view(role, s.state())
     let whole = std.json.object()
     whole.push("tick", u(s.stage.sim.tick))
     whole.push("revision", u(s.revision))
@@ -795,10 +812,10 @@ fn Session.observed<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value n
     whole.finish()
 }
 
-priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.json.Value) -> Outcome needs { pulse.physics.Engine } {
+priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.json.Value, role: Role) -> Outcome needs { pulse.physics.Engine } {
     let path = field(op, "path").as_str() ?? ""
     if path.is_empty() { return refused("invalid", "an assert needs a path, such as tick or state.game.orbit.yaw") }
-    let actual = at_path(s.observed(), path)
+    let actual = at_path(s.observed(role), path)
     let held = true
     let wanted = ""
     for (k, v) in [("equals", field(op, "equals")), ("not_equals", field(op, "not_equals")), ("above", field(op, "above")), ("below", field(op, "below"))] {

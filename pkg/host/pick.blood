@@ -2,7 +2,7 @@
 /// each draw that can cover it.
 namespace pulse.host
 
-fn Session.pick<A: std.Clone + pulse.App>(mut s: Session<A>, x: u64, y: u64) -> Outcome needs { Machine, std.sys.Fs } {
+fn Session.pick<A: std.Clone + pulse.App>(mut s: Session<A>, x: u64, y: u64, role: Role) -> Outcome needs { Machine, std.sys.Fs } {
     let w = s.o.width
     let h = s.o.height
     if x >= w.to_u64() || y >= h.to_u64() { return refused("invalid", "($x, $y) is outside the $w x $h picture; x and y count pixels from the top left") }
@@ -55,7 +55,7 @@ fn Session.pick<A: std.Clone + pulse.App>(mut s: Session<A>, x: u64, y: u64) -> 
     o.push("y", u(y))
     o.push("tick", u(s.stage.sim.tick))
     o.push("revision", u(s.revision))
-    o.push("digest", text_of(digest(s.state())))
+    o.push("digest", text_of(digest(s.view(role, s.state()))))
     o.push("pixel", pulse.list_of([u(seen[0].to_u64()), u(seen[1].to_u64()), u(seen[2].to_u64()), u(seen[3].to_u64())]))
     o.push("tried", u(tried.len()))
     o.push("background", std.json.Value.Bool { value: front.is_empty() })

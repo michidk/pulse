@@ -81,7 +81,10 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   explicit, bounded advance: it steps until the event, at most `--max-ticks`.
 - **Roles.** The host binds each request to a role with a token from its private session file: observer (reads),
   player (also acts and waits in a running game), developer (also owns the clock, resets and stops). `--role` asks
-  for one. A game's distribution build does not grant developer (`pulse.host.Options.privileged`).
+  for one. A game's distribution build does not grant developer (`pulse.host.Options.privileged`). Paths a game lists
+  in `pulse.App.hidden` (such as `game.target`) only a developer reads: an observer or a player gets `inspect state`,
+  `observe` changes, batch asserts and digests without them, and `inspect state` names them under `hidden`. A
+  recording holds every field, so `record` needs the developer role.
 - **Retries.** A request with `--request-id` is answered once: the same id with the same command returns the first
   reply without running it again, so a step or an action whose reply was lost can be sent again safely. The same id
   with another command is a conflict.

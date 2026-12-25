@@ -65,3 +65,10 @@ test "states are compared in canonical order and changes are found by path" {
     assert field(changes[0], "path").as_str() == .Some("b") && field(changes[1], "path").as_str() == .Some("a.y[1]")
     assert at_path(c, "a.y[1]").as_u64() == .Some(3) && at_path(c, "a.z").is_null()
 }
+
+test "a hidden path is left out, and a path that is not there changes nothing" {
+    let v = std.json.Value.parse("{\"game\":{\"target\":3,\"boat\":{\"x\":1}},\"tick\":5}") ?? std.json.Value.Null
+    assert without(v, "game.target").encode() == "{\"game\":{\"boat\":{\"x\":1}},\"tick\":5}"
+    assert without(v, "game.boat.x").encode() == "{\"game\":{\"target\":3,\"boat\":{}},\"tick\":5}"
+    assert without(v, "game.nothing.here").encode() == v.encode() && without(v, "tick.x").encode() == v.encode()
+}

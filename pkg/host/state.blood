@@ -75,6 +75,19 @@ pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<st
 }
 
 /// The part of a value at a path such as `game.orbit.yaw` or `draws[0].mesh`. Null when there is nothing there.
+/// `v` without the value at a dot path of object keys (`game.target`). A path that is not there changes nothing.
+pub fn without(v: std.json.Value, path: str) -> std.json.Value {
+    if !v.is_object() || path.is_empty() { return v.clone() }
+    let split: Option<std.text.Pair> = try std.text.split_once(path, ".")
+    let (head, rest) = if split is .Some(p) { (p.before.clone(), p.after.clone()) } else { (path.clone(), "") }
+    let std.json.Value.Object { keys, values } = v else { return v.clone() }
+    let o = std.json.object()
+    for k in 0..keys.len() {
+        if keys.get(k) != head { o.push(keys.get(k).clone(), values.get(k).clone()) } else if !rest.is_empty() { o.push(keys.get(k).clone(), without(values.get(k), rest)) }
+    }
+    o.finish()
+}
+
 pub fn at_path(v: std.json.Value, path: str) -> std.json.Value {
     let here = v.clone()
     for part in path.split(".") {
