@@ -29,18 +29,28 @@ pub struct Shot {
 
 /// Draws a frame on an off-screen target and reads it back. `meshes` and `textures` are those the frame's draws name.
 pub fn shoot(meshes: [pulse.Mesh], textures: [pulse.Texture], frame: pulse.Frame, width: u32, height: u32, validation: bool = false) -> Shot needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } {
+    let shots = shoot_all(meshes, textures, [frame.clone()], width, height, validation)?
+    shots[0].clone()
+}
+
+/// Draws several frames with one GPU and one upload of the meshes and textures, and reads each back.
+pub fn shoot_all(meshes: [pulse.Mesh], textures: [pulse.Texture], frames: [pulse.Frame], width: u32, height: u32, validation: bool = false) -> Vec<Shot> needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } {
     let gpu = pulse.gpu.Gpu.open(pulse.gpu.Options { validation })?
     defer gpu.close()
     let target = gpu.create_target(width, height)
     let renderer = pulse.render.Renderer.new(target.format)
     renderer.upload(gpu, meshes, textures)?
-    renderer.prepare(gpu, frame)?
-    let pass = gpu.begin(target, pulse.render.clear_of(frame))
-    renderer.record(mut pass)
-    let draws = pass.draws
-    pass.submit(gpu)
-    let pixels = gpu.read_pixels(target)?
-    Shot { width, height, pixels, draws, adapter: gpu.report() }
+    let shots: Vec<Shot> = []
+    for frame in frames {
+        renderer.prepare(gpu, frame)?
+        let pass = gpu.begin(target, pulse.render.clear_of(frame))
+        renderer.record(mut pass)
+        let draws = pass.draws
+        pass.submit(gpu)
+        let pixels = gpu.read_pixels(target)?
+        shots.push(Shot { width, height, pixels, draws, adapter: gpu.report() })
+    }
+    shots
 }
 
 /// Width over height.

@@ -442,6 +442,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         }
         "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
         "record" => s.record_to(p.text("out") ?? ""),
+        "pick" => s.pick(p.integer("x") ?? 0, p.integer("y") ?? 0),
         "edit" => {
             let changes = field(p.args, "changes")
             let list = if changes.is_null() {
@@ -652,7 +653,7 @@ priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str) -
     o.push("width", u(s.o.width.to_u64()))
     o.push("height", u(s.o.height.to_u64()))
     o.push("draws", u(shot.draws.to_u64()))
-    o.push("visible", visible(meshes, s.stage.sim.app.frame(s.aspect()), s.o.width, s.o.height))
+    o.push("visible", visible(meshes, s.stage.sim.app.frame(s.aspect()), s.o.width, s.o.height, s.stage.sim.app.entities(), s.generation))
     s.remember(state)
     Outcome { result: o.finish(), evidence: [out.clone()] }
 }

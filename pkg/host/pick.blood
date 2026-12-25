@@ -1,0 +1,64 @@
+/// Pixel picking: which draws make a pixel what it is, found with the real renderer by drawing the frame again without
+/// each draw that can cover it.
+namespace pulse.host
+
+fn Session.pick<A: std.Clone + pulse.App>(mut s: Session<A>, x: u64, y: u64) -> Outcome needs { Machine, std.sys.Fs } {
+    let w = s.o.width
+    let h = s.o.height
+    if x >= w.to_u64() || y >= h.to_u64() { return refused("invalid", "($x, $y) is outside the $w x $h picture; x and y count pixels from the top left") }
+    let px = x.to_u32()
+    let py = y.to_u32()
+    let meshes = s.stage.sim.app.meshes()
+    let frame = s.stage.sim.app.frame(s.aspect())
+    let frames: Vec<pulse.Frame> = [frame.clone()]
+    let tried: Vec<u64> = []
+    for i in 0..frame.draws.len() {
+        if !area_of(meshes, frame.draws[i], frame.camera, w, h).covers(px, py) { continue }
+        let without = frame.clone()
+        without.draws = []
+        for k in 0..frame.draws.len() { if k != i { without.draws.push(frame.draws[k].clone()) } }
+        frames.push(without)
+        tried.push(i)
+    }
+    let shots = try { shoot_all(meshes, s.stage.sim.app.textures(), frames, w, h)? } catch { pulse.gpu.Error { message, .. } => return refused("unavailable", "cannot draw: $message", "pulse doctor") }
+    let seen = shots[0].at(px, py)
+    let rows = s.stage.sim.app.entities()
+    // The opaque draw in front comes first; draws that blend over it follow in the order they are drawn.
+    let front: Vec<std.json.Value> = []
+    let over: Vec<std.json.Value> = []
+    for k in 0..tried.len() {
+        let other = shots[k + 1].at(px, py)
+        if other[0] == seen[0] && other[1] == seen[1] && other[2] == seen[2] && other[3] == seen[3] { continue }
+        let d = frame.draws[tried[k]]
+        let o = std.json.object()
+        o.push("draw", u(tried[k]))
+        if entity_of(d, rows, s.generation) is .Some((r, n)) {
+            o.push("entity", text_of(r))
+            o.push("entity_name", text_of(n))
+        }
+        if d.mesh is .Some(id) {
+            o.push("mesh", u(id.index.to_u64()))
+            if id.index.to_u64() < meshes.len() { o.push("mesh_name", text_of(meshes[id.index.to_u64()].name)) }
+        }
+        if d.instances is .Some(inst) { o.push("instances", u(inst.count.to_u64())) }
+        let m = d.material
+        o.push("shader", text_of(m.shader))
+        o.push("texture", if m.texture is .Some(t) { u(t.index.to_u64()) } else { std.json.Value.Null })
+        o.push("base_color", pulse.list_of([std.json.Value.from_f64(m.base_color.x.to_f64()), std.json.Value.from_f64(m.base_color.y.to_f64()), std.json.Value.from_f64(m.base_color.z.to_f64()), std.json.Value.from_f64(m.base_color.w.to_f64())]))
+        o.push("blend", text_of(match m.blend { .Opaque => "opaque", .Alpha => "alpha", .Additive => "additive" }))
+        o.push("depth", std.json.Value.Bool { value: m.depth })
+        if m.blend is .Opaque { front.push(o.finish()) } else { over.push(o.finish()) }
+    }
+    for o in over { front.push(o.clone()) }
+    let o = std.json.object()
+    o.push("x", u(x))
+    o.push("y", u(y))
+    o.push("tick", u(s.stage.sim.tick))
+    o.push("revision", u(s.revision))
+    o.push("digest", text_of(digest(s.state())))
+    o.push("pixel", pulse.list_of([u(seen[0].to_u64()), u(seen[1].to_u64()), u(seen[2].to_u64()), u(seen[3].to_u64())]))
+    o.push("tried", u(tried.len()))
+    o.push("background", std.json.Value.Bool { value: front.is_empty() })
+    o.push("hits", pulse.list_of(move front))
+    done(o.finish())
+}

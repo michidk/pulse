@@ -277,8 +277,17 @@ pub fn commands() -> Vec<CommandSpec> {
                 ArgSpec { name: "preset", kind: .Integer, help: "without --session: a number key for the first tick", min: .Some(1.0), max: .Some(9.0) },
                 flag("validation", "turn on bgpu's checks and the Vulkan validation layers"),
             ],
-            result: "out, tick, draws, digest and visible (each drawn mesh with its projected bounds) for a session", errors: ["failed", "invalid", "unavailable"],
+            result: "out, tick, draws, digest and visible (each drawn mesh with its projected bounds and the entity it shows) for a session", errors: ["failed", "invalid", "unavailable"],
             effects: "writes the PNG", example: "pulse capture --session orbit --out artifacts/cube-60.png --json", runs: .Either,
+        },
+        CommandSpec {
+            name: "pick", topic: "evidence", purpose: "Say what makes one pixel of a session's frame: the frame is drawn again with the real renderer without each draw that can cover it, and the draws whose absence changes the pixel are given with their entity, mesh, shader and material. The opaque draw in front comes first.",
+            args: [
+                ArgSpec { name: "x", kind: .Integer, help: "pixels from the left", positional: true, required: true, min: .Some(0.0), unit: "pixels" },
+                ArgSpec { name: "y", kind: .Integer, help: "pixels from the top", positional: true, required: true, min: .Some(0.0), unit: "pixels" },
+            ],
+            result: "x, y, tick, digest, pixel (red, green, blue, alpha), background (no draw makes it), tried and hits (draw, entity, entity_name, mesh, mesh_name, shader, texture, base_color, blend, depth)",
+            errors: ["invalid", "unavailable"], example: "pulse pick 400 300 --session orbit --json", runs: .Session,
         },
         CommandSpec {
             name: "edit", topic: "state", purpose: "Set values in the running game through its own edits (`pulse describe edits`): all of them or none. --preview shows what would change and keeps nothing; --expect-revision refuses if the world changed since. A replay makes the edit again.",

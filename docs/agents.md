@@ -106,6 +106,16 @@ format to migrate from yet), an action the game no longer has or whose version c
 arguments that no longer fit (`invalid`). `restore` is a replay of the session's own recording; if it fails, the game
 does not play the same way twice, and the difference says where.
 
+## Pictures and pixels
+
+`pulse capture --session S --out FILE` draws the session's frame with the real renderer and writes it as a PNG. Its
+`visible` list gives each draw that can be seen: its mesh, shader, projected bounds as [left, top, right, bottom]
+pixels, and the entity it shows (`entity`, `entity_name`) when the game sets `pulse.Draw.entity`. `pulse pick X Y
+--session S` says what makes one pixel: the frame is drawn again without each draw whose bounds cover the pixel, and
+every draw whose absence changes it is a hit, with its entity, mesh, shader, texture, base color and blend. The opaque
+draw in front comes first; draws that blend over it follow. A pixel no draw makes is `background`. A picture that is
+wrong while the state is right is found this way: pick the wrong pixel, then inspect the entity it names.
+
 ## Edits
 
 A game can offer edits: changes made to it directly, not by playing (`pulse.App.edits` lists them like actions, and
@@ -190,5 +200,5 @@ workspace.
 
 `pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
 sessions, physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in
-a window, a UI tree for the examples, pixel picking, profiling, and a game's state beyond
+a window, a UI tree for the examples, a scenario runner, profiling, and a game's state beyond
 what it reports.

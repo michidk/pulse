@@ -246,55 +246,87 @@ pub fn coverage<A: std.Clone + pulse.App>(stage: pulse.physics.Stage<A>) -> std.
     pulse.list_of(move parts)
 }
 
+/// Where a draw lands in a picture, in pixels from the top left. A draw without a mesh may land anywhere (`whole`); a
+/// box with a corner behind the camera is `partial`, and its bounds then cover only the corners in front.
+struct Area {
+    seen: bool = false
+    whole: bool = false
+    partial: bool = false
+    left: f32 = 1.0e30
+    top: f32 = 1.0e30
+    right: f32 = -1.0e30
+    bottom: f32 = -1.0e30
+}
+
+fn area_of(meshes: [pulse.Mesh], d: pulse.Draw, camera: pulse.Camera, width: u32, height: u32) -> Area {
+    if d.instances.is_some() || d.mesh.is_none() { return Area { seen: true, whole: true } }
+    let .Some(id) = d.mesh else { return Area {} }
+    let index = id.index.to_u64()
+    if index >= meshes.len() || meshes[index].vertices.is_empty() { return Area {} }
+    let lo = math.Vec3.splat(1.0e30)
+    let hi = math.Vec3.splat(-1.0e30)
+    for v in meshes[index].vertices {
+        lo = lo.min(v.position)
+        hi = hi.max(v.position)
+    }
+    let a = Area {}
+    for x in [lo.x, hi.x] { for y in [lo.y, hi.y] { for z in [lo.z, hi.z] {
+        let p = d.transform.transform_point3(math.Vec3.new(x, y, z))
+        if camera.project(p, width, height) is .Some(s) {
+            a.seen = true
+            a.left = std.num.min(a.left, s.x)
+            a.top = std.num.min(a.top, s.y)
+            a.right = std.num.max(a.right, s.x)
+            a.bottom = std.num.max(a.bottom, s.y)
+        } else { a.partial = true }
+    } } }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    if a.right < 0.0 || a.bottom < 0.0 || a.left > w || a.top > h { a.seen = false }
+    a
+}
+
+/// Whether a draw can cover the pixel at `x`, `y`: it is inside its bounds, or its bounds are not known.
+fn Area.covers(a: Area, x: u32, y: u32) -> bool {
+    if a.whole || (a.partial && a.seen) { return true }
+    let px = x.to_f32() + 0.5
+    let py = y.to_f32() + 0.5
+    a.seen && px >= a.left - 1.0 && px <= a.right + 1.0 && py >= a.top - 1.0 && py <= a.bottom + 1.0
+}
+
+/// The reference and name of the entity a draw shows.
+fn entity_of(d: pulse.Draw, rows: [pulse.EntityRow], world_generation: u64) -> Option<(str, str)> {
+    let .Some(index) = d.entity else { return .None }
+    for row in rows { if row.index == index { return .Some((entity_ref(world_generation, row), row.name.clone())) } }
+    .None
+}
+
 /// Each mesh draw that can be seen, with where its bounding box lands in a `width` x `height` picture, as
-/// [left, top, right, bottom] pixels. A draw without a mesh has no bounds the engine knows.
-pub fn visible(meshes: [pulse.Mesh], frame: pulse.Frame, width: u32, height: u32) -> std.json.Value {
+/// [left, top, right, bottom] pixels, and the entity it shows. A draw without a mesh has no bounds the engine knows.
+pub fn visible(meshes: [pulse.Mesh], frame: pulse.Frame, width: u32, height: u32, rows: [pulse.EntityRow], world_generation: u64) -> std.json.Value {
     let out: Vec<std.json.Value> = []
     for i in 0..frame.draws.len() {
         let d = frame.draws[i]
+        let a = area_of(meshes, d, frame.camera, width, height)
+        if !a.seen { continue }
         let o = std.json.object()
         o.push("draw", std.json.Value.from_u64(i))
         o.push("shader", text_value(d.material.shader))
-        if d.instances is .Some(inst) {
-            o.push("instances", std.json.Value.from_u64(inst.count.to_u64()))
+        if entity_of(d, rows, world_generation) is .Some((r, n)) {
+            o.push("entity", text_value(r))
+            o.push("entity_name", text_value(n))
+        }
+        if d.instances is .Some(inst) { o.push("instances", std.json.Value.from_u64(inst.count.to_u64())) }
+        if a.whole {
             o.push("bounds", std.json.Value.Null)
             out.push(o.finish())
             continue
         }
-        let .Some(id) = d.mesh else {
-            o.push("bounds", std.json.Value.Null)
-            out.push(o.finish())
-            continue
-        }
+        let .Some(id) = d.mesh else { continue }
         let index = id.index.to_u64()
-        if index >= meshes.len() || meshes[index].vertices.is_empty() { continue }
-        let lo = math.Vec3.splat(1.0e30)
-        let hi = math.Vec3.splat(-1.0e30)
-        for v in meshes[index].vertices {
-            lo = lo.min(v.position)
-            hi = hi.max(v.position)
-        }
-        let left: f32 = 1.0e30
-        let top: f32 = 1.0e30
-        let right: f32 = -1.0e30
-        let bottom: f32 = -1.0e30
-        let seen = false
-        for x in [lo.x, hi.x] { for y in [lo.y, hi.y] { for z in [lo.z, hi.z] {
-            let p = d.transform.transform_point3(math.Vec3.new(x, y, z))
-            if frame.camera.project(p, width, height) is .Some(s) {
-                seen = true
-                left = std.num.min(left, s.x)
-                top = std.num.min(top, s.y)
-                right = std.num.max(right, s.x)
-                bottom = std.num.max(bottom, s.y)
-            }
-        } } }
-        let w = width.to_f32()
-        let h = height.to_f32()
-        if !seen || right < 0.0 || bottom < 0.0 || left > w || top > h { continue }
         o.push("mesh", std.json.Value.from_u64(index))
         o.push("mesh_name", text_value(meshes[index].name))
-        o.push("bounds", pulse.list_of([num(std.num.max(left, 0.0).to_f64()), num(std.num.max(top, 0.0).to_f64()), num(std.num.min(right, w).to_f64()), num(std.num.min(bottom, h).to_f64())]))
+        o.push("bounds", pulse.list_of([num(std.num.max(a.left, 0.0).to_f64()), num(std.num.max(a.top, 0.0).to_f64()), num(std.num.min(a.right, width.to_f32()).to_f64()), num(std.num.min(a.bottom, height.to_f32()).to_f64())]))
         out.push(o.finish())
     }
     pulse.list_of(move out)
