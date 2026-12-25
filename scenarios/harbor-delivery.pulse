@@ -1,0 +1,16 @@
+# The boat loads a crate at the home pier, sails east, docks and delivers it, and never runs aground.
+game harbor
+project ../consumers/harbor
+seed 17
+ticks 400
+
+at 2 cargo.load
+at 3 sail.trim {"amount": 1}
+at 311 sail.trim {"amount": 0}
+at 360 cargo.unload
+
+always state.game.boat.speed <= 4.5
+forbid boat.aground
+order boat.docked cargo.loaded boat.docked cargo.delivered
+goal state.game.docked == "east" by 350
+goal state.game.delivered == 1 by 400

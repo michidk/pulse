@@ -443,6 +443,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
         "record" => s.record_to(p.text("out") ?? ""),
         "pick" => s.pick(p.integer("x") ?? 0, p.integer("y") ?? 0),
+        "test" => s.test(field(p.args, "scenario"), p.text("file") ?? "", p.text("out") ?? ""),
         "edit" => {
             let changes = field(p.args, "changes")
             let list = if changes.is_null() {
@@ -471,7 +472,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
     }
 }
 
-priv fn Session.queue_action<A: std.Clone + pulse.App>(mut s: Session<A>, name: str, given: std.json.Value) -> Outcome {
+fn Session.queue_action<A: std.Clone + pulse.App>(mut s: Session<A>, name: str, given: std.json.Value) -> Outcome {
     let found: Option<pulse.ActionSpec> = .None
     let names: Vec<str> = []
     for spec in pulse.App.actions<A>() {
@@ -698,9 +699,8 @@ priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json
     Outcome { result: o.finish(), evidence }
 }
 
-priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.json.Value) -> Outcome needs { pulse.physics.Engine } {
-    let path = field(op, "path").as_str() ?? ""
-    if path.is_empty() { return refused("invalid", "an assert needs a path, such as tick or state.game.orbit.yaw") }
+/// What a batch's `assert` and a scenario's conditions read: `{tick, revision, world_generation, digest, paused, state}`.
+fn Session.observed<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } {
     let state = s.state()
     let whole = std.json.object()
     whole.push("tick", u(s.stage.sim.tick))
@@ -709,18 +709,19 @@ priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.j
     whole.push("digest", text_of(digest(state)))
     whole.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
     whole.push("state", state)
-    let actual = at_path(whole.finish(), path)
+    whole.finish()
+}
+
+priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.json.Value) -> Outcome needs { pulse.physics.Engine } {
+    let path = field(op, "path").as_str() ?? ""
+    if path.is_empty() { return refused("invalid", "an assert needs a path, such as tick or state.game.orbit.yaw") }
+    let actual = at_path(s.observed(), path)
     let held = true
     let wanted = ""
     for (k, v) in [("equals", field(op, "equals")), ("not_equals", field(op, "not_equals")), ("above", field(op, "above")), ("below", field(op, "below"))] {
         if v.is_null() && op.get_view(k).is_none() { continue }
         wanted = "$k ${v.encode()}"
-        held = match k {
-            "equals" => canonical(actual).encode() == canonical(v).encode(),
-            "not_equals" => canonical(actual).encode() != canonical(v).encode(),
-            "above" => (actual.as_f64() ?? -1.0e308) > (v.as_f64() ?? 1.0e308),
-            _ => (actual.as_f64() ?? 1.0e308) < (v.as_f64() ?? -1.0e308),
-        }
+        held = compare(actual, k, v)
     }
     if wanted.is_empty() { return refused("invalid", "an assert needs one of equals, not_equals, above, below") }
     let o = std.json.object()

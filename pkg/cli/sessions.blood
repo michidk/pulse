@@ -192,6 +192,13 @@ priv fn prepare(p: pulse.host.Parsed, stream: bool = false, session: Option<str>
             args.push("changes", changes)
             continue
         }
+        if op == "test" && k == "file" {
+            let (file, sc) = try { read_scenario(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, message, "", .Some(name)) } }
+            args.push("file", std.json.Value.Str { value: file.clone() })
+            args.push("scenario", sc)
+            if p.text("out").is_none() { args.push("out", std.json.Value.Str { value: scenario_out(file) }) }
+            continue
+        }
         if op == "replay" && k == "file" {
             args.push(k, std.json.Value.Str { value: absolute(v.as_str() ?? "") })
             continue
@@ -448,6 +455,51 @@ priv fn renamed(reply: str, command: str) -> str {
     let std.json.Value.Object { keys, values } = v else { return reply.clone() }
     for i in 0..keys.len() { o.push(keys.get(i).clone(), if keys.get(i) == "command" { std.json.Value.Str { value: command.clone() } } else { values.get(i).clone() }) }
     o.finish().encode()
+}
+
+/// Reads and parses a scenario file: its path as given, for messages, and the scenario, with its project made absolute from the
+/// file's directory.
+priv fn read_scenario(path: str) -> (str, std.json.Value) needs { std.sys.Fs } fails { pulse.host.Invalid } {
+    let file = absolute(path)
+    let read: Option<str> = try std.sys.Fs.read_text(file)
+    let .Some(text) = read else { fail pulse.host.Invalid { message: "cannot read $file" } }
+    let sc = pulse.host.parse_scenario(text, path)?
+    let project = pulse.host.field(sc, "project").as_str() ?? ""
+    if project.is_empty() || std.path.is_abs(project) { return (path.clone(), sc) }
+    let o = std.json.object()
+    let std.json.Value.Object { keys, values } = sc else { return (path.clone(), sc) }
+    let dir = std.path.parent(file) ?? "."
+    for i in 0..keys.len() { o.push(keys.get(i).clone(), if keys.get(i) == "project" { std.json.Value.Str { value: std.path.join(dir, project) } } else { values.get(i).clone() }) }
+    (path.clone(), o.finish())
+}
+
+/// Where a failing scenario's recording goes by default: build/scenarios/NAME.recording.json, its directory made.
+priv fn scenario_out(file: str) -> str needs { std.sys.Fs } {
+    let base = std.path.file_name(file) ?? "scenario"
+    let stem = if base.ends_with(".pulse") { base[0..base.len() - 6].clone() } else { base }
+    let dir = absolute("build/scenarios")
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    "$dir/$stem.recording.json"
+}
+
+/// `pulse test FILE` without --session: starts a recording session of the scenario's game, runs the scenario there,
+/// and stops it unless --keep names it.
+pub fn test_local(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let json = p.flag("json")
+    let (file, sc) = try { read_scenario(p.text("file") ?? "")? } catch { pulse.host.Invalid { message } => return finish(local_reply("test", "invalid", std.json.Value.Null, message), json) }
+    let keep = p.text("keep")
+    let name = keep ?? "test-${std.text.to_hex(std.sys.Random.bytes(4) ?? [])}"
+    let project = pulse.host.field(sc, "project").as_str() ?? ""
+    let h = Hosted { game: pulse.host.field(sc, "game").as_str() ?? "", name: name.clone(), paused: true, record: true, seed: pulse.host.field(sc, "seed").as_u64(), width: 800, height: 600, project: if project.is_empty() { .None } else { .Some(project) } }
+    let started = start_host(h)
+    if pulse.host.field(std.json.Value.parse(started) ?? std.json.Value.Null, "status").as_str() != .Some("ok") { return finish(renamed(started, "test"), json) }
+    let args = std.json.object()
+    args.push("file", std.json.Value.Str { value: file.clone() })
+    args.push("scenario", sc)
+    args.push("out", std.json.Value.Str { value: match p.text("out") { .Some(o) => absolute(o), .None => scenario_out(file) } })
+    let reply = as_developer(name, "test", args.finish())
+    if keep.is_none() { let _ = as_developer(name, "session stop", std.json.object().finish()) }
+    finish(reply, json)
 }
 
 /// `pulse replay FILE` without --session: starts a session of the recording's game, replays the file in it, and stops

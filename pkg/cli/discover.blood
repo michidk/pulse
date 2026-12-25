@@ -12,11 +12,10 @@ priv fn strings(xs: [str]) -> std.json.Value {
 priv fn encoded<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.json.encode(x)) ?? std.json.Value.Null }
 
 /// What pulse does not do yet. `describe` says so rather than leaving an agent to find out.
-pub const UNSUPPORTED: [str; 6] = [
+pub const UNSUPPORTED: [str; 5] = [
     "visible sessions: a session draws only when asked to capture (session start --visible is refused)",
     "physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in a window: use controls (pulse press) and actions",
     "a UI tree for the examples: none of them has a UI (pulse inspect ui works for a game that reports one through pulse.App.ui)",
-    "a scenario test runner: a batch of steps, inputs and asserts checks one path instead",
     "profiling with instrumentation on and off",
     "a game's state beyond what it reports through pulse.App.state: coverage says which parts are opaque",
 ]

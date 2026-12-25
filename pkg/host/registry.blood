@@ -175,6 +175,18 @@ pub fn commands() -> Vec<CommandSpec> {
             effects: "starts the world of the session again and plays the recording", example: "pulse replay artifacts/orbit.recording.json --json", runs: .Either,
         },
         CommandSpec {
+            name: "test", topic: "session", purpose: "Run a scenario file: actions at ticks, and conditions that must hold after every tick, events that must not happen or must happen in order, and goals with deadlines (the format is in docs/agents.md). It stops at the first failure, says its kind and line, and writes a recording with a command that plays it again to that tick. Without --session, in a new session of the scenario's game.",
+            args: [
+                ArgSpec { name: "file", help: "a scenario, such as scenarios/harbor-delivery.pulse", positional: true, required: true },
+                text("out", "the recording to write on a failure; build/scenarios/NAME.recording.json when left out"),
+                text("keep", "without --session: keep the new session under this name, at the failing tick (it is stopped otherwise)"),
+                ArgSpec { name: "scenario", kind: .Json, help: "the scenario itself; the pulse command reads it from FILE" },
+            ],
+            result: "passed, ticks, digest, goals (line, goal, met_at), failure (kind: setup, invariant, forbidden_event, event_order or deadline; line, tick, message, actual), recording, repro and rerun",
+            errors: ["failed", "invalid", "conflict", "unavailable"], role: .Developer,
+            effects: "starts the world of the session again; writes a recording on a failure", example: "pulse test scenarios/harbor-delivery.pulse --json", runs: .Either,
+        },
+        CommandSpec {
             name: "input", topic: "input", purpose: "Queue an action of the game for the next tick: see `pulse describe actions`.",
             args: [
                 ArgSpec { name: "action", help: "the action's name, such as camera.orbit", positional: true, required: true },

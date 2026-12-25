@@ -1,0 +1,288 @@
+/// Scenario tests: a text file of inputs at ticks and what must hold, run tick by tick in one session.
+///
+/// ```text
+/// # The boat leaves home, sails east and delivers its cargo without running aground.
+/// game harbor
+/// project ..                                  # a game's pulse-game.json, from the scenario's directory
+/// seed 17
+/// ticks 900                                   # how long it runs; the last deadline when left out
+/// at 1 sail.cast {}                           # an action applied at that tick, with its arguments
+/// always state.game.boat.speed <= 6           # holds after every tick
+/// forbid boat.aground                         # never happens
+/// order cargo.loaded boat.docked              # each happens, first in this order
+/// goal state.game.delivered >= 3 by 900       # holds at some tick no later than this
+/// ```
+///
+/// Paths are those of a batch's `assert`: `tick`, `revision`, `digest` and `state...` as `pulse inspect state` gives it.
+/// Comparisons are `==`, `!=`, `<`, `<=`, `>` and `>=`; values are JSON.
+namespace pulse.host
+
+/// The keywords a scenario line starts with.
+pub const SCENARIO_LINES: str = "game, project, seed, ticks, at, always, goal, forbid and order"
+
+priv fn line_error(file: str, n: u64, message: str) -> Invalid { Invalid { message: "$file:$n: $message" } }
+
+/// The first word of `text` and the rest, trimmed.
+priv fn first_word(text: str) -> (str, str) {
+    let t = text.trim()
+    let pair: Option<std.text.Pair> = try t.split_once(" ")
+    match pair {
+        .Some(p) => (p.before.clone(), p.after.trim()),
+        .None => (t.clone(), ""),
+    }
+}
+
+priv fn tick_of(file: str, n: u64, text: str) -> u64 fails { Invalid } {
+    let parsed: Option<u64> = try std.text.parse_u64(text)
+    parsed ?? (fail line_error(file, n, "'$text' is not a tick"))
+}
+
+/// `PATH OP VALUE` as {line, path, op, value}.
+priv fn condition(file: str, n: u64, text: str) -> std.json.Value fails { Invalid } {
+    let (path, rest) = first_word(text)
+    let (op, value) = first_word(rest)
+    if path.is_empty() || value.is_empty() { fail line_error(file, n, "a condition is PATH OP VALUE, such as state.game.delivered >= 3") }
+    if op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=" { fail line_error(file, n, "'$op' is not a comparison: ==, !=, <, <=, > or >=") }
+    let parsed = try std.json.Value.parse(value)
+    let .Ok(v) = parsed else { fail line_error(file, n, "'$value' is not a JSON value; text goes in double quotes") }
+    let o = std.json.object()
+    o.push("line", u(n))
+    o.push("path", text_of(path))
+    o.push("op", text_of(op))
+    o.push("value", v)
+    o.finish()
+}
+
+priv fn names_of(words: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for w in std.text.split_whitespace(words) { out.push(text_of(w)) }
+    out
+}
+
+/// Reads a scenario. `file` names it in messages. The result is what `pulse test` sends to the session.
+pub fn parse_scenario(text: str, file: str) -> std.json.Value fails { Invalid } {
+    let game = ""
+    let project = ""
+    let seed: Option<u64> = .None
+    let ticks: Option<u64> = .None
+    let last: u64 = 0
+    let steps: Vec<std.json.Value> = []
+    let always: Vec<std.json.Value> = []
+    let goals: Vec<std.json.Value> = []
+    let forbid: Vec<std.json.Value> = []
+    let order: Vec<std.json.Value> = []
+    let n: u64 = 0
+    for raw in text.split("\n") {
+        n += 1
+        let hash: Option<std.text.Pair> = try raw.split_once("#")
+        let line = match hash { .Some(p) => p.before.trim(), .None => raw.trim() }
+        if line.is_empty() { continue }
+        let (key, rest) = first_word(line)
+        match key {
+            "game" => game = rest,
+            "project" => project = rest,
+            "seed" => seed = .Some(tick_of(file, n, rest)?),
+            "ticks" => ticks = .Some(tick_of(file, n, rest)?),
+            "at" => {
+                let (t, more) = first_word(rest)
+                let (action, args) = first_word(more)
+                let tick = tick_of(file, n, t)?
+                if tick == 0 { fail line_error(file, n, "actions apply from tick 1: the world is at tick 0 before the first step") }
+                if action.is_empty() { fail line_error(file, n, "at TICK ACTION [ARGS], such as at 1 sail.trim {\"amount\":0.5}") }
+                let given = if args.is_empty() { std.json.object().finish() } else {
+                    let parsed = try std.json.Value.parse(args)
+                    let .Ok(v) = parsed else { fail line_error(file, n, "the arguments of $action are not JSON: $args") }
+                    v
+                }
+                let o = std.json.object()
+                o.push("line", u(n))
+                o.push("tick", u(tick))
+                o.push("action", text_of(action))
+                o.push("args", given)
+                steps.push(o.finish())
+                last = std.num.max(last, tick)
+            }
+            "always" => always.push(condition(file, n, rest)?),
+            "goal" => {
+                let split: Option<std.text.Pair> = try rest.rsplit_once(" by ")
+                let (what, by): (str, Option<u64>) = match split {
+                    .Some(p) => (p.before.trim(), .Some(tick_of(file, n, p.after.trim())?)),
+                    .None => (rest.clone(), .None),
+                }
+                let c = condition(file, n, what)?
+                let o = std.json.object()
+                let std.json.Value.Object { keys, values } = c else { continue }
+                for i in 0..keys.len() { o.push(keys.get(i).clone(), values.get(i).clone()) }
+                o.push("by", if by is .Some(t) { u(t) } else { std.json.Value.Null })
+                if by is .Some(t) { last = std.num.max(last, t) }
+                goals.push(o.finish())
+            }
+            "forbid" | "order" => {
+                let names = names_of(rest)
+                if names.is_empty() { fail line_error(file, n, "$key needs the names of events") }
+                for e in names {
+                    let o = std.json.object()
+                    o.push("line", u(n))
+                    o.push("event", e)
+                    if key == "forbid" { forbid.push(o.finish()) } else { order.push(o.finish()) }
+                }
+            }
+            _ => fail line_error(file, n, "'$key' does not start a scenario line; one starts with $SCENARIO_LINES"),
+        }
+    }
+    if game.is_empty() { fail Invalid { message: "$file: a scenario names its game: game NAME" } }
+    let run = ticks ?? std.num.max(last, 1)
+    if run < last { fail Invalid { message: "$file: ticks $run ends before tick $last, where an action or a deadline is" } }
+    let o = std.json.object()
+    o.push("game", text_of(game))
+    o.push("project", text_of(project))
+    o.push("seed", if seed is .Some(v) { u(v) } else { std.json.Value.Null })
+    o.push("ticks", u(run))
+    o.push("steps", pulse.list_of(move steps))
+    o.push("always", pulse.list_of(move always))
+    o.push("goals", pulse.list_of(move goals))
+    o.push("forbid", pulse.list_of(move forbid))
+    o.push("order", pulse.list_of(move order))
+    o.finish()
+}
+
+/// Whether `actual OP wanted` holds, for the comparisons of a scenario and the names a batch's `assert` uses.
+fn compare(actual: std.json.Value, op: str, wanted: std.json.Value) -> bool {
+    match op {
+        "==" | "equals" => same(actual, wanted),
+        "!=" | "not_equals" => !same(actual, wanted),
+        ">" | "above" => (actual.as_f64() ?? -1.0e308) > (wanted.as_f64() ?? 1.0e308),
+        ">=" => (actual.as_f64() ?? -1.0e308) >= (wanted.as_f64() ?? 1.0e308),
+        "<" | "below" => (actual.as_f64() ?? 1.0e308) < (wanted.as_f64() ?? -1.0e308),
+        "<=" => (actual.as_f64() ?? 1.0e308) <= (wanted.as_f64() ?? -1.0e308),
+        _ => false,
+    }
+}
+
+/// Equal values: numbers by value (3 is 3.0), everything else by its canonical JSON.
+priv fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.as_f64() is .Some(x) && b.as_f64() is .Some(y) { return x == y }
+    canonical(a).encode() == canonical(b).encode()
+}
+
+priv fn said(c: std.json.Value) -> str { "${field(c, "path").as_str() ?? ""} ${field(c, "op").as_str() ?? ""} ${field(c, "value").encode()}" }
+
+/// Starts the world again and runs a parsed scenario to its end or its first failure, where the session stays. On a
+/// failure the recording is written to `out`, and `repro` plays it again up to the failing tick.
+fn Session.test<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+    let game = field(sc, "game").as_str() ?? ""
+    if game != s.o.game { return refused("conflict", "$file is a scenario of $game, and this session runs ${s.o.game}", "pulse test $file without --session starts a session of $game") }
+    if field(sc, "seed").as_u64() is .Some(seed) && s.o.seed != .Some(seed) { return refused("conflict", "$file needs seed $seed; this session was started with another", "pulse test $file without --session") }
+    s.restart("test")
+    let steps = field(sc, "steps")
+    let always = field(sc, "always")
+    let goals = field(sc, "goals")
+    let forbid = field(sc, "forbid")
+    let order = field(sc, "order")
+    let ticks = field(sc, "ticks").as_u64() ?? 1
+    let met: Vec<Option<u64>> = []
+    for _ in 0..goals.len() { met.push(.None) }
+    let seen = s.event_seq
+    let next: u64 = 0
+    let failure = std.json.Value.Null
+    let watch = always.len() > 0 || goals.len() > 0
+    for t in 1..ticks + 1 {
+        for i in 0..steps.len() {
+            let step = item(steps, i)
+            if field(step, "tick").as_u64() != .Some(t) { continue }
+            let action = field(step, "action").as_str() ?? ""
+            let queued = s.queue_action(action, field(step, "args"))
+            if queued.status != "ok" {
+                let line = field(step, "line").as_u64() ?? 0
+                return Outcome { status: queued.status.clone(), result: test_result(sc, file, t - 1, met, failed("setup", line, t, queued.message, std.json.Value.Null), s.state(), "", ""), message: "$file:$line: ${queued.message}", hint: queued.hint.clone() }
+            }
+        }
+        s.tick()
+        for e in s.events {
+            if e.seq <= seen { continue }
+            seen = e.seq
+            for i in 0..forbid.len() { if failure.is_null() && (field(item(forbid, i), "event").as_str() ?? "") == e.name { failure = failed("forbidden_event", field(item(forbid, i), "line").as_u64() ?? 0, t, "${e.name} happened at tick $t: ${e.data.encode()}", e.data) } }
+            for i in next..order.len() {
+                if (field(item(order, i), "event").as_str() ?? "") != e.name { continue }
+                if i == next { next += 1 } else if failure.is_null() {
+                    let want = field(item(order, next), "event").as_str() ?? ""
+                    failure = failed("event_order", field(item(order, i), "line").as_u64() ?? 0, t, "${e.name} happened at tick $t, before $want", e.data)
+                }
+                break
+            }
+        }
+        if failure.is_null() && watch {
+            let now = s.observed()
+            for i in 0..always.len() {
+                let c = item(always, i)
+                let actual = at_path(now, field(c, "path").as_str() ?? "")
+                if failure.is_null() && !compare(actual, field(c, "op").as_str() ?? "", field(c, "value")) {
+                    failure = failed("invariant", field(c, "line").as_u64() ?? 0, t, "${said(c)} does not hold at tick $t: it is ${actual.encode()}", actual)
+                }
+            }
+            for i in 0..goals.len() {
+                if met[i].is_some() { continue }
+                let c = item(goals, i)
+                let actual = at_path(now, field(c, "path").as_str() ?? "")
+                if compare(actual, field(c, "op").as_str() ?? "", field(c, "value")) { met[i] = .Some(t); continue }
+                let by = field(c, "by").as_u64() ?? ticks
+                if failure.is_null() && t >= by { failure = failed("deadline", field(c, "line").as_u64() ?? 0, t, "${said(c)} did not hold by tick $by: it is ${actual.encode()}", actual) }
+            }
+        }
+        if !failure.is_null() { return s.test_failed(sc, file, t, met, failure, out) }
+    }
+    if next < order.len() {
+        let missing = item(order, next)
+        let event = field(missing, "event").as_str() ?? ""
+        let after = if next == 0 { "" } else { " after ${field(item(order, next - 1), "event").as_str() ?? ""}" }
+        return s.test_failed(sc, file, ticks, met, failed("event_order", field(missing, "line").as_u64() ?? 0, ticks, "$event did not happen$after by tick $ticks", std.json.Value.Null), out)
+    }
+    done(test_result(sc, file, ticks, met, std.json.Value.Null, s.state(), "", ""))
+}
+
+priv fn failed(kind: str, line: u64, tick: u64, message: str, actual: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("kind", text_of(kind))
+    o.push("line", if line == 0 { std.json.Value.Null } else { u(line) })
+    o.push("tick", u(tick))
+    o.push("message", text_of(message))
+    o.push("actual", actual)
+    o.finish()
+}
+
+priv fn Session.test_failed<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, tick: u64, met: [Option<u64>], failure: std.json.Value, out: str) -> Outcome needs { pulse.physics.Engine, std.sys.Fs } {
+    let recording = ""
+    let repro = ""
+    if !out.is_empty() && s.record_to(out).status == "ok" {
+        recording = out.clone()
+        repro = "pulse replay $out --until $tick --keep repro"
+    }
+    let line = field(failure, "line").as_u64()
+    let place = if line is .Some(n) { "$file:$n" } else { file.clone() }
+    let kind = field(failure, "kind").as_str() ?? ""
+    let message = field(failure, "message").as_str() ?? ""
+    Outcome { status: "failed", result: test_result(sc, file, tick, met, failure, s.state(), recording, repro), message: "$place: $kind: $message", hint: repro.clone(), evidence: if recording.is_empty() { [] } else { [recording.clone()] } }
+}
+
+priv fn test_result(sc: std.json.Value, file: str, tick: u64, met: [Option<u64>], failure: std.json.Value, state: std.json.Value, recording: str, repro: str) -> std.json.Value {
+    let goals: Vec<std.json.Value> = []
+    let all = field(sc, "goals")
+    for i in 0..all.len() {
+        let o = std.json.object()
+        o.push("line", field(item(all, i), "line"))
+        o.push("goal", text_of(said(item(all, i))))
+        o.push("met_at", if i < met.len() && met[i] is .Some(t) { u(t) } else { std.json.Value.Null })
+        goals.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("scenario", text_of(file))
+    o.push("passed", std.json.Value.Bool { value: failure.is_null() })
+    o.push("ticks", u(tick))
+    o.push("digest", text_of(digest(state)))
+    o.push("goals", pulse.list_of(move goals))
+    o.push("failure", failure)
+    o.push("recording", if recording.is_empty() { std.json.Value.Null } else { text_of(recording) })
+    o.push("repro", if repro.is_empty() { std.json.Value.Null } else { text_of(repro) })
+    o.push("rerun", text_of("pulse test $file"))
+    o.finish()
+}

@@ -26,7 +26,7 @@ function shown(text) {
 }
 
 afterAll(() => {
-  run("pulse session stop explore --json; pulse session stop play --json; pulse session stop extend --json");
+  run("for s in explore play extend dbg dbg-b probe delivered; do pulse session stop $s --json; done");
 });
 
 describe("the shipped skills", () => {
@@ -36,12 +36,14 @@ describe("the shipped skills", () => {
     expect(skills).toContain("pulse-explore");
     expect(skills).toContain("pulse-play");
     expect(skills).toContain("pulse-extend");
+    expect(skills).toContain("pulse-debug");
+    expect(skills).toContain("pulse-test");
     const r = run("pulse skills check --json");
     expect(JSON.parse(r.out).result.problems).toEqual([]);
     expect(r.code).toBe(0);
   });
 
-  for (const name of ["pulse-explore", "pulse-play", "pulse-extend"]) {
+  for (const name of ["pulse-explore", "pulse-play", "pulse-extend", "pulse-debug", "pulse-test"]) {
     test(`every command ${name} shows runs and succeeds`, () => {
       const dir = join(work, name);
       rmSync(dir, { recursive: true, force: true });
@@ -49,6 +51,7 @@ describe("the shipped skills", () => {
       mkdirSync(join(dir, "checks"), { recursive: true });
       // The skills name the harbor game by its place in the repository.
       symlinkSync(join(root, "consumers"), join(dir, "consumers"));
+      symlinkSync(join(root, "scenarios"), join(dir, "scenarios"));
       writeFileSync(join(dir, "checks/hold.txt"), "press Right\nstep 30 --role developer\nrelease Right\n");
       writeFileSync(join(dir, "checks/play.json"), JSON.stringify([{ op: "step" }, { op: "assert", path: "paused", equals: true }]));
       const text = readFileSync(join(root, "skills", name, "SKILL.md"), "utf8");

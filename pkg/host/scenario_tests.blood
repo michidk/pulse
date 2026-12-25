@@ -1,0 +1,45 @@
+namespace pulse.host
+
+priv fn parsed(text: str) -> std.json.Value {
+    try { parse_scenario(text, "s.pulse")? } catch { Invalid { message } => {
+        dbg(message)
+        std.json.Value.Null
+    } }
+}
+
+priv fn refusal(text: str) -> str {
+    try {
+        let _ = parse_scenario(text, "s.pulse")?
+        ""
+    } catch { Invalid { message } => message.clone() }
+}
+
+test "a scenario reads its lines, comments and defaults" {
+    let sc = parsed("# delivery\ngame harbor\nproject ..\nseed 17\nat 3 sail.trim {\"amount\": 0.5}   # trim\nat 5 sail.cast\nalways state.game.boat.speed <= 6\nforbid boat.aground cargo.lost\norder cargo.loaded boat.docked\ngoal state.game.delivered >= 3 by 400\ngoal tick == 10\n")
+    assert field(sc, "game").as_str() == .Some("harbor") && field(sc, "project").as_str() == .Some("..") && field(sc, "seed").as_u64() == .Some(17)
+    // The last deadline sets the length when there is no ticks line.
+    assert field(sc, "ticks").as_u64() == .Some(400)
+    let steps = field(sc, "steps")
+    assert steps.len() == 2 && field(item(steps, 0), "line").as_u64() == .Some(5) && field(item(steps, 0), "tick").as_u64() == .Some(3)
+    assert at_path(item(steps, 0), "args.amount").as_f64() == .Some(0.5) && field(item(steps, 1), "args").is_object()
+    assert field(sc, "forbid").len() == 2 && field(item(field(sc, "forbid"), 1), "event").as_str() == .Some("cargo.lost") && field(sc, "order").len() == 2
+    let goals = field(sc, "goals")
+    assert field(item(goals, 0), "by").as_u64() == .Some(400) && field(item(goals, 1), "by").is_null()
+    assert field(item(goals, 0), "op").as_str() == .Some(">=") && field(item(goals, 0), "value").as_u64() == .Some(3)
+}
+
+test "a scenario that cannot run says which line is wrong" {
+    assert refusal("at 1 cube.spin\n") == "s.pulse: a scenario names its game: game NAME"
+    assert refusal("game cube\nat 0 camera.orbit\n") == "s.pulse:2: actions apply from tick 1: the world is at tick 0 before the first step"
+    assert refusal("game cube\nalways tick =< 3\n") == "s.pulse:2: '=<' is not a comparison: ==, !=, <, <=, > or >="
+    assert refusal("game cube\ngoal state.x == abc\n") == "s.pulse:2: 'abc' is not a JSON value; text goes in double quotes"
+    assert refusal("game cube\nwait 3\n") == "s.pulse:2: 'wait' does not start a scenario line; one starts with $SCENARIO_LINES"
+    assert refusal("game cube\nticks 5\ngoal tick == 9 by 9\n") == "s.pulse: ticks 5 ends before tick 9, where an action or a deadline is"
+}
+
+test "comparisons read numbers as numbers and the rest exactly" {
+    let n = std.json.Value.from_u64(3)
+    assert compare(n, ">=", std.json.Value.from_f64(3.0)) && compare(n, "<", std.json.Value.from_u64(4)) && !compare(n, ">", n)
+    assert compare(std.json.Value.Str { value: "hold" }, "==", std.json.Value.Str { value: "hold" })
+    assert !compare(std.json.Value.Null, "<=", n) && compare(n, "equals", std.json.Value.from_f64(3.0))
+}

@@ -138,6 +138,45 @@ the reason names it (`unavailable`). `undo` takes back the last commit; it is re
 at its tick, so a replay, a restore and a fork make them again; a recording with an edit the game no longer has is
 refused (`unavailable`).
 
+## Scenario tests
+
+A scenario is a text file that says what to do at which tick and what must hold, one line each (`#` starts a comment).
+`pulse test FILE` starts a session of its game with `--record`, runs it tick by tick to its end or its first failure,
+and stops the session unless `--keep NAME` keeps it at that tick. With `--session S`, it starts that session's world
+again instead (the same game and seed, `conflict` otherwise).
+
+```text
+# The boat loads a crate at the home pier, sails east, docks and delivers it, and never runs aground.
+game harbor
+project ../consumers/harbor                  # a game with a manifest, from the scenario's directory
+seed 17
+ticks 400                                    # how long it runs; the last tick named below when left out
+at 2 cargo.load                              # an action applied at that tick, with its arguments as JSON
+at 3 sail.trim {"amount": 1}
+always state.game.boat.speed <= 4.5          # holds after every tick
+forbid boat.aground                          # never happens
+order boat.docked cargo.loaded boat.docked cargo.delivered   # each happens in its turn, none before it
+goal state.game.docked == "east" by 350      # holds at some tick no later than this
+```
+
+Paths are those of a batch's `assert`: `tick`, `revision`, `digest` and `state...` as `pulse inspect state` gives it.
+Comparisons are `==`, `!=`, `<`, `<=`, `>` and `>=`; numbers compare as numbers, and other values as JSON. The result
+gives the tick each goal was met at, or the `failure`: its `kind`, the `line` of the scenario, the `tick`, a message
+and the `actual` value. The kinds tell a game that fails from a test that cannot run:
+
+| Kind | Status | Exit | Meaning |
+|---|---|---|---|
+| `invariant` | `failed` | 1 | An `always` line did not hold after a tick. |
+| `forbidden_event` | `failed` | 1 | An event a `forbid` line names happened. |
+| `event_order` | `failed` | 1 | An event of an `order` line happened before its turn, or one did not happen by the end. |
+| `deadline` | `failed` | 1 | A `goal` did not hold by its tick. |
+| `setup` | `invalid`, `unavailable` | 2, 4 | An action of an `at` line does not exist, does not take its arguments, or cannot be taken at its tick. |
+
+A scenario that does not parse is `invalid` (exit 2) with its file and line. On a failure, the recording goes to
+`build/scenarios/NAME.recording.json` (or `--out`), and `repro` is the one command that plays it again up to the
+failing tick and keeps that session to inspect: `pulse replay build/scenarios/NAME.recording.json --until T --keep
+repro`. `rerun` runs the scenario itself again; it gives the same result every time.
+
 ## Results and exit codes
 
 Every result is one JSON object: `schema_version`, `request_id`, `status`, `command`, `role`, `session`, `game`,
@@ -200,5 +239,5 @@ workspace.
 
 `pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
 sessions, physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in
-a window, a UI tree for the examples, a scenario runner, profiling, and a game's state beyond
+a window, a UI tree for the examples, profiling, and a game's state beyond
 what it reports.
