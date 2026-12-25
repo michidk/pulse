@@ -10,9 +10,10 @@ on:
 permissions:
   contents: read
 
+# One deploy at a time; a newer one waits instead of cancelling the one that is running.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   BLOOD_VERSION: 0.0.19

@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# A pull request cancels its own outdated runs; every push to main runs to the end, so the badge never shows a
+# cancelled run.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 env:
