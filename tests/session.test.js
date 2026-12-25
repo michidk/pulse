@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -55,6 +56,7 @@ function walkthrough(session, withOrbit = true) {
 }
 
 beforeAll(() => {
+  if (!examplesBuilt) return;
   mkdirSync(out, { recursive: true });
 });
 
@@ -62,7 +64,7 @@ afterAll(() => {
   for (const s of started) Bun.spawnSync([pulseBin, "session", "stop", s, "--json"], { cwd: root });
 });
 
-describe("discovery", () => {
+describe.skipIf(!examplesBuilt)("discovery", () => {
   test("describe, games and help say what there is without a session", () => {
     const d = ok("describe").result;
     expect(d.commands.map((c) => c.name)).toContain("session start");
@@ -77,7 +79,7 @@ describe("discovery", () => {
   });
 });
 
-describe("the walkthrough on the cube", () => {
+describe.skipIf(!examplesBuilt)("the walkthrough on the cube", () => {
   let a, b, plain;
   beforeAll(() => {
     a = walkthrough(start("orbit"));
@@ -119,7 +121,7 @@ describe("the walkthrough on the cube", () => {
   });
 });
 
-describe("retries, refusals and cursors", () => {
+describe.skipIf(!examplesBuilt)("retries, refusals and cursors", () => {
   let s;
   beforeAll(() => {
     s = start("rules");
@@ -201,7 +203,7 @@ describe("retries, refusals and cursors", () => {
   });
 });
 
-describe("waits and batches", () => {
+describe.skipIf(!examplesBuilt)("waits and batches", () => {
   test("in a paused session, wait is a bounded advance: the cube's first whole turn comes at tick 419", () => {
     const s = start("wait");
     const w = ok("wait", "--event", "cube.turned", "--max-ticks", "600", "--session", s);
@@ -273,7 +275,7 @@ describe("waits and batches", () => {
   });
 });
 
-describe("simulation-only sessions", () => {
+describe.skipIf(!examplesBuilt)("simulation-only sessions", () => {
   test("run the same systems without a GPU, and refuse what would draw", () => {
     const sim = start("sim", "cube", "--simulation-only");
     const drawn = start("drawn");

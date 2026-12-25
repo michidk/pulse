@@ -1,9 +1,9 @@
 name: Windows and macOS
 
-# Builds pulse and each example on Windows (Direct3D 12) and macOS (Metal), a job for each because a binary takes
-# minutes to build, and runs each example's render checks with its own binary. The runners have no GPU: Windows draws
-# with WARP, Direct3D 12's software rasterizer, and macOS with the virtual Mac's paravirtual GPU. The pictures the
-# checks keep are uploaded, to look at.
+# Builds pulse and the harbor game on Windows (Direct3D 12) and macOS (Metal), and has pulse capture a frame of harbor
+# through its pulse-game.json, as a user's game would be run. The runners have no GPU: Windows draws with WARP,
+# Direct3D 12's software rasterizer, and macOS with the virtual Mac's paravirtual GPU. The picture is uploaded, to look
+# at.
 on:
   push:
     branches: [main]
@@ -26,8 +26,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15]
-        game: [pulse, triangle, cube, scene, particles, crates, blocks, inventory]
         include:
           - os: windows-2025
             exe: .exe
@@ -37,7 +35,7 @@ jobs:
             exe: ""
             lib: libpulse_physics.a
             blood_sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
-    name: ${{ matrix.os }} ${{ matrix.game }}
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -72,25 +70,21 @@ jobs:
         run: blood pkg fetch
 
       - name: Build pulse
-        if: matrix.game == 'pulse'
         run: blood build pulse.cli.main -o build/pulse${{ matrix.exe }} --release
 
       - name: Doctor
-        if: matrix.game == 'pulse'
         run: build/pulse${{ matrix.exe }} doctor --json
 
-      - name: Build the example
-        if: matrix.game != 'pulse'
-        run: blood build ${{ matrix.game }}.host.main -o build/examples/${{ matrix.game }}${{ matrix.exe }} --release
+      - name: Build harbor
+        run: blood build harbor.host.main -o consumers/harbor/build/harbor${{ matrix.exe }} --release
 
-      - name: Render checks
-        if: matrix.game != 'pulse'
-        run: build/examples/${{ matrix.game }}${{ matrix.exe }} verify ${{ matrix.game }} --out build/verify
+      - name: Capture harbor
+        run: build/pulse${{ matrix.exe }} capture harbor --project consumers/harbor --tick 30 --out build/verify/harbor.png --json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: verify-${{ matrix.os }}-${{ matrix.game }}
+          name: verify-${{ matrix.os }}
           path: build/verify
           if-no-files-found: ignore
           retention-days: 14

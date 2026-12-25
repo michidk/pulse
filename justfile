@@ -27,7 +27,7 @@ harbor: native
 example name: native
     {{bl}} blood build {{name}}.host.main -o build/examples/{{name}} --release
 
-# Build every example's binary, one after another (CI builds them side by side, a job each).
+# Build every example's binary, one after another. CI builds none: the examples are built for the web page only.
 examples: native
     for e in {{examples}}; do {{just_executable()}} --no-deps example $e || exit 1; done
 
@@ -67,10 +67,6 @@ run-headless example frames="30": build examples
 # Every example's acceptance checks, with a virtual display so that the window checks run too.
 verify *args: build examples
     st=0; for e in {{examples}}; do {{bl}} xvfb-run -a {{pulse}} verify $e {{args}} || st=1; done; exit $st
-
-# Run one example's render checks with its own binary, without pulse: `just verify-example cube --json`.
-verify-example name *args: (example name)
-    {{bl}} xvfb-run -a build/examples/{{name}} verify {{name}} {{args}}
 
 # Say what a GLB file holds once Pulse has read it: `just inspect assets/demo.glb --json`.
 inspect asset *args: build

@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -39,7 +40,7 @@ const visible = (s) => ok("capture", "--session", s, "--out", join(out, `${s}.pn
 const middle = (b) => [Math.round((b[0] + b[2]) / 2), Math.round((b[1] + b[3]) / 2)];
 const pick = (s, [x, y]) => ok("pick", String(x), String(y), "--session", s).result;
 
-describe("pick", () => {
+describe.skipIf(!examplesBuilt)("pick", () => {
   test("each crate in the picture names its entity, and the pixel in its middle is a draw that covers it", () => {
     const s = start("crates", "crates");
     ok("step", "150", "--session", s);

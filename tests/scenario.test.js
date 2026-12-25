@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -84,7 +85,7 @@ describe("pulse test", () => {
     expect(broken.json.error.message).toBe(`${file}:2: 'wait' does not start a scenario line; one starts with game, project, seed, ticks, at, always, goal, forbid and order`);
   });
 
-  test("in a running session, a scenario of another game is refused", () => {
+  test.skipIf(!examplesBuilt)("in a running session, a scenario of another game is refused", () => {
     const name = `cube-${process.pid}`;
     started.push(name);
     pulse("session", "start", "cube", "--name", name, "--headless", "--paused");
@@ -100,7 +101,7 @@ describe("pulse test", () => {
     expect(r.json.error.message).toContain("checks nothing");
   });
 
-  test("a scenario out of time is a timeout, and a game that dies during it is a crash", async () => {
+  test.skipIf(!examplesBuilt)("a scenario out of time is a timeout, and a game that dies during it is a crash", async () => {
     const file = join(dir, "long.pulse");
     writeFileSync(file, "game cube\nticks 1000000\nalways tick >= 0\n");
     const late = pulse("test", file, "--timeout-ms", "200");

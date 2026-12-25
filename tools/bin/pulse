@@ -9,8 +9,8 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 bin=${PULSE_BIN:-$repo/build/pulse}
 [ -x "$bin" ] || { echo "pulse: $bin is not built; run 'just build'" >&2; exit 4; }
 # pulse itself links little; the game binaries it hands work to are what may need the container.
-probe=$repo/build/examples/triangle
-[ -x "$probe" ] || probe=$bin
+probe=$bin
+for game in "$repo/build/examples/triangle" "$repo/consumers/harbor/build/harbor"; do [ -x "$game" ] && probe=$game && break; done
 if [ "${1:-}" != "--stop-container" ] && [ -z "${PULSE_CONTAINER:-}" ] && "$bin" --version >/dev/null 2>&1 && "$probe" --version >/dev/null 2>&1; then exec "$bin" "$@"; fi
 mount=${PULSE_MOUNT:-$(dirname "$repo")}
 state=${PULSE_STATE:-$mount/.blood-home}

@@ -3,6 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { EXAMPLES, examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -45,7 +46,8 @@ describe("the shipped skills", () => {
   });
 
   for (const name of ["pulse-explore", "pulse-play", "pulse-extend", "pulse-debug", "pulse-test", "pulse-profile"]) {
-    test(`every command ${name} shows runs and succeeds`, () => {
+    const drivesExample = shown(readFileSync(join(root, "skills", name, "SKILL.md"), "utf8")).some((l) => EXAMPLES.some((e) => l.split(" ").includes(e)));
+    test.skipIf(drivesExample && !examplesBuilt)(`every command ${name} shows runs and succeeds`, () => {
       const dir = join(work, name);
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(join(dir, "artifacts"), { recursive: true });

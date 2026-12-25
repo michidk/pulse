@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -48,6 +49,7 @@ let cube, cubeFile, crates, cratesFile;
 const digests = {};
 
 beforeAll(() => {
+  if (!examplesBuilt) return;
   mkdirSync(out, { recursive: true });
   // The cube: 30 ticks, then an orbit and a held key from tick 31, then 30 more; the digest of every tenth tick kept.
   cube = start("cube", "cube", "--record");
@@ -71,7 +73,7 @@ afterAll(() => {
   for (const name of started) Bun.spawnSync([pulseBin, "session", "stop", name, "--json"], { cwd: root });
 });
 
-describe("recordings and replay", () => {
+describe.skipIf(!examplesBuilt)("recordings and replay", () => {
   test("a recording holds the seed, the actions at their ticks and every tick", () => {
     const rec = JSON.parse(readFileSync(cubeFile, "utf8"));
     expect(rec).toMatchObject({ format: "pulse.recording", version: 1, game: "cube", seed: 17, per_tick: true, tick_rate: 60, asset: null });
@@ -144,7 +146,7 @@ describe("recordings and replay", () => {
   });
 });
 
-describe("restore and fork", () => {
+describe.skipIf(!examplesBuilt)("restore and fork", () => {
   test("restore goes back to a tick: the same digest as then, a new world generation, nothing after it", () => {
     const s = start("restore", "cube", "--record");
     ok("replay", cubeFile, "--session", s);

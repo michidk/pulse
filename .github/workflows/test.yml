@@ -1,10 +1,10 @@
 name: Test
 
-# The checks a change must pass, as a developer runs them, split into jobs that run side by side, because each game
-# binary takes minutes to build: the type check, lint and unit tests; one job for each binary, which builds it and runs
-# its render checks on Vulkan and OpenGL; then, with those binaries, real sessions driven through the pulse command (the
-# skills, the harbor game, recordings, scenarios, and a game built in a project of its own), and the web page drawn
-# and compared with them. Pages publishes the page this workflow built once it passes on main. Every recipe runs in
+# The checks a change must pass, as a developer runs them, in jobs side by side: the type check, lint and unit tests;
+# real sessions of the harbor game driven through the pulse command (the skills, recordings, scenarios, and a game
+# built in a project of its own); and the web page, the examples compiled to WebAssembly. The examples get no native
+# build here, as each takes minutes: the render checks, the web comparison and the session tests that drive an example
+# run locally (`just all`). Pages publishes the page this workflow built once it passes on main. Every recipe runs in
 # the dev container that tools/bl builds.
 on:
   push:
@@ -48,45 +48,8 @@ jobs:
       - name: Unit tests
         run: just test
 
-  build:
-    name: Build ${{ matrix.game }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        game: [triangle, cube, scene, particles, crates, blocks, inventory, harbor]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup
-        with:
-          native: true
-
-      - name: Build
-        run: if [ "${{ matrix.game }}" = harbor ]; then just --no-deps harbor; else just --no-deps example "${{ matrix.game }}"; fi
-
-      - name: Render checks
-        if: matrix.game != 'harbor'
-        run: just --no-deps verify-example "${{ matrix.game }}"
-
-      - name: Render checks on OpenGL
-        if: matrix.game != 'harbor'
-        run: WGPU_BACKEND=gl just --no-deps verify-example "${{ matrix.game }}"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: game-${{ matrix.game }}
-          path: ${{ matrix.game == 'harbor' && 'consumers/harbor/build/harbor' || format('build/examples/{0}', matrix.game) }}
-          if-no-files-found: error
-          retention-days: 3
-
   sessions:
     name: Sessions, skills and the external game
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -95,15 +58,12 @@ jobs:
           submodules: true
           persist-credentials: false
 
-      # The external game is built in a project of its own, so it links the physics library too.
       - uses: ./.github/actions/setup
         with:
           native: true
 
-      - uses: ./.github/actions/games
-
-      - name: Build pulse
-        run: just --no-deps build && just --no-deps dist
+      - name: Build pulse and harbor
+        run: just --no-deps build && just --no-deps dist && just --no-deps harbor
 
       - name: Sessions, skills and the external game
         run: just --no-deps test-session
@@ -114,7 +74,6 @@ jobs:
 
   web:
     name: Web page
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -125,20 +84,11 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      - uses: ./.github/actions/games
-
-      - name: Build pulse
-        run: just --no-deps build
-
       - name: Build the page
         run: sh tools/web
 
       - name: Test the modules
         run: bun test site/
-
-      # Draws every demo through the page's renderer on WebGPU (Deno, lavapipe) and compares it with `pulse capture`.
-      - name: Compare with the desktop build
-        run: just --no-deps verify-web
 
       - name: Record the revision
         run: printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build/site/deployment.json

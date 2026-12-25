@@ -3,6 +3,7 @@
 // Run: `just test-session` (needs build/pulse; uses tools/bin/pulse).
 import { afterAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -76,7 +77,7 @@ async function untilReleased(s) {
   throw new Error(`${s} still holds ${JSON.stringify(ok("session", "status", "--session", s).result.held)}`);
 }
 
-describe("controls", () => {
+describe.skipIf(!examplesBuilt)("controls", () => {
   test("a counted hold acts on exactly that many ticks, then ends by itself", () => {
     const s = start("count");
     const before = yaw(s);
@@ -156,7 +157,7 @@ describe("controls", () => {
   });
 });
 
-describe("device events", () => {
+describe.skipIf(!examplesBuilt)("device events", () => {
   const event = (s, ...args) => ok("event", ...args, "--session", s).result;
   const game = (s) => ok("inspect", "state", "--session", s).result.state.game;
 
@@ -216,7 +217,7 @@ describe("device events", () => {
   });
 });
 
-describe("an example's UI", () => {
+describe.skipIf(!examplesBuilt)("an example's UI", () => {
   test("the particles report their size buttons, and taking a button's action selects it", () => {
     const s = start("ui", "particles");
     const ui = ok("inspect", "ui", "--session", s).result.ui;

@@ -300,10 +300,10 @@ The web page runs the same examples, with the same fixed ticks, as the desktop b
 - **Clang 20 for WebAssembly.** Blood's WebAssembly back end writes LLVM IR that Clang 18 cannot read. `tools/llvm`
   unpacks Ubuntu's Clang 20 onto the mounted disk for `tools/web`, so the dev image stays as it is.
 
-`.github/workflows/test.yml` runs on every push to `main` and every pull request, in jobs side by side because each
-game binary takes minutes to build: `just check` and `just test`; one job per binary that builds it and runs
-`just verify-example NAME` on Vulkan and OpenGL; then, with those binaries, `just test-session` (sessions, skills,
-harbor and the game built in a project of its own) and `sh tools/web`, `bun test site/` and `just verify-web`.
-`.github/workflows/pages.yml` publishes the page that run built to GitHub Pages once it passes on `main`.
-`.github/workflows/platforms.yml` builds pulse and each example on Windows and macOS, a job each, and runs each
-example's checks there.
+`.github/workflows/test.yml` runs on every push to `main` and every pull request, in jobs side by side: `just check`
+and `just test`; `just test-session` with pulse and harbor (sessions, skills, harbor and the game built in a project
+of its own); and `sh tools/web` and `bun test site/`. The examples get no native build in CI, because each binary
+takes minutes: `just verify`, `just verify-web` and the session tests that drive an example (they skip when
+`build/examples` is empty) run locally, with `just all`. `.github/workflows/pages.yml` publishes the page that run
+built to GitHub Pages once it passes on `main`. `.github/workflows/platforms.yml` builds pulse and harbor on Windows
+and macOS and has pulse capture a frame of harbor there.

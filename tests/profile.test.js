@@ -3,6 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -33,7 +34,7 @@ afterAll(() => {
   for (const name of started) Bun.spawnSync([pulseBin, "session", "stop", name, "--json"], { cwd: root });
 });
 
-describe("profile", () => {
+describe.skipIf(!examplesBuilt)("profile", () => {
   test("the particles' systems, physics, draws and frame parts are measured, with every tick in the CSV", () => {
     const s = start("particles", "particles");
     const csv = join(out, "particles.csv");

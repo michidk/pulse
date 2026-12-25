@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -34,6 +35,7 @@ const state = (s) => ok("inspect", "state", "--session", s).result;
 let harbor;
 
 beforeAll(() => {
+  if (!examplesBuilt) return;
   mkdirSync(out, { recursive: true });
   harbor = start("harbor", "harbor", "--project", project, "--record");
   ok("step", "10", "--session", harbor);
@@ -43,7 +45,7 @@ afterAll(() => {
   for (const name of started) Bun.spawnSync([pulseBin, "session", "stop", name, "--json"], { cwd: root });
 });
 
-describe("edits", () => {
+describe.skipIf(!examplesBuilt)("edits", () => {
   test("a game lists its edits; one without any says so", () => {
     expect(ok("describe", "edits", "--session", harbor).result.map((e) => e.name)).toEqual(["boat.place", "boat.heading"]);
     const crates = start("crates", "crates");

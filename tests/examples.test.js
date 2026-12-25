@@ -4,10 +4,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { EXAMPLES, examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
-const EXAMPLES = ["triangle", "cube", "scene", "particles", "crates", "blocks", "inventory"];
 
 function ok(...args) {
   const r = Bun.spawnSync([pulseBin, ...args, "--json"], { cwd: root, stdout: "pipe", stderr: "pipe" });
@@ -24,7 +24,7 @@ describe("the examples", () => {
     for (const e of EXAMPLES) expect(games.find((g) => g.name === e)?.source).toBe(join(root, "examples", e, "pulse-game.json"));
   });
 
-  test("each manifest lists the actions and events its binary has", () => {
+  test.skipIf(!examplesBuilt)("each manifest lists the actions and events its binary has", () => {
     for (const e of EXAMPLES) {
       const manifest = JSON.parse(readFileSync(join(root, "examples", e, "pulse-game.json"), "utf8"));
       expect({ game: e, actions: ok("describe", "actions", "--game", e).actions.map((a) => a.name) }).toEqual({ game: e, actions: manifest.actions });

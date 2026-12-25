@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -30,7 +31,7 @@ afterAll(() => {
   for (const name of [s, `${s}-again`]) Bun.spawnSync([pulseBin, "session", "stop", name, "--json"], { cwd: root });
 });
 
-describe("two local players", () => {
+describe.skipIf(!examplesBuilt)("two local players", () => {
   test("each player acts with its own walker, sees its own inventory, and may not use the other's", () => {
     ok("session", "start", "inventory", "--name", s, "--headless", "--paused", "--record");
     expect(as(2, "session", "status").result).toMatchObject({ players: 2, player: 2 });

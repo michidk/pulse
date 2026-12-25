@@ -3,6 +3,7 @@
 // is skipped without one. Run: `just test-session`.
 import { afterAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
+import { examplesBuilt } from "./built.js";
 
 const root = resolve(import.meta.dir, "..");
 const pulseBin = join(root, "tools/bin/pulse");
@@ -30,7 +31,7 @@ afterAll(() => {
   if (!native) Bun.spawnSync(["docker", "exec", container, "pkill", "-f", `Xvfb ${display}`]);
 });
 
-describe.skipIf(!display)("a visible session", () => {
+describe.skipIf(!display || !examplesBuilt)("a visible session", () => {
   test("draws frames while it answers commands, takes the same input, and stops with its window", async () => {
     const started = pulse("session", "start", "cube", "--name", name, "--visible", "--paused", "--seed", "17");
     expect([started.code, started.json.status]).toEqual([0, "ok"]);
