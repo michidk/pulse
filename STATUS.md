@@ -19,10 +19,10 @@ Last verified 2026-12-24 in the `tools/docker` container on Linux x86-64, at the
 
 | What | Version |
 |---|---|
-| Blood | 0.0.19 (`#5e13f0cd`, store vintage `#c0ae8ad1`); binary sha256 `64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d` |
-| bgpu | `2132429858ed1240686f644073edb432190070f1`, submodule at `third_party/bgpu` |
+| Blood | 0.0.22 (`#22a8a91f`, store vintage `#97d9c993`); binary sha256 `00ef5d447d5caaf6ee633e00cf645aeb4904c7fd9f0e381145721d99067bfc88` |
+| bgpu | `7bcc2f3e5b127e0bac513595fb6d5782a4a56893`, submodule at `third_party/bgpu` |
 | Rapier | `rapier3d` 0.36.1 with `enhanced-determinism`, and its dependencies as pinned in `pkg/physics/native/Cargo.lock`; built with Rust 1.100.1 |
-| Blood `image` package | from Blood v0.0.19, pinned in `package.lock` |
+| Blood `image` package | from Blood v0.0.22, pinned in `package.lock` |
 | Container | `ubuntu:24.04` with clang-18, lld-18, libvulkan1, mesa-vulkan-drivers, vulkan-validationlayers, xvfb |
 | Vulkan driver | llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2), software |
 | Validation layer | `VK_LAYER_KHRONOS_validation` 1.3.275 |
@@ -190,8 +190,8 @@ What these numbers are, and are not:
 
 ## Known issues
 
-- Blood 0.0.19 cannot fetch bgpu as a `.Git` dependency because of the hyphens in its package names, and cannot embed
-  files, so `pulse` reads `.wgsl` files at run time and must be started from the root of the repository.
+- Blood 0.0.22 cannot embed files, so `pulse` reads `.wgsl` files at run time and must be started from the root of
+  the repository.
 - `xvfb-run` hangs as the first process of a container; `tools/bl` passes `--init` for that reason.
 - Docker's own storage can be small. `tools/bl` keeps the container's `/tmp` on the mounted disk and drops the build
   cache after building the image.

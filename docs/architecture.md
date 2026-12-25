@@ -75,9 +75,8 @@ control in `pulse verify`) without touching the example.
 - **Vulkan only.** `pulse.gpu` asks bgpu for Vulkan adapters alone, ignoring `WGPU_BACKEND`, then checks that the
   adapter it got reports Vulkan and refuses it otherwise. bgpu's HAL also contains Direct3D 12 code; it is compiled
   as a dependency of bgpu and never selected.
-- **bgpu is a pinned submodule.** Blood 0.0.19 will not fetch a package whose name has a hyphen (`a fetched package
-  cannot be called 'bgpu-core'`), so a `.Git` dependency fails. `third_party/bgpu` is the upstream repository at one
-  revision, and `workspace.blood` lists the eight packages Pulse links as members. Nothing in it is edited.
+- **bgpu is a pinned submodule.** `third_party/bgpu` is the upstream repository at one revision, and `workspace.blood`
+  lists the ten packages Pulse links as members. Nothing in it is edited.
 - **One draw path, two targets.** Off-screen and window rendering differ only in where the color target comes from
   and whether the frame ends in a readback or a present. The window is optional: everything that is tested must run
   without one.
@@ -87,7 +86,7 @@ control in `pulse verify`) without touching the example.
   Rendering reads a compact description extracted from that state, so a tick can be rendered exactly, without
   waiting for the clock.
 - **Shaders are files.** WGSL lives in `.wgsl` files beside the example, and a frame names them by path from the root of
-  the repository. Blood 0.0.19 has no way to embed a file, so `pulse` reads them at run time and must be started from
+  the repository. Blood 0.0.22 has no way to embed a file, so `pulse` reads them at run time and must be started from
   the root. Diagnostics name the file, line and column.
 - **Pulse declares the uniforms it writes.** `pulse.SHADER_PRELUDE` holds the structs `Object` and `Sprites`, which
   `pulse.object_bytes` and `pulse.sprite_bytes` fill, and goes after the text of every shader, on the desktop and on

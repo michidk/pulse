@@ -317,7 +317,7 @@ Pulse's public API and has no capabilities; a small host package provides the GP
 `pulse.host.serve<harbor.Harbor>`. Its `pulse-game.json` names that binary, so
 `pulse session start harbor --project consumers/harbor` starts it like any example. `just harbor` builds it;
 `tests/harbor.test.js` drives it as an agent would, and the `pulse-extend` skill shows how to do the same for
-another game. Blood 0.0.19 cannot fetch bgpu as a dependency, and takes workspace members only from real directories
+another game. Pulse takes bgpu from a submodule, not as a dependency, and Blood takes workspace members only from real directories
 inside the project, so a game in a repository of its own vendors Pulse under `third_party/pulse` (a submodule) and
 lists the engine's packages there, and bgpu's under `third_party/pulse/third_party/bgpu`, as members of its own
 workspace. `tests/external.test.js` builds harbor that way in `build/external/harbor` and drives it with the

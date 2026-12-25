@@ -6,7 +6,7 @@ A Vulkan-first 3D game engine in Blood, drawing through bgpu. Read `STATUS.md` f
 ## Commands
 
 There is no Clang or Vulkan driver on a bare host, so run everything through `tools/bl`, which uses the
-`tools/docker` container (Clang 18, lavapipe, validation layers, Xvfb). `BLOOD_HOME` points at the Blood 0.0.19
+`tools/docker` container (Clang 18, lavapipe, validation layers, Xvfb). `BLOOD_HOME` points at the Blood 0.0.22
 toolchain and defaults to `../.blood`.
 
 ```sh

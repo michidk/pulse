@@ -76,7 +76,7 @@ fn Session.edit<A: std.Clone + pulse.App>(mut s: Session<A>, changes: std.json.V
     }
     s.revision += 1
     s.undo.push((s.revision, old))
-    if s.undo.len() > KEEP_UNDO { s.undo.drop_front(1) }
+    if s.undo.len() > KEEP_UNDO { let _ = s.undo.try_remove(0) }
     let r = std.json.object()
     // An edit is made between two ticks: a replay makes it before the next one.
     r.push("tick", u(s.stage.sim.tick + 1))

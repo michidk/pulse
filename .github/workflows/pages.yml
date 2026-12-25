@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BLOOD_VERSION: 0.0.19
-  BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+  BLOOD_VERSION: 0.0.22
+  BLOOD_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
   # tools/cargo pulls the Rust image only when asked to.
   PULSE_PULL: 1
 

@@ -4,8 +4,8 @@ Package {
     src: "."
     deps: [
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bgpu-types", caps: [.Env] }
-        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env]
     ffi: Ffi {}

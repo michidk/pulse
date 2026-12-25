@@ -59,7 +59,7 @@ Three files beside the gameplay package, as in `consumers/harbor`:
   `actions` and `events`.
 - the binary itself: `tools/bl blood build harbor.host.main -o consumers/harbor/build/harbor --release`.
 
-Blood 0.0.19 cannot fetch bgpu from outside a checkout, so the game's packages are members of Pulse's workspace
+Pulse takes bgpu from a submodule, not as a fetched dependency, so the game's packages are members of Pulse's workspace
 (`workspace.blood`); the `pulse` command still knows the game only from its manifest.
 
 ## Prove it from the command line
