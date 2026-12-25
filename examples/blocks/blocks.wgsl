@@ -16,8 +16,8 @@ struct Corner {
 
 // The sky of the example (`blocks.SKY`), and where the fog starts and is whole, in meters from the eye.
 const SKY = vec3(0.38, 0.62, 0.95);
-const FOG_NEAR = 36.0;
-const FOG_FAR = 62.0;
+const FOG_NEAR = 90.0;
+const FOG_FAR = 150.0;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32, @location(0) middle_and_size: vec4<f32>, @location(1) color: vec4<f32>) -> Corner {

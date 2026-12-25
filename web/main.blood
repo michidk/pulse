@@ -90,6 +90,10 @@ pub fn pulse_web_prelude(mut out: [u8]) -> u32 { copy_out(pulse.shader_source(""
 @export("pulse_web_post_shader")
 pub fn pulse_web_post_shader(mut out: [u8]) -> u32 { copy_out(pulse.shader_source(pulse.POST_SHADER), mut out) }
 
+/// Copies the shader of gizmos (the path `pulse:gizmo`), without the prelude, into `out` as [[pulse_web_prelude]] does.
+@export("pulse_web_gizmo_shader")
+pub fn pulse_web_gizmo_shader(mut out: [u8]) -> u32 { copy_out(pulse.GIZMO_SHADER, mut out) }
+
 /// Copies as much of `text` as fits into `out` and returns its whole length.
 priv fn copy_out(text: str, mut out: [u8]) -> u32 {
     let bytes = std.bytes.of_str(text)

@@ -60,8 +60,8 @@ priv fn blend_of(b: pulse.Blend) -> pulse.gpu.Blend { match b { .Opaque => .Opaq
 
 /// Makes a frame for a target of `width` by `height` pixels ready to draw: compiles shaders that were not seen before
 /// and writes the uniforms of its draws. With post processing, it also draws the frame on an HDR picture and runs the
-/// bloom, so that only the finish is left for [[Renderer.record]]. Shader paths are relative to the working
-/// directory. A draw whose mesh was never uploaded is refused.
+/// bloom, so that only the finish is left for [[Renderer.record]]. The frame's gizmos are drawn after its draws. Shader
+/// paths are relative to the working directory. A draw whose mesh was never uploaded is refused.
 pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame, width: u32, height: u32) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     r.plan.clear()
     r.finish = .None
@@ -70,7 +70,10 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame,
     let used: Map<str, u64> = Map.new()
     let batches: u64 = 0
     let clip_from_world = frame.camera.clip_from_world()
-    for d in frame.draws {
+    let gizmos = frame.gizmo_draws(width, height)
+    let drawn = frame.draws.len()
+    for at in 0..(drawn + gizmos.len()) {
+        let d = if at < drawn { frame.draws[at] } else { gizmos[at - drawn] }
         let m = d.material
         let key = "${m.shader}|${m.depth}|${m.cull_back}|${m.mirrored}|${d.mesh.is_some()}|${d.instances.is_some()}|${m.blend is .Opaque}|${m.blend is .Alpha}|${format == r.format}"
         let texture: Option<pulse.gpu.Texture> = if m.texture is .Some(t) {
@@ -78,10 +81,10 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame,
             .Some(found)
         } else { .None }
         if !r.pipelines.contains(key) {
-            let wgsl = try { std.sys.Fs.read_text(m.shader)? } catch {
+            let wgsl = if m.shader == pulse.GIZMO_SHADER_PATH { pulse.GIZMO_SHADER } else { try { std.sys.Fs.read_text(m.shader)? } catch {
                 std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: cannot read the shader; run pulse from the root of the repository" },
                 std.Malformed { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: the shader is not UTF-8" },
-            }
+            } }
             let options = pulse.gpu.PipelineOptions {
                 vertex: if d.mesh.is_some() { vertex_layout() } else { [] }, instance: if d.instances.is_some() { [.F32x4, .F32x4] } else { [] },
                 depth: m.depth, depth_write: m.blend is .Opaque, cull_back: m.cull_back, front_cw: m.mirrored, blend: blend_of(m.blend),

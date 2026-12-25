@@ -83,6 +83,9 @@ pub trait App {
     fn entities(a: Self) -> Vec<EntityRow> { [] }
     /// What each of its systems reads and writes, for `pulse describe state`. Undeclared by default.
     fn access() -> Vec<SystemAccess> { [] }
+    /// Whether a drag turns the view the way the pointer moves, as a first-person camera looks around, instead of
+    /// turning the world under the pointer as an orbit camera does. Off by default.
+    fn mouse_look() -> bool { false }
     /// For a system whose work falls into parts that touch nothing in common: takes them out of the state, each a state
     /// of its own the system runs on. The parts run at once, across the cores there are, and [[App.join]] puts them
     /// back. The default, none, runs the system on the whole state. A part's result must not depend on the others, so

@@ -162,6 +162,7 @@ pub fn Devices.feed_ui(mut d: Devices, tree: std.json.Value, e: DeviceEvent) -> 
 
 /// What an event does, the UI first: [[Devices.feed_ui]] when [[Devices.wants_ui]], else [[Devices.feed]].
 pub fn Devices.feed_app<A: App>(mut d: Devices, app: A, e: DeviceEvent) -> Vec<Effect> {
+    d.mouse_look = App.mouse_look<A>()
     if d.wants_ui(e) { if d.feed_ui(app.ui(), e) is .Some(effects) { return effects } }
     d.feed(e)
 }

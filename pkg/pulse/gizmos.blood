@@ -1,0 +1,135 @@
+/// Lines a game adds to a frame as it makes it, the way Bevy's gizmos are: a cursor, the outline of what is aimed at,
+/// a path or a bounding box, with no mesh or shader of the game's own. They are drawn after the frame's draws, as wide
+/// in pixels as [[Gizmos.width]] wherever they are, and unlit. A line in the world is hidden by what is nearer; a line
+/// on the screen is over everything, in pixels from the middle of the picture with y up.
+namespace pulse
+
+/// One line of [[Gizmos]].
+@derive(Copy, Eq) pub struct GizmoLine {
+    pub from: math.Vec3
+    pub to: math.Vec3
+    pub color: Color
+    /// `from` and `to` are on the screen (x and y in pixels, z unused), not in the world.
+    pub screen: bool = false
+}
+
+pub struct Gizmos {
+    pub lines: Vec<GizmoLine> = []
+    /// How wide every line is, in pixels.
+    pub width: f32 = 2.0
+}
+
+/// How many straight pieces make a circle.
+pub const CIRCLE_SEGMENTS: u64 = 32
+
+/// A line in the world.
+pub fn Gizmos.line(mut g: Gizmos, from: math.Vec3, to: math.Vec3, color: Color) { g.lines.push(GizmoLine { from, to, color }) }
+
+/// The twelve edges of a box in the world, from its smallest corner to its largest.
+pub fn Gizmos.cuboid(mut g: Gizmos, min: math.Vec3, max: math.Vec3, color: Color) {
+    for i in 0..8 {
+        for bit in [1u64, 2, 4] {
+            if i & bit == 0 { g.line(corner_of(min, max, i), corner_of(min, max, i | bit), color) }
+        }
+    }
+}
+
+/// Corner `i` of a box: bit 1 takes the largest x, bit 2 the largest y and bit 4 the largest z.
+priv fn corner_of(min: math.Vec3, max: math.Vec3, i: u64) -> math.Vec3 {
+    math.Vec3.new(if i & 1 == 0 { min.x } else { max.x }, if i & 2 == 0 { min.y } else { max.y }, if i & 4 == 0 { min.z } else { max.z })
+}
+
+/// A line on the screen.
+pub fn Gizmos.line_2d(mut g: Gizmos, from: math.Vec2, to: math.Vec2, color: Color) {
+    g.lines.push(GizmoLine { from: math.Vec3.new(from.x, from.y, 0.0), to: math.Vec3.new(to.x, to.y, 0.0), color, screen: true })
+}
+
+/// A circle on the screen, of [[CIRCLE_SEGMENTS]] lines.
+pub fn Gizmos.circle_2d(mut g: Gizmos, middle: math.Vec2, radius: f32, color: Color) {
+    let turn: f32 = 6.2831855 / CIRCLE_SEGMENTS.to_f32()
+    for i in 0..CIRCLE_SEGMENTS {
+        let (a, b) = (i.to_f32() * turn, (i + 1).to_f32() * turn)
+        g.line_2d(middle.add(math.Vec2.new(std.f32.cos(a), std.f32.sin(a)).scale(radius)), middle.add(math.Vec2.new(std.f32.cos(b), std.f32.sin(b)).scale(radius)), color)
+    }
+}
+
+/// The shader path of the draws [[Frame.gizmo_draws]] makes. The renderers compile [[GIZMO_SHADER]] for it instead
+/// of reading a file.
+pub const GIZMO_SHADER_PATH: str = "pulse:gizmo"
+
+/// Draws each instance as a line, a quad of 6 vertices. An instance is both ends in normalized device coordinates
+/// (x, y and depth), half the width as a part of the height of the picture, and the color as one number, red times
+/// 65536 plus green times 256 plus blue, each from 0 to 255. Reads the aspect from `camera_right.w`.
+pub const GIZMO_SHADER: str = """
+// pulse.GIZMO_SHADER: the lines of pulse.Gizmos.
+@group(0) @binding(0) var<uniform> sprites: Sprites;
+
+struct GizmoCorner {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec3<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32, @location(0) start: vec4<f32>, @location(1) rest: vec4<f32>) -> GizmoCorner {
+    let a = start.xyz;
+    let b = vec3(start.w, rest.x, rest.y);
+    // Width over height: the line is made square to itself in pixels, not in device coordinates.
+    let aspect = sprites.camera_right.w;
+    let d = vec2((b.x - a.x) * aspect, b.y - a.y);
+    let length_px = length(d);
+    let along = select(vec2(1.0, 0.0), d / length_px, length_px > 0.0);
+    // Corners 0 1 2, 2 1 3: 0 and 1 at a, 2 and 3 at b; odd ones on the left.
+    let at_b = index == 2u || index == 3u || index == 5u;
+    let left = index == 1u || index == 4u || index == 5u;
+    let end = select(a, b, at_b);
+    // Each end reaches out half the width, so the lines of a circle or a box meet without a gap.
+    let offset = (vec2(-along.y, along.x) * select(-1.0, 1.0, left) + along * select(-1.0, 1.0, at_b)) * rest.z;
+    var corner: GizmoCorner;
+    corner.position = vec4(end.x + offset.x / aspect, end.y + offset.y, end.z, 1.0);
+    let c = u32(rest.w);
+    corner.color = vec3(f32((c >> 16u) & 255u), f32((c >> 8u) & 255u), f32(c & 255u)) / 255.0;
+    return corner;
+}
+
+@fragment
+fn fs_main(corner: GizmoCorner) -> @location(0) vec4<f32> {
+    return vec4(corner.color, 1.0);
+}
+"""
+
+/// The draws that show the frame's gizmos in a picture of `width` by `height` pixels: one for the lines in the world
+/// and one for those on the screen, each left out when it has none. A line in the world is cut where it passes
+/// behind the near plane.
+pub fn Frame.gizmo_draws(f: Frame, width: u32, height: u32) -> Vec<Draw> {
+    let out: Vec<Draw> = []
+    if f.gizmos.lines.is_empty() { return out }
+    let (w, h) = (std.f32.max(width.to_f32(), 1.0), std.f32.max(height.to_f32(), 1.0))
+    let half = f.gizmos.width / h
+    let clip_from_world = f.camera.clip_from_world()
+    let world = Instances { count: 0, bytes: [] }
+    let screen = Instances { count: 0, bytes: [] }
+    for l in f.gizmos.lines {
+        if l.screen {
+            push_line(mut screen, math.Vec3.new(l.from.x * 2.0 / w, l.from.y * 2.0 / h, 0.0), math.Vec3.new(l.to.x * 2.0 / w, l.to.y * 2.0 / h, 0.0), half, l.color)
+            continue
+        }
+        let a = clip_from_world.mul_vec4(l.from.extend(1.0))
+        let b = clip_from_world.mul_vec4(l.to.extend(1.0))
+        // In front of the near plane, depth is at least 0 (and w is above 0).
+        if a.z < 0.0 && b.z < 0.0 { continue }
+        if a.z < 0.0 { a = a.add(b.sub(a).scale(a.z / (a.z - b.z))) } else if b.z < 0.0 { b = b.add(a.sub(b).scale(b.z / (b.z - a.z))) }
+        push_line(mut world, math.Vec3.new(a.x / a.w, a.y / a.w, a.z / a.w), math.Vec3.new(b.x / b.w, b.y / b.w, b.z / b.w), half, l.color)
+    }
+    if world.count > 0 { out.push(Draw { material: Material { shader: GIZMO_SHADER_PATH, cull_back: false }, vertices: 6, instances: .Some(world) }) }
+    if screen.count > 0 { out.push(Draw { material: Material { shader: GIZMO_SHADER_PATH, depth: false, cull_back: false }, vertices: 6, instances: .Some(screen) }) }
+    out
+}
+
+/// One line as [[GIZMO_SHADER]] reads it.
+priv fn push_line(mut i: Instances, a: math.Vec3, b: math.Vec3, half: f32, color: Color) {
+    for v in [a.x, a.y, a.z, b.x, b.y, b.z, half, byte(color.r) * 65536.0 + byte(color.g) * 256.0 + byte(color.b)] { i.bytes.push_u32_le(v.to_bits()) }
+    i.count += 1
+}
+
+/// A part of a color as a whole number from 0 to 255.
+priv fn byte(v: f64) -> f32 { std.f64.round(std.f64.clamp(v, 0.0, 1.0) * 255.0).to_f32() }

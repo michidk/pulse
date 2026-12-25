@@ -32,6 +32,12 @@ test "a move puts the pointer there; with the left button down it also turns the
     assert names(dragged) == ["act camera.orbit", "act pointer.move"]
     let .Act { action } = dragged[0] else { return assert false }
     assert action.number("yaw") == 0.0 - DRAG_DEGREES * 0.25 && action.number("pitch") == 0.0
+    // With mouse look, the same drag turns the view the way the pointer went.
+    d.mouse_look = true
+    let looked = d.feed(DeviceEvent.Moved { x: 1.0, y: 0.75 })
+    let .Act { action: look } = looked[0] else { return assert false }
+    assert look.number("yaw") == DRAG_DEGREES * 0.25 && look.number("pitch") == 0.0 - DRAG_DEGREES * 0.25
+    d.mouse_look = false
     let _ = d.feed(DeviceEvent.ButtonUp { button: "left" })
     assert names(d.feed(DeviceEvent.Moved { x: 0.1, y: 0.1 })) == ["act pointer.move"]
     assert names(d.feed(DeviceEvent.Scrolled { lines: 2.0 })) == ["act camera.zoom"]

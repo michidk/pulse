@@ -41,6 +41,14 @@ test "the shader of post processing compiles, with a fragment function for each 
     for want in ["vs_main", pulse.PostEntry.Down.function(), pulse.PostEntry.Up.function(), pulse.PostEntry.Finish.function()] { assert names.contains(want) }
 }
 
+test "the shader of gizmos compiles, with both stages" {
+    let got = compiled(pulse.GIZMO_SHADER_PATH, pulse.GIZMO_SHADER)
+    if got is .Err(why) { return assert why == "" }
+    let .Ok(m) = got else { return assert false }
+    let names: Vec<str> = [e.name.clone() for e in m.entry_points]
+    assert names.contains("vs_main") && names.contains("fs_main")
+}
+
 test "every shader of the examples and of harbor compiles with the prelude" {
     provide { std.sys.Host } {
         let paths: Vec<str> = ["consumers/harbor/harbor.wgsl"]

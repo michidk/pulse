@@ -32,8 +32,8 @@ const INFO = {
   },
   blocks: {
     title: 'Blocks', tag: 'Voxels, first person',
-    summary: 'An endless world of blocks that grows chunk by chunk as you walk, new chunks in parallel. Every block with an open face is one instance of a single draw.',
-    keys: '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk · <kbd>Space</kbd> to jump · drag or arrows to look · click to dig · right click to build · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · <kbd>P</kbd> to pause',
+    summary: 'An endless world of blocks, 160 blocks out, that grows chunk by chunk as you walk, new chunks in parallel, with pigs wandering about. Every block with an open face is one instance of a single draw; the ring and the outline are gizmos.',
+    keys: 'Click to take the mouse (<kbd>Esc</kbd> gives it back) · mouse or arrows to look · <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk · <kbd>Space</kbd> to jump · <kbd>3</kbd> to fly or land · click to dig · right click to build · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · <kbd>P</kbd> to pause',
     walks: true,
   },
 }
@@ -42,6 +42,8 @@ const TICK_MS = 1000 / 60
 const MAX_TICKS_PER_FRAME = 5
 const ORBIT_PER_TICK = 0.03
 const DRAG_RADIANS_PER_PIXEL = 0.008
+// How far the view turns for a pixel of mouse movement while a first-person example holds the mouse.
+const LOOK_RADIANS_PER_PIXEL = 0.0025
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('canvas')
@@ -85,6 +87,7 @@ function renderList() {
 
 async function select(name) {
   if (state.name === name && state.demo) return
+  if (document.pointerLockElement) document.exitPointerLock()
   history.replaceState(null, '', `#${name}`)
   for (const a of document.querySelectorAll('.list a')) {
     if (a.dataset.demo === name) a.setAttribute('aria-current', 'page')
@@ -247,7 +250,18 @@ function wireInput() {
     const r = canvas.getBoundingClientRect()
     state.pointer = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]
   }
+  // A first-person example takes the mouse on the first click (Esc gives it back): then the mouse looks around, as in
+  // pulse run, and every press is a click.
+  const looking = () => document.pointerLockElement === canvas
   canvas.addEventListener('pointerdown', (e) => {
+    if (looking()) {
+      if (e.button === 0 || e.button === 2) state.click = e.button === 0 ? 1 : 2
+      return
+    }
+    if (INFO[state.name]?.walks && e.pointerType === 'mouse') {
+      canvas.requestPointerLock()
+      return
+    }
     // A touch has no hover: a tap gives no pointermove, so the touch itself places the pointer.
     pointAt(e)
     state.drag = [e.clientX, e.clientY]
@@ -255,14 +269,22 @@ function wireInput() {
     canvas.setPointerCapture(e.pointerId)
   })
   canvas.addEventListener('pointermove', (e) => {
+    if (looking()) {
+      state.dragTurn[0] += e.movementX * LOOK_RADIANS_PER_PIXEL
+      state.dragTurn[1] -= e.movementY * LOOK_RADIANS_PER_PIXEL
+      return
+    }
     pointAt(e)
     if (!state.drag) return
-    state.dragTurn[0] -= (e.clientX - state.drag[0]) * DRAG_RADIANS_PER_PIXEL
-    state.dragTurn[1] += (e.clientY - state.drag[1]) * DRAG_RADIANS_PER_PIXEL
+    // An orbit camera turns the world under the finger; a first-person one looks the way it goes.
+    const way = INFO[state.name]?.walks ? -1 : 1
+    state.dragTurn[0] -= (e.clientX - state.drag[0]) * DRAG_RADIANS_PER_PIXEL * way
+    state.dragTurn[1] += (e.clientY - state.drag[1]) * DRAG_RADIANS_PER_PIXEL * way
     state.drag = [e.clientX, e.clientY]
   })
   const release = () => { state.drag = null }
   canvas.addEventListener('pointerup', (e) => {
+    if (looking()) return
     // A press that did not move is a click: 1 for the left button, 2 for the right.
     const from = state.dragFrom
     if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6 && (from[2] === 0 || from[2] === 2)) state.click = from[2] === 0 ? 1 : 2

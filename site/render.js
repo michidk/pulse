@@ -51,6 +51,7 @@ export class Renderer {
     this.canvas = canvas
     this.fetchText = fetchText
     this.prelude = engine.prelude
+    this.gizmoShader = engine.gizmoShader
     this.postShader = engine.postShader
     this.postModule = null
     this.post = null
@@ -95,7 +96,7 @@ export class Renderer {
   async prepare(frame) {
     for (const d of frame.draws) {
       if (this.shaders.has(d.shader)) continue
-      const code = (await this.fetchText(d.shader)) + this.prelude
+      const code = (d.shader === 'pulse:gizmo' ? this.gizmoShader : await this.fetchText(d.shader)) + this.prelude
       const module = this.device.createShaderModule({ label: d.shader, code })
       const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
       if (errors.length) throw Error(errors.map((m) => `${d.shader}:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))

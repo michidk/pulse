@@ -123,6 +123,8 @@ pub struct Frame {
     pub draws: Vec<Draw> = []
     /// How the picture is finished after the draws: none by default.
     pub post: Post = Post {}
+    /// Lines drawn after the draws: see [[Gizmos]].
+    pub gizmos: Gizmos = Gizmos {}
 }
 
 /// How many bytes the uniform of a mesh takes: three matrices and four vectors.
@@ -147,12 +149,15 @@ pub fn object_bytes(clip_from_world: math.Mat4, d: Draw, light: Light) -> Vec<u8
 pub const SPRITES_SIZE: u64 = 96
 
 /// What a shader for instances reads as its uniform: `clip_from_world`, then the directions that are right and up
-/// in the picture, so that each square can face the camera.
+/// in the picture, so that each square can face the camera. The `w` of the first direction is the aspect the
+/// projection was made for, width over height.
 pub fn sprite_bytes(camera: Camera) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(SPRITES_SIZE)
     let m = camera.clip_from_world()
     let v = camera.view
-    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis, math.Vec4.new(v.x_axis.x, v.y_axis.x, v.z_axis.x, 0.0), math.Vec4.new(v.x_axis.y, v.y_axis.y, v.z_axis.y, 0.0)] {
+    let p = camera.projection
+    let aspect = if p.x_axis.x != 0.0 { p.y_axis.y / p.x_axis.x } else { 1.0 }
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis, math.Vec4.new(v.x_axis.x, v.y_axis.x, v.z_axis.x, aspect), math.Vec4.new(v.x_axis.y, v.y_axis.y, v.z_axis.y, 0.0)] {
         for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) }
     }
     out
@@ -176,7 +181,8 @@ struct Object {
 }
 struct Sprites {
     clip_from_world: mat4x4<f32>,
-    // The directions that are right and up in the picture, in the world.
+    // The directions that are right and up in the picture, in the world; camera_right.w is the aspect, width over
+    // height.
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
 }

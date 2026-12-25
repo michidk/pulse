@@ -55,9 +55,12 @@ export async function loadEngine(fetchBytes) {
       return decoder.decode(new Uint8Array(pulse.memory.buffer, ptr, n))
     } finally { pulse.blood_free(ptr, n) }
   }
-  // What goes after the text of every shader file, as on the desktop (`pulse.shader_source`), and the shader of post
-  // processing (`pulse.POST_SHADER`).
-  return { pulse, physics, prelude: text(pulse.pulse_web_prelude), postShader: text(pulse.pulse_web_post_shader) }
+  // What goes after the text of every shader file, as on the desktop (`pulse.shader_source`), the shader of post
+  // processing (`pulse.POST_SHADER`) and the one of gizmos (`pulse.GIZMO_SHADER`, which a frame names `pulse:gizmo`).
+  return {
+    pulse, physics, prelude: text(pulse.pulse_web_prelude), postShader: text(pulse.pulse_web_post_shader),
+    gizmoShader: text(pulse.pulse_web_gizmo_shader),
+  }
 }
 
 /// Says where Blood stopped, after a trap.

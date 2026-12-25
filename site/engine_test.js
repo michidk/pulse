@@ -21,7 +21,8 @@ for (const [index, name] of DEMOS.entries()) {
     const frame = demo.frame(800, 600)
     expect(frame.draws.length).toBeGreaterThan(0)
     for (const d of frame.draws) {
-      expect(d.shader.endsWith('.wgsl')).toBe(true)
+      // A shader file of the example, or the engine's own for gizmos.
+      expect(d.shader.endsWith('.wgsl') || d.shader === 'pulse:gizmo').toBe(true)
       if (d.mesh !== 0xffffffff) expect(d.mesh).toBeLessThan(meshes.length)
       if (d.texture !== 0xffffffff) expect(d.texture).toBeLessThan(textures.length)
       if (d.instances) expect(d.instanceBytes.length).toBe(d.instances * 32)

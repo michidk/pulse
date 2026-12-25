@@ -1,0 +1,39 @@
+namespace pulse
+
+/// The `f32` at `at` of a line's instance bytes: its ends (x, y, depth each), half its width, its color.
+priv fn part(i: Instances, line: u64, at: u64) -> f32 {
+    let o = line * Instances.SIZE.to_u64() + at * 4
+    let b = i.bytes
+    std.f32.from_bits(b[o].to_u32() | (b[o + 1].to_u32() << 8) | (b[o + 2].to_u32() << 16) | (b[o + 3].to_u32() << 24))
+}
+
+test "a box has twelve edges and a circle its segments, and the screen lines are drawn over everything in pixels" {
+    let f = Frame { camera: Camera.perspective(math.Vec3.new(0.0, 0.0, 5.0), math.Vec3.ZERO, 1.0, 2.0) }
+    f.gizmos.cuboid(math.Vec3.new(-1.0, -1.0, -1.0), math.Vec3.ONE, Color { r: 1.0 })
+    assert f.gizmos.lines.len() == 12
+    f.gizmos.circle_2d(math.Vec2.ZERO, 10.0, Color { g: 1.0 })
+    f.gizmos.line_2d(math.Vec2.ZERO, math.Vec2.new(100.0, 50.0), Color { r: 1.0, g: 0.5, b: 0.25 })
+    assert f.gizmos.lines.len() == 12 + CIRCLE_SEGMENTS + 1
+    let draws = f.gizmo_draws(400, 200)
+    assert draws.len() == 2 && draws[0].material.depth && !draws[1].material.depth && draws[1].material.shader == GIZMO_SHADER_PATH
+    let .Some(world) = draws[0].instances else { return assert false }
+    let .Some(screen) = draws[1].instances else { return assert false }
+    assert world.count == 12 && screen.count == (CIRCLE_SEGMENTS + 1).to_u32()
+    // 100 by 50 pixels from the middle of 400 by 200 is half way to the right edge and to the top; two pixels wide is
+    // one hundredth of the height on each side.
+    let last = CIRCLE_SEGMENTS
+    assert part(screen, last, 3) == 0.5 && part(screen, last, 4) == 0.5 && part(screen, last, 6) == 0.01
+    assert part(screen, last, 7) == (255.0 * 65536.0 + 128.0 * 256.0 + 64.0)
+    assert Frame {}.gizmo_draws(400, 200).is_empty()
+}
+
+test "a line in the world is cut at the near plane, and one behind the camera is left out" {
+    let f = Frame { camera: Camera.perspective(math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, -1.0), 1.0, 1.0) }
+    f.gizmos.line(math.Vec3.new(0.0, 1.0, 5.0), math.Vec3.new(0.0, 2.0, 9.0), Color {})
+    f.gizmos.line(math.Vec3.new(1.0, 0.0, 5.0), math.Vec3.new(1.0, 0.0, -5.0), Color {})
+    let draws = f.gizmo_draws(100, 100)
+    let .Some(world) = draws[0].instances else { return assert false }
+    assert world.count == 1
+    // The end behind the camera moved onto the near plane, at depth 0; the other is in front, between 0 and 1.
+    assert std.f32.abs(part(world, 0, 2) - 0.0) < 0.000001 && part(world, 0, 5) > 0.0 && part(world, 0, 5) < 1.0
+}

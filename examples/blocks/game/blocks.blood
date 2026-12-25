@@ -1,11 +1,13 @@
-/// An endless world of blocks, walked in first person. Hills of grass over dirt and stone, sandy lowlands and trees
-/// grow chunk by chunk around the player as they walk. W, A, S and D walk, Space jumps, dragging or the arrow keys
-/// look around. A click digs out the block in the middle of the view and a right click builds on it (or 1 and 2);
-/// 4 to 9 choose what to build. Agents walk with `player.walk` and dig and build with `block.break` and `block.place`.
+/// An endless world of blocks, walked in first person, with pigs that wander about. Hills of grass over dirt and
+/// stone, sandy lowlands and trees grow chunk by chunk around the player as they walk. W, A, S and D walk, Space
+/// jumps, the mouse or the arrow keys look around, and 3 flies (through blocks too) or lands. A click digs out the
+/// block in the middle of the view and a right click builds on it (or 1 and 2); 4 to 9 choose what to build. Agents
+/// walk with `player.walk` and dig and build with `block.break` and `block.place`.
 ///
 /// The world is one draw: every block with an open face is an instance of a cube the shader makes, and each chunk keeps
-/// its instances until it or a neighbour changes. New chunks grow in parallel ([[pulse.App.split]]), one part each;
-/// what was dug and built goes out as events.
+/// its instances until it or a neighbour changes; chunks behind the camera are left out. New chunks grow in parallel
+/// ([[pulse.App.split]]), one part each; what was dug and built goes out as events. The pigs are entities with a [[Pig]]
+/// component. The ring in the middle of the view and the outline of the aimed block are gizmos ([[pulse.Gizmos]]).
 namespace blocks
 
 pub const SHADER: str = "examples/blocks/blocks.wgsl"
@@ -16,8 +18,8 @@ pub const SEED: u64 = 7
 /// A chunk is CHUNK by CHUNK columns of HEIGHT blocks.
 pub const CHUNK: i64 = 16
 pub const HEIGHT: i64 = 48
-/// How many chunks around the player's own are kept, in each direction.
-pub const RADIUS: i64 = 4
+/// How many chunks around the player's own are kept, in each direction: the world reaches 160 blocks out.
+pub const RADIUS: i64 = 10
 /// How many new chunks grow in one tick, at most.
 pub const PER_TICK: u64 = 8
 
@@ -32,26 +34,50 @@ pub const JUMP: f32 = 8.4
 pub const GRAVITY: f32 = 28.0
 /// How far away a block can be dug or built on.
 pub const REACH: f32 = 6.0
+/// Meters a second, flying.
+pub const FLY_SPEED: f32 = 14.0
 
-pub const AIR: u8 = 0
-pub const GRASS: u8 = 1
-pub const DIRT: u8 = 2
-pub const STONE: u8 = 3
-pub const SAND: u8 = 4
-pub const WOOD: u8 = 5
-pub const LEAVES: u8 = 6
+/// A kind of block. A chunk keeps each block as its [[Block.code]], one byte, as voxel worlds keep a palette index.
+@derive(Copy, Eq) pub enum Block { Air, Grass, Dirt, Stone, Sand, Wood, Leaves }
 
-pub const NAMES: [str; 7] = ["air", "grass", "dirt", "stone", "sand", "wood", "leaves"]
+/// Every kind, in the order of their codes.
+pub const BLOCKS: [Block; 7] = [Block.Air, Block.Grass, Block.Dirt, Block.Stone, Block.Sand, Block.Wood, Block.Leaves]
 
-/// The color of each kind, in linear light.
-priv const COLORS: [math.Vec3; 7] = [
-    math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, math.Vec3 { x: 0.16, y: 0.5, z: 0.08 }, math.Vec3 { x: 0.3, y: 0.16, z: 0.07 },
-    math.Vec3 { x: 0.3, y: 0.3, z: 0.32 }, math.Vec3 { x: 0.85, y: 0.72, z: 0.38 }, math.Vec3 { x: 0.24, y: 0.13, z: 0.05 },
-    math.Vec3 { x: 0.06, y: 0.3, z: 0.05 },
-]
+pub fn Block.code(b: Block) -> u8 {
+    match b { .Air => 0, .Grass => 1, .Dirt => 2, .Stone => 3, .Sand => 4, .Wood => 5, .Leaves => 6 }
+}
+
+/// The kind of a code; air for one that names none.
+pub fn Block.of(code: u8) -> Block { if code.to_u64() < BLOCKS.len() { BLOCKS[code.to_u64()] } else { Block.Air } }
+
+pub fn Block.name(b: Block) -> str {
+    match b { .Air => "air", .Grass => "grass", .Dirt => "dirt", .Stone => "stone", .Sand => "sand", .Wood => "wood", .Leaves => "leaves" }
+}
+
+/// In linear light.
+pub fn Block.color(b: Block) -> math.Vec3 {
+    match b {
+        .Air => math.Vec3.ZERO,
+        .Grass => math.Vec3.new(0.16, 0.5, 0.08),
+        .Dirt => math.Vec3.new(0.3, 0.16, 0.07),
+        .Stone => math.Vec3.new(0.3, 0.3, 0.32),
+        .Sand => math.Vec3.new(0.85, 0.72, 0.38),
+        .Wood => math.Vec3.new(0.24, 0.13, 0.05),
+        .Leaves => math.Vec3.new(0.06, 0.3, 0.05),
+    }
+}
 
 /// What the number keys 4 to 9 choose for building.
-priv const CHOICES: [u8; 6] = [STONE, DIRT, GRASS, WOOD, LEAVES, SAND]
+priv const CHOICES: [Block; 6] = [Block.Stone, Block.Dirt, Block.Grass, Block.Wood, Block.Leaves, Block.Sand]
+
+/// How many pigs wander around the player, and how far from the player one may get before it is taken away and put
+/// back nearer, out of sight in the fog.
+pub const PIGS: u64 = 24
+pub const PIG_LEASH: f32 = 120.0
+/// A pig's body, as wide and as tall as this, and how fast it walks, in meters a second.
+pub const PIG_HALF_WIDTH: f32 = 0.4
+pub const PIG_HEIGHT: f32 = 0.9
+pub const PIG_SPEED: f32 = 1.6
 
 /// A block's place in the world. The block spans x to x + 1, and so on.
 @derive(Copy, Eq, std.Json) pub struct Cell {
@@ -67,6 +93,20 @@ priv const CHOICES: [u8; 6] = [STONE, DIRT, GRASS, WOOD, LEAVES, SAND]
     pub z: i64
     pub kind: str
 }
+
+/// A pig: where its feet are, which way it faces (in radians, turned right from -z), how fast it falls, and whether it
+/// walks or stands until tick `until`, when it chooses again.
+@derive(Copy, std.Json) pub struct Pig {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub heading: f32
+    pub fall: f32 = 0.0
+    pub walking: bool = false
+    pub until: u64 = 0
+}
+
+pub fn Pig.feet(p: Pig) -> math.Vec3 { math.Vec3.new(p.x, p.y, p.z) }
 
 /// The block in the middle of the view, and the empty cell in front of the face that is looked at.
 @derive(Copy, Eq) pub struct Aim {
@@ -96,6 +136,8 @@ pub struct Chunk {
     pub yaw: f32 = 0.0
     pub pitch: f32 = 0.0
     pub grounded: bool = false
+    /// Flying moves where the player looks, through blocks, with no weight.
+    pub flying: bool = false
 }
 
 pub fn Player.eye(p: Player) -> math.Vec3 { p.at.add(math.Vec3.new(0.0, EYE, 0.0)) }
@@ -111,11 +153,14 @@ pub struct World {
     pub player: Player
     pub aim: Option<Aim> = .None
     /// What a right click builds.
-    pub held: u8 = STONE
+    pub held: Block = Block.Stone
     /// Chunks to grow next, nearest first. A part that [[pulse.App.split]] makes holds the one it grows.
     pub wanted: Vec<(i64, i64)> = []
     pub placed: pulse.Events<Change> = pulse.Events.new()
     pub broken: pulse.Events<Change> = pulse.Events.new()
+    /// The pigs are its entities.
+    pub entities: pulse.World = pulse.World {}
+    pub pigs: pulse.Components<Pig> = pulse.Components.new()
 }
 
 /// The key of a chunk in [[World.chunks]].
@@ -129,22 +174,25 @@ pub fn local(lx: i64, y: i64, lz: i64) -> u64 { ((lx * CHUNK + lz) * HEIGHT + y)
 
 /// The kind at a cell: air above and below the world. A chunk that has not grown yet is solid, so nothing falls
 /// into it.
-pub fn World.at(w: World, c: Cell) -> u8 {
-    if c.y < 0 || c.y >= HEIGHT { return AIR }
+pub fn World.at(w: World, c: Cell) -> Block { Block.of(w.code_at(c)) }
+
+/// The code of the kind at a cell, as [[World.at]] gives it.
+priv fn World.code_at(w: World, c: Cell) -> u8 {
+    if c.y < 0 || c.y >= HEIGHT { return Block.Air.code() }
     let (cx, cz) = (chunk_of(c.x), chunk_of(c.z))
-    let .Some(ch) = w.chunks.get_view(key(cx, cz)) else { return STONE }
+    let .Some(ch) = w.chunks.get_view(key(cx, cz)) else { return Block.Stone.code() }
     ch.cells[local(c.x - cx * CHUNK, c.y, c.z - cz * CHUNK)]
 }
 
 pub fn World.loaded(w: World, c: Cell) -> bool { c.y >= 0 && c.y < HEIGHT && w.chunks.contains(key(chunk_of(c.x), chunk_of(c.z))) }
 
 /// Sets a block in a grown chunk, and marks it and the neighbours it touches to be drawn again.
-fn World.put(mut w: World, c: Cell, kind: u8) {
+fn World.put(mut w: World, c: Cell, kind: Block) {
     let (cx, cz) = (chunk_of(c.x), chunk_of(c.z))
     let (lx, lz) = (c.x - cx * CHUNK, c.z - cz * CHUNK)
     let .Some(i) = w.chunks.index_of_opt(key(cx, cz)) else { return }
     w.chunks.with_value_mut(i, { (mut ch: Chunk) -> () => {
-        ch.cells[local(lx, c.y, lz)] = kind
+        ch.cells[local(lx, c.y, lz)] = kind.code()
         ch.edited = true
         ch.stale = true
     } })
@@ -192,13 +240,14 @@ pub const SHORE: i64 = 20
 /// The same seed always grows the same chunk.
 pub fn grow(cx: i64, cz: i64, seed: u64) -> Chunk {
     let cells: Vec<u8> = []
-    cells.resize_u8((CHUNK * CHUNK * HEIGHT).to_u64(), AIR)
+    cells.resize_u8((CHUNK * CHUNK * HEIGHT).to_u64(), Block.Air.code())
     for lx in 0..CHUNK {
         for lz in 0..CHUNK {
             let top = ground(cx * CHUNK + lx, cz * CHUNK + lz, seed)
             let low = top <= SHORE
             for y in 0..top {
-                cells[local(lx, y, lz)] = if y == top - 1 { if low { SAND } else { GRASS } } else if y >= top - 4 { if low { SAND } else { DIRT } } else { STONE }
+                let kind = if y == top - 1 { if low { Block.Sand } else { Block.Grass } } else if y >= top - 4 { if low { Block.Sand } else { Block.Dirt } } else { Block.Stone }
+                cells[local(lx, y, lz)] = kind.code()
             }
         }
     }
@@ -211,11 +260,11 @@ pub fn grow(cx: i64, cz: i64, seed: u64) -> Chunk {
             for y in (top + 2)..(top + 5) {
                 let ring: i64 = if y < top + 4 { 2 } else { 1 }
                 for dx in (0 - ring)..(ring + 1) { for dz in (0 - ring)..(ring + 1) {
-                    if dx * dx + dz * dz <= ring * ring + 1 { cells[local(lx + dx, y, lz + dz)] = LEAVES }
+                    if dx * dx + dz * dz <= ring * ring + 1 { cells[local(lx + dx, y, lz + dz)] = Block.Leaves.code() }
                 } }
             }
-            cells[local(lx, top + 5, lz)] = LEAVES
-            for y in top..(top + 4) { cells[local(lx, y, lz)] = WOOD }
+            cells[local(lx, top + 5, lz)] = Block.Leaves.code()
+            for y in top..(top + 4) { cells[local(lx, y, lz)] = Block.Wood.code() }
         }
     }
     Chunk { x: cx, z: cz, cells }
@@ -267,21 +316,22 @@ priv fn World.redraw(mut w: World) {
 
 priv fn draw_chunk(w: World, ch: Chunk, cx: i64, cz: i64, mut out: pulse.Instances) {
     let sides: [Cell; 6] = [Cell { x: 1, y: 0, z: 0 }, Cell { x: -1, y: 0, z: 0 }, Cell { x: 0, y: 1, z: 0 }, Cell { x: 0, y: -1, z: 0 }, Cell { x: 0, y: 0, z: 1 }, Cell { x: 0, y: 0, z: -1 }]
+    let air = Block.Air.code()
     for lx in 0..CHUNK { for lz in 0..CHUNK { for y in 0..HEIGHT {
         let kind = ch.cells[local(lx, y, lz)]
-        if kind == AIR { continue }
+        if kind == air { continue }
         let open = false
         for s in sides {
             let (nx, ny, nz) = (lx + s.x, y + s.y, lz + s.z)
             // The bottom of the world is never seen.
             if ny < 0 { continue }
-            let n = if ny >= HEIGHT { AIR } else if nx >= 0 && nx < CHUNK && nz >= 0 && nz < CHUNK { ch.cells[local(nx, ny, nz)] } else { w.at(Cell { x: cx * CHUNK + nx, y: ny, z: cz * CHUNK + nz }) }
-            if n == AIR { open = true }
+            let n = if ny >= HEIGHT { air } else if nx >= 0 && nx < CHUNK && nz >= 0 && nz < CHUNK { ch.cells[local(nx, ny, nz)] } else { w.code_at(Cell { x: cx * CHUNK + nx, y: ny, z: cz * CHUNK + nz }) }
+            if n == air { open = true }
         }
         if !open { continue }
         let (x, z) = (cx * CHUNK + lx, cz * CHUNK + lz)
         // A little difference from block to block, so a field of one kind does not look flat.
-        let color = COLORS[kind.to_u64()].scale(0.9 + 0.2 * hash(x * 31 + y, z, 99))
+        let color = Block.of(kind).color().scale(0.9 + 0.2 * hash(x * 31 + y, z, 99))
         out.push(math.Vec3.new(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5), 1.0, math.Vec4.new(color.x, color.y, color.z, 1.0))
     } } }
 }
@@ -300,20 +350,21 @@ pub fn World.cast(w: World, from: math.Vec3, along: math.Vec3, reach: f32) -> Op
     let before = cell
     let travelled: f32 = 0.0
     while travelled <= reach {
-        if w.loaded(cell) && w.at(cell) != AIR { return .Some(Aim { block: cell, before }) }
+        if w.loaded(cell) && w.at(cell) != Block.Air { return .Some(Aim { block: cell, before }) }
         before = cell
         if next.x <= next.y && next.x <= next.z { travelled = next.x; cell.x += step.x; next.x += delta.x } else if next.y <= next.z { travelled = next.y; cell.y += step.y; next.y += delta.y } else { travelled = next.z; cell.z += step.z; next.z += delta.z }
     }
     .None
 }
 
-/// Whether the player's body, with its feet at `at`, is inside a solid block.
-pub fn World.blocked(w: World, at: math.Vec3) -> bool {
+/// Whether a body (the player's unless told otherwise), with its feet at `at`, is inside a solid block.
+pub fn World.blocked(w: World, at: math.Vec3, half: f32 = HALF_WIDTH, tall: f32 = BODY) -> bool {
     let e: f32 = 0.001
-    for x in std.f32.floor(at.x - HALF_WIDTH + e).to_i64()..(std.f32.floor(at.x + HALF_WIDTH - e).to_i64() + 1) {
-        for y in std.f32.floor(at.y + e).to_i64()..(std.f32.floor(at.y + BODY - e).to_i64() + 1) {
-            for z in std.f32.floor(at.z - HALF_WIDTH + e).to_i64()..(std.f32.floor(at.z + HALF_WIDTH - e).to_i64() + 1) {
-                if w.at(Cell { x, y, z }) != AIR { return true }
+    let air = Block.Air.code()
+    for x in std.f32.floor(at.x - half + e).to_i64()..(std.f32.floor(at.x + half - e).to_i64() + 1) {
+        for y in std.f32.floor(at.y + e).to_i64()..(std.f32.floor(at.y + tall - e).to_i64() + 1) {
+            for z in std.f32.floor(at.z - half + e).to_i64()..(std.f32.floor(at.z + half - e).to_i64() + 1) {
+                if w.code_at(Cell { x, y, z }) != air { return true }
             }
         }
     }
@@ -326,21 +377,21 @@ priv fn World.would_hold(w: World, c: Cell) -> bool {
     c.x.to_f32() < p.x + HALF_WIDTH && c.x.to_f32() + 1.0 > p.x - HALF_WIDTH && c.z.to_f32() < p.z + HALF_WIDTH && c.z.to_f32() + 1.0 > p.z - HALF_WIDTH && c.y.to_f32() < p.y + BODY && c.y.to_f32() + 1.0 > p.y
 }
 
-/// Moves the feet along one axis by `by`, and stops them at the face of the first block in the way. Gives whether a
-/// block stopped them.
-priv fn World.slide(mut w: World, axis: u64, by: f32) -> bool {
-    let to = w.player.at
+/// Moves the feet of a body `half` wide and `tall` high along one axis by `by`, and stops them at the face of the first
+/// block in the way. Gives whether a block stopped them.
+priv fn World.slide(w: World, mut at: math.Vec3, axis: u64, by: f32, half: f32 = HALF_WIDTH, tall: f32 = BODY) -> bool {
+    let to = at
     if axis == 0 { to.x += by } else if axis == 1 { to.y += by } else { to.z += by }
-    if !w.blocked(to) {
-        w.player.at = to
+    if !w.blocked(to, half, tall) {
+        at = to
         return false
     }
     // Against the block's face, a hair away from it.
     let gap: f32 = 0.001
-    if axis == 0 { to.x = if by > 0.0 { std.f32.floor(to.x + HALF_WIDTH) - HALF_WIDTH - gap } else { std.f32.floor(to.x - HALF_WIDTH) + 1.0 + HALF_WIDTH + gap } }
-    else if axis == 1 { to.y = if by > 0.0 { std.f32.floor(to.y + BODY) - BODY - gap } else { std.f32.floor(to.y) + 1.0 } }
-    else { to.z = if by > 0.0 { std.f32.floor(to.z + HALF_WIDTH) - HALF_WIDTH - gap } else { std.f32.floor(to.z - HALF_WIDTH) + 1.0 + HALF_WIDTH + gap } }
-    if !w.blocked(to) { w.player.at = to }
+    if axis == 0 { to.x = if by > 0.0 { std.f32.floor(to.x + half) - half - gap } else { std.f32.floor(to.x - half) + 1.0 + half + gap } }
+    else if axis == 1 { to.y = if by > 0.0 { std.f32.floor(to.y + tall) - tall - gap } else { std.f32.floor(to.y) + 1.0 } }
+    else { to.z = if by > 0.0 { std.f32.floor(to.z + half) - half - gap } else { std.f32.floor(to.z - half) + 1.0 + half + gap } }
+    if !w.blocked(to, half, tall) { at = to }
     true
 }
 
@@ -350,11 +401,25 @@ priv fn look(mut w: World, step: pulse.Step) {
     w.player.pitch = std.num.clamp(w.player.pitch + step.input.orbit.y, -1.55, 1.55)
 }
 
-/// Walks where the player looks, falls, and jumps from the ground; the blocks stop the body one axis at a time.
+/// Walks where the player looks, falls, and jumps from the ground; the blocks stop the body one axis at a time. Flying
+/// goes where the player looks and up with Space, through anything. 3 starts and ends a flight; landing inside the
+/// ground comes up out of it.
 priv fn walk(mut w: World, step: pulse.Step) {
+    if step.input.choice == .Some(3) {
+        w.player.flying = !w.player.flying
+        w.player.velocity = math.Vec3.ZERO
+        if !w.player.flying { while w.blocked(w.player.at) && w.player.at.y < HEIGHT.to_f32() { w.player.at.y += 1.0 } }
+    }
     let p = w.player
-    let ahead = math.Vec3.new(std.f32.sin(p.yaw), 0.0, 0.0 - std.f32.cos(p.yaw))
     let right = math.Vec3.new(std.f32.cos(p.yaw), 0.0, std.f32.sin(p.yaw))
+    if p.flying {
+        let wish = p.forward().scale(step.input.walk.y).add(right.scale(step.input.walk.x)).add(math.Vec3.new(0.0, if step.input.jump { 1.0 } else { 0.0 }, 0.0))
+        let fast = if wish.length() > 1.0 { FLY_SPEED / wish.length() } else { FLY_SPEED }
+        w.player.at = p.at.add(wish.scale(fast * step.dt))
+        w.player.grounded = false
+        return
+    }
+    let ahead = math.Vec3.new(std.f32.sin(p.yaw), 0.0, 0.0 - std.f32.cos(p.yaw))
     let wish = ahead.scale(step.input.walk.y).add(right.scale(step.input.walk.x))
     let speed = if wish.length() > 1.0 { SPEED / wish.length() } else { SPEED }
     w.player.velocity.x = wish.x * speed
@@ -362,9 +427,11 @@ priv fn walk(mut w: World, step: pulse.Step) {
     if step.input.jump && p.grounded { w.player.velocity.y = JUMP }
     w.player.velocity.y = std.f32.max(w.player.velocity.y - GRAVITY * step.dt, -50.0)
     let v = w.player.velocity
-    if w.slide(0, v.x * step.dt) { w.player.velocity.x = 0.0 }
-    if w.slide(2, v.z * step.dt) { w.player.velocity.z = 0.0 }
-    let stopped = w.slide(1, v.y * step.dt)
+    let at = w.player.at
+    if w.slide(mut at, 0, v.x * step.dt) { w.player.velocity.x = 0.0 }
+    if w.slide(mut at, 2, v.z * step.dt) { w.player.velocity.z = 0.0 }
+    let stopped = w.slide(mut at, 1, v.y * step.dt)
+    w.player.at = at
     w.player.grounded = stopped && v.y <= 0.0
     if stopped { w.player.velocity.y = 0.0 }
 }
@@ -375,24 +442,107 @@ priv fn load(mut w: World) {
     w.wanted = w.missing()
 }
 
+/// The height of the ground in a grown column: the first air above a solid block, from the top. `.None` when its
+/// chunk has not grown.
+priv fn World.surface(w: World, x: i64, z: i64) -> Option<f32> {
+    if !w.loaded(Cell { x, y: 0, z }) { return .None }
+    let y = HEIGHT - 1
+    while y >= 0 && w.at(Cell { x, y, z }) == Block.Air { y -= 1 }
+    .Some((y + 1).to_f32())
+}
+
+/// A place for a pig on the ground, `near` to `far` blocks from the player in a direction the hash chooses.
+priv fn World.pig_spot(w: World, n: u64, tick: u64, near: f32, far: f32) -> Option<math.Vec3> {
+    let turn = hash(n.to_i64(), tick.to_i64(), w.seed + 3) * 6.2831855
+    let out = near + (far - near) * hash(n.to_i64(), tick.to_i64(), w.seed + 4)
+    let (x, z) = (std.f32.floor(w.player.at.x + std.f32.cos(turn) * out).to_i64(), std.f32.floor(w.player.at.z + std.f32.sin(turn) * out).to_i64())
+    let .Some(y) = w.surface(x, z) else { return .None }
+    let at = math.Vec3.new(x.to_f32() + 0.5, y, z.to_f32() + 0.5)
+    if w.blocked(at, PIG_HALF_WIDTH, PIG_HEIGHT) { return .None }
+    .Some(at)
+}
+
+/// The herd, on the ground around the player.
+priv fn World.spawn_pigs(mut w: World) {
+    for n in 0..PIGS {
+        let .Some(at) = w.pig_spot(n, 0, 4.0, 40.0) else { continue }
+        let e = w.entities.spawn("pig")
+        w.pigs.insert(e, Pig { x: at.x, y: at.y, z: at.z, heading: hash(n.to_i64(), 7, w.seed) * 6.2831855 })
+    }
+}
+
+/// Each pig walks one way for a while or stands, then chooses again; hops up a block in its way; falls; and, far from
+/// the player, is put back nearer.
+priv fn pigs(mut w: World, step: pulse.Step) {
+    // Out of the world while they move, so each can look at the world it moves in.
+    let herd: pulse.Components<Pig> = std.mem.replace(mut w.pigs, pulse.Components.new())
+    let me = w
+    herd.each_mut { (e: pulse.Entity, mut p: Pig) -> () =>
+        let i = e.index.to_i64()
+        let t = step.tick.to_i64()
+        let feet = p.feet()
+        let (dx, dz) = (feet.x - me.player.at.x, feet.z - me.player.at.z)
+        if dx * dx + dz * dz > PIG_LEASH * PIG_LEASH {
+            if me.pig_spot(e.index.to_u64(), step.tick, 70.0, 100.0) is .Some(at) {
+                p.x = at.x
+                p.y = at.y
+                p.z = at.z
+                p.fall = 0.0
+            }
+            return
+        }
+        // A pig in a chunk that has not grown waits for it.
+        if !me.loaded(Cell { x: std.f32.floor(p.x).to_i64(), y: 0, z: std.f32.floor(p.z).to_i64() }) { return }
+        if step.tick >= p.until {
+            p.walking = hash(i, t, me.seed + 5) < 0.6
+            p.heading = hash(i, t, me.seed + 6) * 6.2831855
+            p.until = step.tick + 60 + (hash(i, t, me.seed + 7) * 180.0).to_u64()
+        }
+        let speed = if p.walking { PIG_SPEED * step.dt } else { 0.0 }
+        let at = feet
+        let bumped = me.slide(mut at, 0, std.f32.sin(p.heading) * speed, PIG_HALF_WIDTH, PIG_HEIGHT)
+        bumped = me.slide(mut at, 2, 0.0 - std.f32.cos(p.heading) * speed, PIG_HALF_WIDTH, PIG_HEIGHT) || bumped
+        p.fall = std.f32.max(p.fall - GRAVITY * step.dt, -50.0)
+        let landed = me.slide(mut at, 1, p.fall * step.dt, PIG_HALF_WIDTH, PIG_HEIGHT) && p.fall <= 0.0
+        if landed { p.fall = if bumped { JUMP } else { 0.0 } }
+        p.x = at.x
+        p.y = at.y
+        p.z = at.z
+    }
+    w.pigs = herd
+}
+
+/// A pig as cubes of the block shader: a body, a head and a snout ahead of it, and four legs.
+priv fn draw_pig(p: Pig, mut out: pulse.Instances) {
+    let ahead = math.Vec3.new(std.f32.sin(p.heading), 0.0, 0.0 - std.f32.cos(p.heading))
+    let side = math.Vec3.new(std.f32.cos(p.heading), 0.0, std.f32.sin(p.heading))
+    let feet = p.feet()
+    let pink = math.Vec4.new(0.85, 0.42, 0.48, 1.0)
+    let dark = math.Vec4.new(0.62, 0.24, 0.3, 1.0)
+    for a in [-0.22f32, 0.22] { out.push(feet.add(ahead.scale(a)).add(math.Vec3.new(0.0, 0.5, 0.0)), 0.56, pink) }
+    out.push(feet.add(ahead.scale(0.6)).add(math.Vec3.new(0.0, 0.66, 0.0)), 0.44, pink)
+    out.push(feet.add(ahead.scale(0.86)).add(math.Vec3.new(0.0, 0.6, 0.0)), 0.18, dark)
+    for a in [-0.3f32, 0.3] { for b in [-0.18f32, 0.18] { out.push(feet.add(ahead.scale(a)).add(side.scale(b)).add(math.Vec3.new(0.0, 0.11, 0.0)), 0.22, pink) } }
+}
+
 /// Looks for the block in the middle of the view.
 priv fn aim(mut w: World) { w.aim = w.cast(w.player.eye(), w.player.forward(), REACH) }
 
 /// Digs out a block, if there is one, and tells.
 pub fn World.dig(mut w: World, c: Cell, tick: u64) {
     let kind = w.at(c)
-    if !w.loaded(c) || kind == AIR { return }
-    w.put(c, AIR)
-    w.broken.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: NAMES[kind.to_u64()] })
+    if !w.loaded(c) || kind == Block.Air { return }
+    w.put(c, Block.Air)
+    w.broken.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: kind.name() })
 }
 
 /// Puts a block into an empty cell, and tells. Sand drops onto what is under it.
-pub fn World.build(mut w: World, c: Cell, kind: u8, tick: u64) {
-    if !w.loaded(c) || w.at(c) != AIR || kind == AIR || kind.to_u64() >= NAMES.len() || w.would_hold(c) { return }
+pub fn World.build(mut w: World, c: Cell, kind: Block, tick: u64) {
+    if !w.loaded(c) || w.at(c) != Block.Air || kind == Block.Air || w.would_hold(c) { return }
     let at = c
-    if kind == SAND { while at.y > 0 && w.at(Cell { x: at.x, y: at.y - 1, z: at.z }) == AIR { at.y -= 1 } }
+    if kind == Block.Sand { while at.y > 0 && w.at(Cell { x: at.x, y: at.y - 1, z: at.z }) == Block.Air { at.y -= 1 } }
     w.put(at, kind)
-    w.placed.send(tick, Change { x: at.x, y: at.y, z: at.z, kind: NAMES[kind.to_u64()] })
+    w.placed.send(tick, Change { x: at.x, y: at.y, z: at.z, kind: kind.name() })
 }
 
 priv fn cell_of(a: pulse.Action) -> Cell { Cell { x: a.integer("x"), y: a.integer("y"), z: a.integer("z") } }
@@ -404,11 +554,11 @@ pub fn World.refusal(w: World, a: pulse.Action) -> Option<str> {
     match a.name {
         "block.break" => {
             if !w.loaded(c) { return .Some("$at is not in a grown chunk") }
-            if w.at(c) == AIR { return .Some("there is no block at $at") }
+            if w.at(c) == Block.Air { return .Some("there is no block at $at") }
         },
         "block.place" => {
             if !w.loaded(c) { return .Some("$at is not in a grown chunk") }
-            if w.at(c) != AIR { return .Some("$at holds ${NAMES[w.at(c).to_u64()]}") }
+            if w.at(c) != Block.Air { return .Some("$at holds ${w.at(c).name()}") }
             if w.would_hold(c) { return .Some("the player stands at $at") }
         },
         _ => (),
@@ -416,7 +566,7 @@ pub fn World.refusal(w: World, a: pulse.Action) -> Option<str> {
     .None
 }
 
-/// A click or 1 digs, a right click or 2 builds, 4 to 9 choose; then the actions of the tick.
+/// A click or 1 digs, a right click or 2 builds, 4 to 9 choose; then the actions of the tick; then it aims again.
 priv fn act(mut w: World, step: pulse.Step) {
     let dig = step.input.click == .Some(1) || step.input.choice == .Some(1)
     let build = step.input.click == .Some(2) || step.input.choice == .Some(2)
@@ -429,10 +579,12 @@ priv fn act(mut w: World, step: pulse.Step) {
         if w.refusal(a).is_some() { continue }
         match a.name {
             "block.break" => w.dig(cell_of(a), step.tick),
-            "block.place" => w.build(cell_of(a), a.integer("kind").to_u8(), step.tick),
+            "block.place" => w.build(cell_of(a), Block.of(a.integer("kind").to_u8()), step.tick),
             _ => (),
         }
     }
+    // What was dug or built may change what is in the middle of the view.
+    aim(mut w)
 }
 
 /// The state as `pulse inspect state` shows it.
@@ -443,10 +595,12 @@ priv fn act(mut w: World, step: pulse.Step) {
     pub yaw: f32
     pub pitch: f32
     pub grounded: bool
+    pub flying: bool
     pub chunk: Vec<i64>
     pub chunks: u64
     pub edited_chunks: u64
     pub held: str
+    pub pigs: u64
     /// The block in the middle of the view, and where a right click would build: null when none is in reach.
     pub aimed: Option<Cell>
     pub build_at: Option<Cell>
@@ -462,6 +616,7 @@ pub fn World.seeded(seed: u64) -> World {
     while w.blocked(w.player.at) { w.player.at.y += 1.0 }
     w.redraw()
     w.aim = w.cast(w.player.eye(), w.player.forward(), REACH)
+    w.spawn_pigs()
     w
 }
 
@@ -472,15 +627,16 @@ impl pulse.App for World {
     fn meshes(_w: World) -> Vec<pulse.Mesh> { [] }
     fn textures(_w: World) -> Vec<pulse.Texture> { [] }
     fn bodies(_w: World) -> Vec<pulse.Body> { [] }
-    fn systems() -> Vec<str> { ["look", "walk", "load", "grow", "aim", "act", "draw"] }
+    fn systems() -> Vec<str> { ["look", "walk", "pigs", "load", "grow", "aim", "act", "draw"] }
     fn access() -> Vec<pulse.SystemAccess> {
         [
             pulse.SystemAccess { system: "look", writes: ["player"] },
             pulse.SystemAccess { system: "walk", reads: ["chunks"], writes: ["player"] },
+            pulse.SystemAccess { system: "pigs", reads: ["chunks", "player"], writes: ["pigs"] },
             pulse.SystemAccess { system: "load", reads: ["player"], writes: ["chunks", "wanted"] },
             pulse.SystemAccess { system: "grow", reads: ["wanted"], writes: ["chunks"] },
             pulse.SystemAccess { system: "aim", reads: ["player", "chunks"], writes: ["aim"] },
-            pulse.SystemAccess { system: "act", reads: ["aim", "player"], writes: ["chunks", "held", "placed", "broken"] },
+            pulse.SystemAccess { system: "act", reads: ["player"], writes: ["aim", "chunks", "held", "placed", "broken"] },
             pulse.SystemAccess { system: "draw", reads: ["chunks"], writes: ["chunks"] },
         ]
     }
@@ -498,15 +654,21 @@ impl pulse.App for World {
         own
     }
     fn denied(w: World, action: pulse.Action) -> Option<str> { w.refusal(action) }
+    fn mouse_look() -> bool { true }
+    fn entities(w: World) -> Vec<pulse.EntityRow> {
+        let rows = w.entities.rows()
+        w.pigs.add_to_rows("pig", mut rows)
+        rows
+    }
     fn state(w: World) -> std.json.Value {
         let (aimed, build_at): (Option<Cell>, Option<Cell>) = if w.aim is .Some(a) { (.Some(a.block), .Some(a.before)) } else { (.None, .None) }
         let p = w.player
         let edited: u64 = 0
         for ch in w.chunks.values_view() { if ch.edited { edited += 1 } }
         pulse.reflect(Summary {
-            seed: w.seed, player: [p.at.x, p.at.y, p.at.z], yaw: p.yaw, pitch: p.pitch, grounded: p.grounded,
+            seed: w.seed, player: [p.at.x, p.at.y, p.at.z], yaw: p.yaw, pitch: p.pitch, grounded: p.grounded, flying: p.flying,
             chunk: [chunk_of(std.f32.floor(p.at.x).to_i64()), chunk_of(std.f32.floor(p.at.z).to_i64())],
-            chunks: w.chunks.len(), edited_chunks: edited, held: NAMES[w.held.to_u64()], aimed, build_at,
+            chunks: w.chunks.len(), edited_chunks: edited, held: w.held.name(), pigs: w.pigs.len(), aimed, build_at,
         })
     }
     fn event_names() -> Vec<str> { ["block.placed", "block.broken"] }
@@ -519,6 +681,7 @@ impl pulse.App for World {
         match system {
             "look" => look(mut w, step),
             "walk" => walk(mut w, step),
+            "pigs" => pigs(mut w, step),
             "load" => load(mut w),
             "grow" => w.grow_wanted(),
             "aim" => aim(mut w),
@@ -552,24 +715,25 @@ impl pulse.App for World {
     fn frame(w: World, aspect: f32) -> pulse.Frame {
         let eye = w.player.eye()
         let ahead = w.player.forward()
-        let frame = pulse.Frame { clear: SKY, camera: pulse.Camera.perspective(eye, eye.add(ahead), 1.2217305, aspect, 0.05, 200.0) }
+        let frame = pulse.Frame { clear: SKY, camera: pulse.Camera.perspective(eye, eye.add(ahead), 1.2217305, aspect, 0.05, 300.0) }
         let all = pulse.Instances { count: 0, bytes: [] }
+        // A chunk wholly behind the eye is left out: past this distance behind it, no part of one can be in view.
+        let behind = (CHUNK.to_f32() * 0.71 + 1.0) * 1.42
         for ch in w.chunks.values_view() {
+            let middle = math.Vec3.new((ch.x * CHUNK).to_f32() + CHUNK.to_f32() * 0.5, eye.y, (ch.z * CHUNK).to_f32() + CHUNK.to_f32() * 0.5)
+            let to = middle.sub(eye)
+            if to.x * ahead.x + to.z * ahead.z < 0.0 - behind { continue }
             all.bytes.append_copy(ch.drawn)
             all.count += ch.count
         }
+        w.pigs.each { (_e: pulse.Entity, p: Pig) -> () => draw_pig(p, mut all) }
         frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(all) })
-        // The block in the middle of the view, a little lighter, drawn over the same place.
+        // The outline of the block in the middle of the view, a hair outside it, and a ring in the middle of the view.
         if w.aim is .Some(a) {
-            let mark = pulse.Instances { count: 0, bytes: [] }
-            let c = COLORS[w.at(a.block).to_u64()].scale(1.7)
-            mark.push(math.Vec3.new(a.block.x.to_f32() + 0.5, a.block.y.to_f32() + 0.5, a.block.z.to_f32() + 0.5), 1.004, math.Vec4.new(c.x, c.y, c.z, 1.0))
-            frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(mark) })
+            let low = math.Vec3.new(a.block.x.to_f32(), a.block.y.to_f32(), a.block.z.to_f32())
+            frame.gizmos.cuboid(low.sub(math.Vec3.splat(0.004)), low.add(math.Vec3.splat(1.004)), pulse.Color { r: 0.02, g: 0.02, b: 0.02 })
         }
-        // A small dot in the middle of the view, over everything.
-        let dot = pulse.Instances { count: 0, bytes: [] }
-        dot.push(eye.add(ahead.scale(0.3)), 0.004, math.Vec4.new(1.0, 1.0, 1.0, 1.0))
-        frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER, depth: false, cull_back: false }, vertices: 36, instances: .Some(dot) })
+        frame.gizmos.circle_2d(math.Vec2.ZERO, 9.0, pulse.Color { r: 1.0, g: 1.0, b: 1.0 })
         frame
     }
 }

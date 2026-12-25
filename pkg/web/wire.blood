@@ -62,12 +62,15 @@ pub fn frame_bytes(frame: pulse.Frame, width: u32, height: u32) -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_u32_le(FRAME_MAGIC)
     // A batch of no instances draws nothing, as on the desktop, so it is left out.
+    let gizmos = frame.gizmo_draws(width, height)
+    let drawn = frame.draws.len()
     let empty: u64 = 0
     for d in frame.draws { if d.instances is .Some(b) && b.count == 0 { empty += 1 } }
-    out.push_u32_le((frame.draws.len() - empty).to_u32())
+    out.push_u32_le((drawn + gizmos.len() - empty).to_u32())
     for c in [frame.clear.r, frame.clear.g, frame.clear.b, frame.clear.a] { out.push_u32_le(c.to_f32().to_bits()) }
     let clip_from_world = frame.camera.clip_from_world()
-    for d in frame.draws {
+    for at in 0..(drawn + gizmos.len()) {
+        let d = if at < drawn { frame.draws[at] } else { gizmos[at - drawn] }
         if d.instances is .Some(b) && b.count == 0 { continue }
         run(mut out, std.bytes.of_str(d.material.shader))
         out.push_u32_le(flags_of(d.material))

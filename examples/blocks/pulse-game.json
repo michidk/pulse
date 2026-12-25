@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "blocks",
-  "purpose": "An endless world of blocks, walked in first person, to dig into and build on.",
+  "purpose": "An endless world of blocks, walked or flown in first person, with pigs wandering about, to dig into and build on.",
   "command": [
     "../../build/examples/blocks"
   ],

@@ -6,7 +6,7 @@ priv fn sim() -> pulse.Sim<World> { pulse.Sim { app: World.seeded(SEED), scene: 
 
 priv fn top_of(w: World, x: i64, z: i64) -> i64 {
     let y = HEIGHT - 1
-    while y >= 0 && w.at(Cell { x, y, z }) == AIR { y -= 1 }
+    while y >= 0 && w.at(Cell { x, y, z }) == Block.Air { y -= 1 }
     y
 }
 
@@ -20,7 +20,7 @@ test "a chunk grows the same from the same seed, on negative columns too, and th
     for ch in w.chunks.values_view() { drawn += ch.count.to_u64(); assert !ch.stale }
     assert drawn > side * side * 256 && drawn < side * side * 256 * 4
     // The ground under the player is a block.
-    assert w.at(Cell { x: 8, y: std.f32.floor(w.player.at.y).to_i64() - 1, z: 8 }) != AIR
+    assert w.at(Cell { x: 8, y: std.f32.floor(w.player.at.y).to_i64() - 1, z: 8 }) != Block.Air
 }
 
 test "the player stands, walks, is stopped by a wall, jumps and lands" {
@@ -34,7 +34,7 @@ test "the player stands, walks, is stopped by a wall, jumps and lands" {
         let (x, z) = (std.f32.floor(s.app.player.at.x).to_i64(), std.f32.floor(s.app.player.at.z).to_i64() - 2)
         let y = std.f32.floor(s.app.player.at.y).to_i64()
         let left: i64 = -1
-        for dx in left..2 { for dy in 0..3 { s.app.put(Cell { x: x + dx, y: y + dy.to_i64(), z }, STONE) } }
+        for dx in left..2 { for dy in 0..3 { s.app.put(Cell { x: x + dx, y: y + dy.to_i64(), z }, Block.Stone) } }
         for _ in 0..60 { s.step(pulse.Input { walk: math.Vec2.new(0.0, 1.0) }) }
         assert std.f32.abs(s.app.player.at.z - (z.to_f32() + 1.0 + HALF_WIDTH)) < 0.01 && !s.app.blocked(s.app.player.at)
         // A jump goes up and comes down where it started.
@@ -71,13 +71,13 @@ test "the middle of the view digs and builds, the actions do too, and each chang
         let .Some(aim) = s.app.aim else { assert false; return }
         s.step(pulse.Input { click: .Some(1) })
         told.append_move(s.app.take_events())
-        assert s.app.at(aim.block) == AIR
+        assert s.app.at(aim.block) == Block.Air
         s.step(pulse.Input { choice: .Some(5) })
-        assert s.app.held == DIRT
+        assert s.app.held == Block.Dirt
         let .Some(next) = s.app.aim else { assert false; return }
         s.step(pulse.Input { click: .Some(2) })
         told.append_move(s.app.take_events())
-        assert s.app.at(next.before) == DIRT
+        assert s.app.at(next.before) == Block.Dirt
         let (x, z): (i64, i64) = (20, -5)
         let top = top_of(s.app, x, z)
         assert s.app.refusal(pulse.Action { name: "block.break", args: args("{\"x\":20,\"y\":47,\"z\":-5}") }).is_some()
@@ -87,9 +87,59 @@ test "the middle of the view digs and builds, the actions do too, and each chang
         s.step(pulse.Input {}, [], [pulse.Action { name: "block.place", args: args("{\"x\":$x,\"y\":40,\"z\":$z,\"kind\":4}") }])
         told.append_move(s.app.take_events())
         // Sand drops into the hole that was dug.
-        assert s.app.at(Cell { x, y: top, z }) == SAND
+        assert s.app.at(Cell { x, y: top, z }) == Block.Sand
         assert told.len() == 4 && told[0].name == "block.broken" && told[1].name == "block.placed" && told[2].name == "block.broken"
         assert pulse.value_at(told[3].data, "kind").encode() == "\"sand\""
         assert pulse.value_at(s.app.state(), "edited_chunks").encode() != "0"
+    }
+}
+
+test "each kind keeps its code, and a code that names none is air" {
+    for b in BLOCKS { assert Block.of(b.code()) == b }
+    assert Block.of(200) == Block.Air && Block.Sand.name() == "sand"
+}
+
+test "the pigs are entities that wander on the ground near the player, and never into a block" {
+    provide { std.tasks.PoolTasks } {
+        let s = sim()
+        let herd = s.app.pigs.len()
+        assert herd > PIGS / 2 && s.app.entities().len() == herd
+        assert pulse.value_at(s.app.state(), "pigs").encode() == "$herd"
+        let before: Vec<math.Vec3> = []
+        s.app.pigs.each { (_e: pulse.Entity, p: Pig) -> () => before.push(p.feet()) }
+        for _ in 0..400 { s.step() }
+        let moved: u64 = 0
+        let i: u64 = 0
+        let w = s.app
+        s.app.pigs.each { (_e: pulse.Entity, p: Pig) -> () =>
+            if p.feet().sub(before[i]).length() > 1.0 { moved += 1 }
+            assert !w.blocked(p.feet(), PIG_HALF_WIDTH, PIG_HEIGHT)
+            assert p.feet().sub(w.player.at).length() < PIG_LEASH + 60.0
+            i += 1
+        }
+        assert moved > herd / 4
+    }
+}
+
+test "3 flies through a wall and up with Space, and 3 again lands on the ground" {
+    provide { std.tasks.PoolTasks } {
+        let s = sim()
+        s.app.player.yaw = 0.0
+        s.app.player.pitch = 0.0
+        let start = s.app.player.at
+        let (x, z, y) = (std.f32.floor(start.x).to_i64(), std.f32.floor(start.z).to_i64() - 2, std.f32.floor(start.y).to_i64())
+        let left: i64 = -1
+        for dx in left..2 { for dy in 0..3 { s.app.put(Cell { x: x + dx, y: y + dy.to_i64(), z }, Block.Stone) } }
+        s.step(pulse.Input { choice: .Some(3) })
+        assert s.app.player.flying
+        for _ in 0..30 { s.step(pulse.Input { walk: math.Vec2.new(0.0, 1.0) }) }
+        assert start.z - s.app.player.at.z > FLY_SPEED * 0.4
+        let level = s.app.player.at.y
+        for _ in 0..30 { s.step(pulse.Input { jump: true }) }
+        assert s.app.player.at.y > level + FLY_SPEED * 0.4
+        s.step(pulse.Input { choice: .Some(3) })
+        assert !s.app.player.flying
+        for _ in 0..240 { s.step() }
+        assert s.app.player.grounded && !s.app.blocked(s.app.player.at)
     }
 }

@@ -54,7 +54,8 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   `key-up`, `move --x --y` (pixels of the session's picture), `button-down`/`button-up --button left|right|middle`,
   `scroll --lines`, `text --text 2`. The host turns it into controls and actions exactly as a window does, and the
   reply lists what each event did, or that nothing reads it. A left drag gives `camera.orbit` (half a turn across the
-  picture), a press and release in one place gives `pointer.click` (button 1 left, 2 right), the wheel gives
+  picture; the other way round in a game whose `App.mouse_look` is on, such as blocks, so the view follows the
+  pointer), a press and release in one place gives `pointer.click` (button 1 left, 2 right), the wheel gives
   `camera.zoom` and a move gives `pointer.move`. `W`, `A`, `S` and `D` hold `player.walk` and `Space` holds
   `player.jump`; in a window, Space pauses instead for a game that does not read `player.jump`, and `P` always
   pauses. A window also reads the first Linux gamepad

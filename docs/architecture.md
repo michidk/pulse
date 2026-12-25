@@ -178,6 +178,16 @@ hide it. The particle example adds light, for which the order among the particle
 checks both on pixels: two lights in one place read back as their sum in linear light, and a cube in front of a light
 keeps exactly its own color until the depth test is turned off.
 
+## Gizmos
+
+A frame may carry `pulse.Gizmos`, lines in the manner of Bevy's gizmos: `line` and `cuboid` in the world, and
+`line_2d` and `circle_2d` on the screen, in pixels from the middle of the picture with y up, all `Gizmos.width` pixels
+wide and unlit. `Frame.gizmo_draws` lowers them after the frame's draws into at most two instanced draws, one with
+depth for the world and one over everything for the screen: each line is one instance of 32 bytes, its ends in device
+coordinates (cut at the near plane on the CPU), half its width and its color, and `pulse.GIZMO_SHADER` makes a quad
+of it, square to the line in pixels by the aspect in `Sprites.camera_right.w`. A frame names that shader
+`pulse:gizmo`; the desktop renderer and the page compile the embedded source for it instead of reading a file.
+
 ## Post processing
 
 A frame may finish its picture with `pulse.Post`, in the order Bevy uses: the draws go to an HDR picture

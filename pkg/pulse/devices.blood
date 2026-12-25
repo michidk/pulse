@@ -54,6 +54,8 @@ pub fn key_known(name: str) -> bool {
 pub struct Devices {
     pub pointer: Option<math.Vec2> = .None
     pub buttons: Vec<str> = []
+    /// A drag turns the view the way the pointer moves: see [[App.mouse_look]].
+    pub mouse_look: bool = false
     /// Where the pointer was when a button went down, until it goes up: a click if it has not moved far.
     pub pressed_at: Option<math.Vec2> = .None
     /// The id of the UI node that has the focus, or "": see [[Devices.feed_ui]].
@@ -73,8 +75,9 @@ pub fn Devices.feed(mut d: Devices, e: DeviceEvent) -> Vec<Effect> {
             let at = math.Vec2.new(std.f32.clamp(x, 0.0, 1.0), std.f32.clamp(y, 0.0, 1.0))
             if d.buttons.contains("left") && d.pointer is .Some(was) {
                 let turn = std.json.object()
-                turn.push("yaw", std.json.Value.from_f64((was.x - at.x).to_f64() * DRAG_DEGREES))
-                turn.push("pitch", std.json.Value.from_f64((at.y - was.y).to_f64() * DRAG_DEGREES))
+                let way: f64 = if d.mouse_look { -1.0 } else { 1.0 }
+                turn.push("yaw", std.json.Value.from_f64((was.x - at.x).to_f64() * DRAG_DEGREES * way))
+                turn.push("pitch", std.json.Value.from_f64((at.y - was.y).to_f64() * DRAG_DEGREES * way))
                 out.push(Effect.Act { action: Action { name: "camera.orbit", args: turn.finish() } })
             }
             let p = std.json.object()

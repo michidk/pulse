@@ -1,11 +1,13 @@
 /// The acceptance checks of the blocks example: the grass in the middle of the view is drawn green under a blue sky,
-/// and a click digs it out.
+/// and a click digs it out, so the lit top of the block gives way to the shaded wall of the hole.
 /// `pulse verify blocks` runs them through this binary.
 namespace blocks.host
 
 /// Whether a pixel is the green of grass, and whether it is the blue of the sky.
 priv fn green(c: [u8]) -> bool { c[1].to_u64() > c[0].to_u64() + 30 && c[1].to_u64() > c[2].to_u64() + 10 }
 priv fn sky(c: [u8]) -> bool { c[2].to_u64() > c[0].to_u64() + 40 && c[2].to_u64() > c[1].to_u64() + 20 }
+/// Whether a pixel is darker than another by a tenth or more.
+priv fn dimmer(c: [u8], than: [u8]) -> bool { (c[0].to_u64() + c[1].to_u64() + c[2].to_u64()) * 10 < (than[0].to_u64() + than[1].to_u64() + than[2].to_u64()) * 9 }
 
 fn verify_blocks(dir: str, mut v: pulse.host.Verify) needs { std.tasks.Tasks, pulse.host.Machine, std.sys.Fs } {
     let (w, h): (u32, u32) = (800, 600)
@@ -18,10 +20,13 @@ fn verify_blocks(dir: str, mut v: pulse.host.Verify) needs { std.tasks.Tasks, pu
     let (px, py) = (p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
     let still = try { pulse.host.shoot_app<blocks.World>(0, w, h)? } catch { pulse.gpu.Error { message, .. } => return v.add("blocks.terrain", false, message) }
     let (ground, top) = (still.at(px, py), still.at(w / 2, 4))
-    v.add("blocks.terrain", kind == blocks.GRASS && green(ground) && sky(top), "the block in the middle of the view is grass (it is ${blocks.NAMES[kind.to_u64()]}) and drawn green at ($px, $py); the top of the picture is sky blue", pulse.host.save(still, "$dir/blocks.png"))
+    v.add("blocks.terrain", kind == blocks.Block.Grass && green(ground) && sky(top), "the block in the middle of the view is grass (it is ${kind.name()}) and drawn green at ($px, $py); the top of the picture is sky blue", pulse.host.save(still, "$dir/blocks.png"))
     // The negative control: each probe fails on the other's pixel.
     v.add("blocks.negative_control", !green(top) && !sky(ground), "the grass probe fails on the sky and the sky probe fails on the grass")
-    // A click digs out that block: its pixel then shows what lies under it.
+    // A click digs out that block: its pixel then shows the inside of the hole, a wall or floor no sun reaches as it
+    // reached the top. The ground nearer the player is as it was.
     let dug = try { pulse.host.shoot_app<blocks.World>(1, w, h, false, pulse.Scene {}, pulse.Input { click: .Some(1) })? } catch { pulse.gpu.Error { message, .. } => return v.add("blocks.dig", false, message) }
-    v.add("blocks.dig", !green(dug.at(px, py)) && sky(dug.at(w / 2, 4)), "after a click, the grass at ($px, $py) is gone and the sky is still there", pulse.host.save(dug, "$dir/blocks-dug.png"))
+    let near = py + 80
+    v.add("blocks.dig", dimmer(dug.at(px, py), ground) && sky(dug.at(w / 2, 4)), "after a click, the lit top of the grass at ($px, $py) is gone: the hole there is darker; the sky is still there", pulse.host.save(dug, "$dir/blocks-dug.png"))
+    v.add("blocks.dig_negative_control", !dimmer(dug.at(px, near), still.at(px, near)) && green(dug.at(px, near)), "the grass nearer the player, at ($px, $near), is as bright as before the click")
 }
