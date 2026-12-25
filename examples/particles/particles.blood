@@ -142,12 +142,12 @@ pub fn Cloud.update(mut c: Cloud, to: math.Vec3, dt: f32) {
 priv const COOL: math.Vec3 = math.Vec3 { x: 0.18, y: 0.42, z: 1.0 }
 priv const WARM: math.Vec3 = math.Vec3 { x: 1.0, y: 0.5, z: 0.14 }
 
-/// What to draw: one small glowing square for each particle. More particles are each smaller and dimmer.
+/// What to draw: one small glowing dot for each particle. More particles are each smaller and dimmer.
 pub fn Cloud.instances(c: Cloud) -> pulse.Instances {
     let n = c.len()
     let out = pulse.Instances.sized(n)
     let fine = 1.0 / std.f32.sqrt(std.f32.sqrt(std.num.max(n, 1).to_f32()))
-    let size = 0.8 * fine
+    let size = 0.55 * fine
     let cool = COOL.scale(2.4 * fine)
     let warm = WARM.scale(2.4 * fine).sub(cool)
     if c.layout is .Records {

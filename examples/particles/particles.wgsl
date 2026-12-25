@@ -1,4 +1,4 @@
-// Draws each instance as a round glow on a square that faces the camera. The colors are added to the picture.
+// Draws each instance as a round dot on a square that faces the camera. The colors are added to the picture.
 
 struct Sprites {
     clip_from_world: mat4x4<f32>,
@@ -30,7 +30,7 @@ fn vs_main(@builtin(vertex_index) index: u32, @location(0) middle_and_size: vec4
 
 @fragment
 fn fs_main(corner: Corner) -> @location(0) vec4<f32> {
-    // Full in the middle, nothing at the rim of the circle that fits the square.
-    let glow = max(1.0 - dot(corner.offset, corner.offset), 0.0);
-    return vec4(corner.color.rgb * glow * glow, 0.0);
+    // A solid dot with a short smooth rim, full in the middle and nothing outside the circle that fits the square.
+    let dot = 1.0 - smoothstep(0.6, 1.0, length(corner.offset));
+    return vec4(corner.color.rgb * dot, 0.0);
 }
