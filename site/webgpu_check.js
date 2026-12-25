@@ -43,7 +43,7 @@ const adapter = await navigator.gpu.requestAdapter()
 if (!adapter) { console.error('no WebGPU adapter'); Deno.exit(2) }
 const device = await adapter.requestDevice()
 const target = device.createTexture({
-  size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
+  size: [W, H], format: 'rgba8unorm', viewFormats: ['rgba8unorm-srgb'], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
 })
 const canvas = { width: W, height: H, getContext: () => ({ configure() {}, getCurrentTexture: () => target }) }
 navigator.gpu.getPreferredCanvasFormat = () => 'rgba8unorm'
