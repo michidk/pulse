@@ -15,7 +15,9 @@ pub fn asset_of(demo: str) -> str {
 /// Draws an application as it is after exactly `tick` ticks. `scene` is its loaded asset, and the first tick gets
 /// `first` as its input.
 pub fn shoot_app<A: pulse.App>(tick: u64, width: u32, height: u32, validation: bool = false, scene: pulse.Scene = pulse.Scene {}, first: pulse.Input = pulse.Input {}) -> pulse.host.Shot needs { Machine, std.sys.Fs } fails { pulse.gpu.Error } {
-    let stage: pulse.physics.Stage<A> = pulse.physics.Stage.at(tick, scene, first)
+    let input = first
+    input.aspect = pulse.host.aspect_of(width, height)
+    let stage: pulse.physics.Stage<A> = pulse.physics.Stage.at(tick, scene, input)
     defer stage.close()
     pulse.host.shoot(stage.sim.app.meshes(), stage.sim.app.textures(), stage.sim.app.frame(pulse.host.aspect_of(width, height)), width, height, validation)?
 }

@@ -140,7 +140,7 @@ function input() {
   const pull = (more, less) => (state.held.has(more) ? ORBIT_PER_TICK : 0) - (state.held.has(less) ? ORBIT_PER_TICK : 0)
   const orbit = [pull('ArrowRight', 'ArrowLeft') + state.dragTurn[0], pull('ArrowUp', 'ArrowDown') + state.dragTurn[1]]
   state.dragTurn = [0, 0]
-  return { orbit, light: [pull('KeyL', 'KeyJ'), pull('KeyI', 'KeyK')], choice: state.choice, pointer: state.pointer }
+  return { orbit, light: [pull('KeyL', 'KeyJ'), pull('KeyI', 'KeyK')], choice: state.choice, pointer: state.pointer, aspect: canvas.clientWidth / canvas.clientHeight || 1 }
 }
 
 function resize() {

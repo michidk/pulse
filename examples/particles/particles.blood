@@ -162,8 +162,21 @@ pub fn Cloud.instances(c: Cloud) -> pulse.Instances {
     out
 }
 
-/// Where the pointer pulls: on the level plane through the middle of the cloud. The top of the picture is far away.
-pub fn attractor_at(pointer: math.Vec2) -> math.Vec3 { math.Vec3.new((pointer.x - 0.5) * 8.0, 1.0, (pointer.y - 0.5) * 6.0) }
+/// The height of the level plane through the middle of the cloud, where the pointer pulls.
+pub const LEVEL: f32 = 1.0
+/// How far from the middle the attractor goes, so the cloud stays over the ground.
+pub const REACH: f32 = 6.0
+
+/// The point of the level plane under the pointer, seen through [[camera]] in a picture of that aspect. A point
+/// further out than [[REACH]] is brought in to it; `.None` when the pointer is above the horizon.
+pub fn attractor_at(pointer: math.Vec2, aspect: f32) -> Option<math.Vec3> {
+    // A window that is shrunk to nothing has no aspect.
+    if !(aspect > 0.0) { return .None }
+    let .Some((from, along)) = camera(aspect).ray(pointer) else { return .None }
+    if along.y > -0.000001 { return .None }
+    let hit = from.add(along.scale((LEVEL - from.y) / along.y))
+    .Some(hit.clamp(math.Vec3.new(0.0 - REACH, LEVEL, 0.0 - REACH), math.Vec3.new(REACH, LEVEL, REACH)))
+}
 
 pub struct Show {
     pub cloud: Cloud
@@ -211,7 +224,7 @@ impl pulse.App for Show {
         match system {
             // A number key starts a cloud of another size again from the seed.
             "preset" => if step.input.choice is .Some(n) && n >= 1 && n <= 3 { a.cloud = Cloud.seeded(PRESETS[n.to_u64() - 1], a.seed, a.cloud.layout) },
-            "attract" => if step.input.pointer is .Some(p) { a.attractor = attractor_at(p) },
+            "attract" => if step.input.pointer is .Some(p) { if attractor_at(p, step.input.aspect) is .Some(at) { a.attractor = at } },
             "move" => a.cloud.update(a.attractor, step.dt),
             _ => (),
         }

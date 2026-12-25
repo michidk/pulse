@@ -14,6 +14,9 @@ pub const TICK_SECONDS: f32 = 0.016666668
     pub choice: Option<u8> = .None
     /// Where the pointer is in the picture, from 0 to 1 from the top left.
     pub pointer: Option<math.Vec2> = .None
+    /// Width over height of that picture, which the host sets: with the camera, it turns the pointer into a ray
+    /// ([[Camera.ray]]).
+    pub aspect: f32 = 1.0
 }
 
 /// One step of the simulation.

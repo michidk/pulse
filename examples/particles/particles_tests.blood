@@ -45,8 +45,18 @@ test "pause, single step and reset work on the show, and a number key picks a pr
     assert frame.draws[3].instances is .Some(i) && i.count == 1000
 }
 
-test "the pointer moves the attractor across the level plane of the cloud" {
-    let left = attractor_at(math.Vec2.new(0.0, 0.5))
-    let right = attractor_at(math.Vec2.new(1.0, 0.5))
-    assert left.x < 0.0 && right.x > 0.0 && left.y == right.y && attractor_at(math.Vec2.new(0.5, 0.0)).z < left.z
+test "the attractor is the point of the level plane under the pointer, in a wide and a tall picture" {
+    let sizes: [(u32, u32); 2] = [(800, 600), (450, 800)]
+    for (width, height) in sizes {
+        let aspect = width.to_f32() / height.to_f32()
+        let places: [(f32, f32); 3] = [(0.5, 0.5), (0.2, 0.7), (0.9, 0.6)]
+        for (x, y) in places {
+            let .Some(at) = attractor_at(math.Vec2.new(x, y), aspect) else { return assert false }
+            let .Some(seen) = camera(aspect).project(at, width, height) else { return assert false }
+            assert at.y == LEVEL && seen.sub(math.Vec2.new(x * width.to_f32(), y * height.to_f32())).length() < 0.5
+        }
+    }
+    // The top of the picture is almost at the horizon: that far out, the attractor stops at the edge of its reach.
+    let .Some(far) = attractor_at(math.Vec2.new(0.5, 0.0), 4.0 / 3.0) else { return assert false }
+    assert far.z == 0.0 - REACH
 }

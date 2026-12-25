@@ -115,8 +115,8 @@ priv fn verify_particles(dir: str, mut v: Verify) needs { Machine, std.sys.Fs, s
     // The far pull makes the middle of the cloud swing to the attractor in about two seconds.
     let name = "particles.attractor"
     let middle = try { night(120, still)? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
-    let left = try { night(120, pulse.Input { pointer: .Some(math.Vec2.new(0.2, 0.5)) })? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
-    let right = try { night(120, pulse.Input { pointer: .Some(math.Vec2.new(0.8, 0.5)) })? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let left = try { night(120, pulse.Input { pointer: .Some(math.Vec2.new(0.2, 0.5)), aspect: pulse.host.aspect_of(800, 600) })? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
+    let right = try { night(120, pulse.Input { pointer: .Some(math.Vec2.new(0.8, 0.5)), aspect: pulse.host.aspect_of(800, 600) })? } catch { pulse.gpu.Error { message, .. } => return v.add(name, false, message) }
     let (lx, mx, rx) = (glow_of(left).middle_x, glow_of(middle).middle_x, glow_of(right).middle_x)
     v.add(name, lx + 80.0 < mx && mx + 80.0 < rx, "at tick 120 the middle of the light is at x = ${lx.to_u64()} with the pointer on the left, ${mx.to_u64()} without it and ${rx.to_u64()} with it on the right", save(left, "$dir/particles-left.png"))
 

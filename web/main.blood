@@ -95,9 +95,10 @@ pub fn pulse_web_assets(handle: u64) -> u32 {
 }
 
 /// Computes one tick with what the person did: the camera and the light turned by so many radians, a number key
-/// (0 for none), and the pointer from 0 to 1 from the top left (`has_pointer` 0 when it is outside the picture).
+/// (0 for none), the pointer from 0 to 1 from the top left (`has_pointer` 0 when it is outside the picture), and the
+/// picture's width over height.
 @export("pulse_web_step")
-pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, light_y: f32, choice: u32, has_pointer: u32, pointer_x: f32, pointer_y: f32) {
+pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, light_y: f32, choice: u32, has_pointer: u32, pointer_x: f32, pointer_y: f32, aspect: f32) {
     provide { std.Unsafe } { provide { pulse.physics.Engine } {
         let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
         defer { std.hot.box_put<State>(handle, move s) }
@@ -105,6 +106,7 @@ pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, lig
             orbit: math.Vec2.new(orbit_x, orbit_y), light: math.Vec2.new(light_x, light_y),
             choice: if choice >= 1 && choice <= 9 { .Some(choice.to_u8()) } else { .None },
             pointer: if has_pointer != 0 { .Some(math.Vec2.new(pointer_x, pointer_y)) } else { .None },
+            aspect: if aspect > 0.0 { aspect } else { 1.0 },
         }
         s.running = match move s.running {
             .Triangle(t) => { t.step(input); .Triangle(t) },

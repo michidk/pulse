@@ -106,8 +106,9 @@ priv fn control_of(key: pulse.platform.Key) -> str {
 
 /// The input of the next tick: what the controls that are down give, then where the pointer is. The same actions as
 /// `pulse press` and `pulse input`, through [[pulse.Input.apply]].
-priv fn next_input(mut controls: pulse.Controls, pointer: Option<pulse.Action>) -> pulse.Input {
+priv fn next_input(mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32) -> pulse.Input {
     let input = controls.input()
+    input.aspect = aspect
     if pointer is .Some(a) { input.apply(a) }
     input
 }
@@ -146,7 +147,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                         return
                     },
                     .Space => if pressed { stage.sim.paused = !stage.sim.paused },
-                    .Char('N') => if pressed { stage.step(next_input(mut controls, pointer)) },
+                    .Char('N') => if pressed { stage.step(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()))) },
                     .Char('R') => if pressed {
                         stage.reset()
                         if !chosen.is_empty() { press(mut controls, chosen) }
@@ -176,14 +177,14 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
         // While paused, the controls that are down wait for the next tick.
         if !stage.sim.paused && o.frames > 0 {
-            stage.advance(next_input(mut controls, pointer))
+            stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height())))
         } else if !stage.sim.paused {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { stage.advance(next_input(mut controls, pointer)) }
+            for _ in 0..due { stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()))) }
         }
         if surface.is_empty() {
             result.skipped += 1
