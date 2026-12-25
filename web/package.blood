@@ -16,7 +16,6 @@ Package {
         Dep { name: "scene" }
         Dep { name: "particles" }
         Dep { name: "crates" }
-        Dep { name: "inventory" }
     ]
     caps: []
     ffi: Ffi {

@@ -59,7 +59,8 @@ result per call with `--json`, no network and no model.
 - An example with rigid bodies returns them from `App.bodies` and reads `step.poses`; it never depends on
   `pulse.physics`. The Rust side is `pkg/physics/native`: build it with `just native` (`tools/cargo`), never with a
   bare `cargo`, and commit `Cargo.lock`.
-- The web page (`web/`, `pkg/web`, `site/`) runs every example in `DEMOS`. A new example also goes into `Running` and
+- The web page (`web/`, `pkg/web`, `site/`) runs every example in `DEMOS` but `inventory`, which needs a second player
+  the page cannot give. A new example also goes into `Running` and
   the `match`es in `web/main.blood`, `DEMOS` and `INFO` in `site/`, and `TICKS` in `site/webgpu_check.js`. A change
   to the byte layout of `pkg/web/wire.blood` changes `site/engine.js` in the same commit. The page draws what Blood
   hands it: put new drawing logic in Blood, not in JavaScript.

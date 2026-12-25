@@ -6,7 +6,7 @@ import { ASSETS, DEMOS, Demo, loadEngine } from './engine.js'
 import { Renderer } from './render.js'
 
 const W = 800, H = 600, ROW = 3328 // a row of 800 pixels, padded to 256 bytes for the copy
-const TICKS = { triangle: 0, cube: 60, scene: 0, particles: 240, crates: 45, inventory: 0 }
+const TICKS = { triangle: 0, cube: 60, scene: 0, particles: 240, crates: 45 }
 const site = new URL('../build/site/', import.meta.url)
 const fetchBytes = (p) => Deno.readFile(new URL(p, site))
 const fetchText = async (p) => new TextDecoder().decode(await fetchBytes(p))
