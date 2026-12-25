@@ -159,7 +159,7 @@ fn Session.replay<A: std.Clone + pulse.App>(mut s: Session<A>, rec: std.json.Val
                 return Outcome { status: "failed", result: o.finish(), message: "at tick $t the game no longer takes $name, which the recording applies: $why" }
             }
             s.seq += 1
-            s.queue.push(pulse.Action { name: name.clone(), args: field(input, "args"), seq: s.seq })
+            s.queue.push(pulse.Action { name: name.clone(), args: field(input, "args"), seq: s.seq, player: field(input, "player").as_u64() ?? 0 })
         }
         s.tick()
         while next_frame < frames.len() && (field(item(frames, next_frame), "tick").as_u64() ?? 0) < t { next_frame += 1 }

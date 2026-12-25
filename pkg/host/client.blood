@@ -69,6 +69,8 @@ pub fn call(name: str, request: str) -> str needs { std.sys.Env, std.sys.Unix, s
     pub socket: str
     pub developer_token: str
     pub player_token: str
+    /// One token for each local player, from player 1 ([[pulse.App.players]]); the first is `player_token`.
+    pub player_tokens: Vec<str> = []
 }
 
 pub fn read_info(name: str) -> Option<SessionInfo> needs { std.sys.Env, std.sys.Fs } {

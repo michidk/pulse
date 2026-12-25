@@ -60,6 +60,11 @@ pub trait App {
     fn actions() -> Vec<ActionSpec> { input_actions() }
     /// Why an action cannot be taken now, or `.None` when it can.
     fn unavailable(a: Self, action: str) -> Option<str> { .None }
+    /// How many local players the game has, each with a player token in a session: `--role player --player N`.
+    fn players() -> u64 { 1 }
+    /// Why the player who sent this action ([[Action.player]]) may not take it, such as a thing another player owns,
+    /// or `.None` when they may. The host asks before it queues the action; the game's systems see the player too.
+    fn denied(a: Self, action: Action) -> Option<str> { .None }
     /// Its state as JSON, for `pulse inspect state`. Opaque (null) by default: the engine still reports the clock, the
     /// camera, the light, the draws and the bodies.
     fn state(a: Self) -> std.json.Value { std.json.Value.Null }
@@ -80,6 +85,9 @@ pub trait App {
     /// or a player gets the state without them, digests of what it can see, and their paths under `hidden`. None by
     /// default. Keep hidden values out of [[App.entities]], [[App.ui]] and events too: those are what a player sees.
     fn hidden() -> Vec<str> { [] }
+    /// What one local player may not read, from 1: [[App.hidden]] unless the game says otherwise, such as another
+    /// player's inventory.
+    fn hidden_for(player: u64) -> Vec<str> { Self.hidden() }
     /// What the game asks of a player now, for `pulse observe`. None by default.
     fn objectives(a: Self) -> Vec<Objective> { [] }
     /// The index in [[App.entities]] of the entity a player controls, for `pulse observe`, which lists the objects

@@ -28,6 +28,8 @@ pub struct Options {
     pub project: str = ""
     /// Show the game in a window as it runs, and take that window's input.
     pub visible: bool = false
+    /// Never draw: no GPU is opened, and capture, pick and profile are refused. For a machine without one.
+    pub simulation_only: bool = false
 }
 
 priv struct Logged {
@@ -104,6 +106,10 @@ pub struct Session<A> {
     priv frames_shown: u64 = 0
     priv developer_token: str = ""
     priv player_token: str = ""
+    priv player_tokens: Vec<str> = []
+    /// The local player the request being run came from, or 0: requests run one at a time, and it is 0 between them,
+    /// so a window's own input belongs to no player.
+    priv bound_player: u64 = 0
     priv pid: i64 = 0
     priv next_tick_ns: u64 = 0
     /// The controls that are down: held ones give their action every tick.
@@ -141,7 +147,7 @@ priv fn strings_of(xs: Vec<str>) -> std.json.Value {
 pub fn Session.new<A: std.Clone + pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene, o.seed)
     stage.sim.paused = o.paused
-    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged, record: o.record, project: o.project.clone(), visible: o.visible } }
+    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged, record: o.record, project: o.project.clone(), visible: o.visible, simulation_only: o.simulation_only } }
     s.origin = s.state()
     s.last = s.origin.clone()
     s.log("session.started", std.json.Value.Null)
@@ -211,6 +217,7 @@ pub fn Session.tick<A: std.Clone + pulse.App>(mut s: Session<A>) needs { pulse.p
         r.push("seq", u(a.seq))
         r.push("action", text_of(a.name))
         r.push("args", a.args)
+        if a.player > 0 { r.push("player", u(a.player)) }
         s.applied.push(r.finish())
     }
     for e in s.stage.sim.app.take_events() { s.log(e.name, e.data) }
@@ -242,8 +249,14 @@ pub fn Session.state<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value 
 fn Session.view<A: std.Clone + pulse.App>(s: Session<A>, role: Role, state: std.json.Value) -> std.json.Value {
     if role == .Developer { return state.clone() }
     let seen = state.clone()
-    for path in pulse.App.hidden<A>() { seen = without(seen, path) }
+    for path in s.hidden_paths(role) { seen = without(seen, path) }
     seen
+}
+
+/// What a client bound to `role` may not read: nothing for a developer, its own player's view for a player.
+fn Session.hidden_paths<A: std.Clone + pulse.App>(s: Session<A>, role: Role) -> Vec<str> {
+    if role == .Developer { return [] }
+    if role == .Player && s.bound_player > 0 { pulse.App.hidden_for<A>(s.bound_player) } else { pulse.App.hidden<A>() }
 }
 
 priv fn Session.remember<A>(mut s: Session<A>, state: std.json.Value) {
@@ -258,6 +271,9 @@ priv fn Session.status<A: std.Clone + pulse.App>(s: Session<A>, role: Role) -> s
     o.push("name", text_of(s.o.name))
     o.push("pid", std.json.Value.from_i64(s.pid))
     o.push("visible", std.json.Value.Bool { value: s.o.visible })
+    o.push("simulation_only", std.json.Value.Bool { value: s.o.simulation_only })
+    o.push("players", u(pulse.App.players<A>()))
+    if role == .Player { o.push("player", u(s.bound_player)) }
     if s.o.visible { o.push("frames_shown", u(s.frames_shown)) }
     o.push("paused", std.json.Value.Bool { value: s.stage.sim.paused })
     o.push("seed", match s.o.seed { .Some(n) => u(n), .None => std.json.Value.Null })
@@ -322,6 +338,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         return refused("unavailable", "'$op' needs the ${role_name(spec.role)} role; this client is bound as ${role_name(role)}", if s.o.privileged { "ask for it with --role ${role_name(spec.role)}" } else { "this build does not grant the developer role" })
     }
     let args = try { spec.check(given)? } catch { bad => return Outcome { status: "invalid", message: bad.message.clone(), hint: "pulse $op --help", field: bad.field.clone(), expected: bad.expected.clone(), actual: bad.actual.clone() } }
+    if s.o.simulation_only && (op == "capture" || op == "pick" || op == "profile") { return refused("unavailable", "'$op' draws, and this session is simulation-only: it opens no GPU", "start the session without --simulation-only (--headless draws off screen)") }
     let p = Parsed { spec, args }
     match op {
         "session status" | "session attach" => done(s.status(role)),
@@ -406,7 +423,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
             let o = std.json.object()
             o.push("digest", text_of(digest(state)))
             o.push("state", state)
-            if role != .Developer { o.push("hidden", strings_of(pulse.App.hidden<A>())) }
+            if role != .Developer { o.push("hidden", strings_of(s.hidden_paths(role))) }
             o.push("coverage", coverage(s.stage))
             o.push("applied", pulse.list_of(s.applied.clone()))
             o.push("held", s.held())
@@ -529,8 +546,10 @@ fn Session.queue_action<A: std.Clone + pulse.App>(mut s: Session<A>, name: str, 
     }
     if s.stage.sim.app.unavailable(name) is .Some(why) { return refused("unavailable", "$name cannot be taken now: $why") }
     let args = try { spec.check(given)? } catch { b => return bad_args(b, "example: ${spec.example}") }
+    let action = pulse.Action { name: name.clone(), args: args.clone(), seq: s.seq + 1, player: s.bound_player }
+    if s.stage.sim.app.denied(action) is .Some(why) { return refused("unavailable", "player ${s.bound_player} may not take $name: $why") }
     s.seq += 1
-    s.queue.push(pulse.Action { name: name.clone(), args: args.clone(), seq: s.seq })
+    s.queue.push(action)
     let d = std.json.object()
     d.push("seq", u(s.seq))
     d.push("action", text_of(name))
@@ -949,7 +968,11 @@ pub fn Session.request<A: std.Clone + pulse.App>(mut s: Session<A>, line: str, o
     let op = field(req, "op").as_str() ?? ""
     let args = field(req, "args")
     let token = field(req, "token").as_str() ?? ""
-    let role: Role = if !token.is_empty() && token == s.developer_token { if s.o.privileged { .Developer } else { .Player } } else if !token.is_empty() && token == s.player_token { .Player } else { .Observer }
+    let role: Role = if !token.is_empty() && token == s.developer_token { if s.o.privileged { .Developer } else { .Player } } else if !token.is_empty() && s.player_tokens.contains(token) { .Player } else { .Observer }
+    let player: u64 = 0
+    for i in 0..s.player_tokens.len() { if !token.is_empty() && s.player_tokens[i] == token { player = i + 1 } }
+    // A distribution build binds its developer token as the first player.
+    if role == .Player && player == 0 { player = 1 }
     let key = "$op ${canonical(args).encode()}"
     if !id.is_empty() {
         for r in s.replies {
@@ -960,8 +983,10 @@ pub fn Session.request<A: std.Clone + pulse.App>(mut s: Session<A>, line: str, o
     }
     let stream = field(req, "stream").as_bool() ?? false
     if stream { s.mark_stream(owner) }
+    s.bound_player = player
     let outcome = s.run(op, args, role, owner, stream)
     let text = s.envelope(id, op, role, outcome)
+    s.bound_player = 0
     if !id.is_empty() {
         s.replies.push(Reply { id: id.clone(), key, text: text.clone() })
         if s.replies.len() > KEEP_REPLIES { s.replies.drop_front(1) }
@@ -1023,6 +1048,10 @@ pub fn host_options(args: [str]) -> Options fails { Invalid } {
             o.visible = true
             continue
         }
+        if word == "--simulation-only" {
+            o.simulation_only = true
+            continue
+        }
         if word == "--record" {
             o.record = true
             continue
@@ -1073,9 +1102,10 @@ pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, pulse.
     let uid = peer.uid()
     s.pid = (peer.pid() ?? 0).to_i64()
     s.developer_token = token()
-    s.player_token = token()
+    for _ in 0..std.num.max(pulse.App.players<A>(), 1) { s.player_tokens.push(token()) }
+    s.player_token = s.player_tokens[0].clone()
     let listener = try { std.sys.Unix.listen(path, 16)? } catch { std.sys.IoError { .. } => { s.close(); return fail_with("cannot listen at $path") } }
-    let info = SessionInfo { schema_version: SCHEMA_VERSION, name: o.name.clone(), game: o.game.clone(), pid: s.pid, socket: path.clone(), developer_token: s.developer_token.clone(), player_token: s.player_token.clone() }
+    let info = SessionInfo { schema_version: SCHEMA_VERSION, name: o.name.clone(), game: o.game.clone(), pid: s.pid, socket: path.clone(), developer_token: s.developer_token.clone(), player_token: s.player_token.clone(), player_tokens: s.player_tokens.clone() }
     std.sys.Fs.write(info_path(o.name), std.bytes.of_str(std.json.encode(info))) ?? ()
     let code = if o.visible { s.listen_visible(listener, uid) } else { s.listen(listener, uid) }
     std.sys.Net.close_quiet(move listener)

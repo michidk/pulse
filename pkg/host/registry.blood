@@ -61,7 +61,7 @@ priv fn text(name: str, help: str) -> ArgSpec { ArgSpec { name: name.clone(), he
 
 priv fn named_session() -> ArgSpec { ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true } }
 
-priv fn demo_arg() -> ArgSpec { ArgSpec { name: "example", help: "an example: triangle, cube, scene, particles or crates", positional: true, required: true } }
+priv fn demo_arg() -> ArgSpec { ArgSpec { name: "example", help: "an example: triangle, cube, scene, particles, crates or inventory", positional: true, required: true } }
 
 /// The statuses and their exit codes.
 pub fn exit_code(status: str) -> u8 {
@@ -104,6 +104,7 @@ pub fn commands() -> Vec<CommandSpec> {
                 ArgSpec { name: "name", help: "the session's name: letters, digits, '-' and '_'", required: true },
                 flag("headless", "draw only when asked to capture; no window (the default)"),
                 flag("visible", "show a window as well"),
+                flag("simulation-only", "never draw: no GPU is opened, and capture, pick and profile are refused"),
                 flag("paused", "start paused at tick 0: time moves only by `step` or a bounded `wait`"),
                 flag("record", "keep the digest and the changes of every tick (up to 3600), so that a replay can say at which tick, entity and field it first differs"),
                 ArgSpec { name: "seed", kind: .Integer, help: "what a game that uses chance starts from; without one, the game's own", min: .Some(0.0) },
@@ -243,7 +244,7 @@ pub fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             name: "play", topic: "input", purpose: "Keep one connection open and run the session commands read from stdin, one per line, printing one JSON reply per line. Controls it holds are let go when it ends, however it ends.",
-            args: [ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true }, ArgSpec { name: "role", help: "the role to ask the session for", default: .Some("player"), choices: ["observer", "player", "developer"] }],
+            args: [ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true }, ArgSpec { name: "role", help: "the role to ask the session for", default: .Some("player"), choices: ["observer", "player", "developer"] }, ArgSpec { name: "player", kind: .Integer, help: "with --role player: which local player, from 1", default: .Some("1"), min: .Some(1.0), max: .Some(16.0) }],
             result: "one reply envelope per line read", errors: ["invalid", "unavailable"], role: .Player,
             effects: "those of the commands it reads", example: "pulse play orbit", runs: .Local,
         },
@@ -427,6 +428,7 @@ pub fn commands() -> Vec<CommandSpec> {
             if all[i].arg("session").is_none() { all[i].args.push(ArgSpec { name: "session", help: if runs == .Session { "the session's name; $$PULSE_SESSION when left out" } else { "a session's name: run in that session" } }) }
             all[i].args.push(text("request-id", "makes a retry safe: the same id gives the same reply and runs once"))
             all[i].args.push(ArgSpec { name: "role", help: "the role to ask the session for", default: .Some("developer"), choices: ["observer", "player", "developer"] })
+            all[i].args.push(ArgSpec { name: "player", kind: .Integer, help: "with --role player: which local player, from 1", default: .Some("1"), min: .Some(1.0), max: .Some(16.0) })
         }
         all[i].args.push(flag("json", "print one JSON result"))
     }

@@ -54,6 +54,10 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   reply lists what each event did, or that nothing reads it. A left drag gives `camera.orbit` (half a turn across the
   picture), the wheel gives `camera.zoom` and a move gives `pointer.move`. A window also reads the first Linux gamepad
   (`/dev/input/js0`..`js3`): its first stick is `stick.x`/`stick.y` and its buttons 1 to 9 are the number keys.
+- **Headless and simulation-only.** A `--headless` session (the default) opens no window and draws off screen only
+  when asked to (`capture`, `pick`, `profile`). `--simulation-only` never draws: it opens no GPU, so it runs where
+  there is none, with the same systems and the same digests, and refuses `capture`, `pick` and `profile`
+  (`unavailable`).
 - **Visible sessions.** `session start --visible` opens a window that shows the game as the session runs it, at most
   60 frames a second (`session status` counts `frames_shown`), and feeds the window's keys, mouse, wheel and gamepad
   into the session like `pulse event`. The session still owns the clock: Space, N and R do not pause, step or reset
@@ -115,6 +119,12 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   in `pulse.App.hidden` (such as `game.target`) only a developer reads: an observer or a player gets `inspect state`,
   `observe` changes, batch asserts and digests without them, and `inspect state` names them under `hidden`. A
   recording holds every field, so `record` needs the developer role.
+- **Players.** A game with several local players (`pulse.App.players`) gets a player token for each: `--role player
+  --player 2` binds the second. Each action then carries its sender (`pulse.Action.player`), the host asks the game
+  whether that player may take it (`pulse.App.denied`, such as a thing another player owns), and the state, changes
+  and digests a player reads leave out what the game hides from that player (`pulse.App.hidden_for`, by default
+  `pulse.App.hidden`). Recordings keep who sent each action. The `inventory` example has two walkers, one for each
+  player, each carrying things only its player sees; the arrow keys walk the first one.
 - **Retries.** A request with `--request-id` is answered once: the same id with the same command returns the first
   reply without running it again, so a step or an action whose reply was lost can be sent again safely. The same id
   with another command is a conflict.
@@ -325,4 +335,5 @@ updates what is still as pulse wrote it. Nothing outside the project is touched.
 ## What is not built yet
 
 `pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: a game's state
-beyond what it reports.
+beyond what it reports, and drawing a 2D user interface (UI bounds are the game's layout; a capture does not show
+the menu).

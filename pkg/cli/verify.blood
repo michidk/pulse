@@ -98,6 +98,9 @@ pub fn verify(dir: str) -> Verify needs { Machine, pulse.platform.System, std.sy
     verify_crates(dir, mut v)
     verify_validation("crates", dir, mut v)
     verify_window("crates", mut v)
+    verify_inventory(dir, mut v)
+    verify_validation("inventory", dir, mut v)
+    verify_window("inventory", mut v)
     v.ok = v.checks.len() > 0
     for c in v.checks { if !c.ok { v.ok = false } }
     v

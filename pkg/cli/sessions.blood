@@ -26,6 +26,7 @@ pub fn builtin_games() -> Vec<Game> {
         game_of<scene.Viewer>("scene", "A scene from a GLB file, lit by a far light; the camera and the light can turn."),
         game_of<particles.Show>("particles", "A cloud of glowing particles pulled toward the pointer; number keys choose its size."),
         game_of<crates.Pile>("crates", "Rigid bodies falling onto a ground, through the Rapier physics engine."),
+        game_of<inventory.Store>("inventory", "Two walkers on a grid, one for each local player, who pick things up and carry them."),
     ]
 }
 
@@ -73,6 +74,7 @@ pub fn host_main(args: [str]) -> u8 needs { Machine, pulse.platform.System, std.
         "scene" => pulse.host.serve<scene.Viewer>(o),
         "particles" => pulse.host.serve<particles.Show>(o),
         "crates" => pulse.host.serve<crates.Pile>(o),
+        "inventory" => pulse.host.serve<inventory.Store>(o),
         _ => {
             std.sys.Stdio.eprintln("pulse session host: no example is called '${o.game}'")
             4
@@ -183,7 +185,7 @@ priv fn prepare(p: pulse.host.Parsed, stream: bool = false, session: Option<str>
     let std.json.Value.Object { keys, values } = p.args else { fail NotSent { reply: local_reply(op, "internal", std.json.Value.Null, "arguments are not an object") } }
     for i in 0..keys.len() {
         let k = keys.get(i)
-        if k == "session" || k == "request-id" || k == "role" || k == "json" { continue }
+        if k == "session" || k == "request-id" || k == "role" || k == "player" || k == "json" { continue }
         let v = values.get(i)
         if (op == "input" || op == "edit") && k == "args" && v.is_str() {
             let read = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "--args: $message", "", .Some(name)) } }
@@ -223,8 +225,13 @@ priv fn prepare(p: pulse.host.Parsed, stream: bool = false, session: Option<str>
     }
     if op == "capture" && out.is_none() { args.push("out", std.json.Value.Str { value: absolute("$name.png") }) }
     let role = p.text("role") ?? "developer"
+    let player = p.integer("player") ?? 1
     let token = match pulse.host.read_info(name) {
-        .Some(info) => if role == "developer" { info.developer_token.clone() } else if role == "player" { info.player_token.clone() } else { "" },
+        .Some(info) => if role == "developer" { info.developer_token.clone() } else if role == "player" {
+            if player == 1 { info.player_token.clone() } else if player <= info.player_tokens.len() { info.player_tokens[player - 1].clone() } else {
+                fail NotSent { reply: local_reply(op, "unavailable", std.json.Value.Null, "${info.game} has ${std.num.max(info.player_tokens.len(), 1)} local player(s), so there is no player $player", "pulse session status --session $name gives players", .Some(name)) }
+            }
+        } else { "" },
         .None => "",
     }
     let request = std.json.object()
@@ -288,6 +295,10 @@ pub fn play(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
                 words.push("--role")
                 words.push(role.clone())
             }
+            if !words.contains("--player") {
+                words.push("--player")
+                words.push("${p.integer("player") ?? 1}")
+            }
             let reply = play_line(name, words, fd, mut replies)
             let status = finish(reply, true)
             if status != 0 && code == 0 { code = status }
@@ -342,7 +353,8 @@ priv fn with_evidence(reply: str, path: str) -> str {
 
 /// `pulse session start`: runs a session host in the background and waits until it answers.
 pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
-    let h = Hosted { game: p.text("game") ?? "", name: p.text("name") ?? "", paused: p.flag("paused"), record: p.flag("record"), seed: p.integer("seed"), width: p.integer("width") ?? 800, height: p.integer("height") ?? 600, project: p.text("project"), visible: p.flag("visible") }
+    let h = Hosted { game: p.text("game") ?? "", name: p.text("name") ?? "", paused: p.flag("paused"), record: p.flag("record"), seed: p.integer("seed"), width: p.integer("width") ?? 800, height: p.integer("height") ?? 600, project: p.text("project"), visible: p.flag("visible"), simulation_only: p.flag("simulation-only") }
+    if h.visible && h.simulation_only { return finish(local_reply("session start", "invalid", std.json.Value.Null, "a visible session draws, so it cannot be simulation-only", "choose --visible or --simulation-only"), p.flag("json")) }
     finish(start_host(h), p.flag("json"))
 }
 
@@ -372,6 +384,7 @@ priv struct Hosted {
     project: Option<str>
     /// Show it in a window too.
     visible: bool = false
+    simulation_only: bool = false
 }
 
 /// Runs a session host in the background and waits until it answers. Gives its status, as `session start` replies.
@@ -409,6 +422,7 @@ priv fn start_host(h: Hosted) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Un
     if h.paused { args.push("--paused") }
     if h.record { args.push("--record") }
     if h.visible { args.push("--visible") }
+    if h.simulation_only { args.push("--simulation-only") }
     if h.seed is .Some(seed) {
         args.push("--seed")
         args.push("$seed")

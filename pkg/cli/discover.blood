@@ -12,8 +12,9 @@ priv fn strings(xs: [str]) -> std.json.Value {
 priv fn encoded<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.json.encode(x)) ?? std.json.Value.Null }
 
 /// What pulse does not do yet. `describe` says so rather than leaving an agent to find out.
-pub const UNSUPPORTED: [str; 1] = [
+pub const UNSUPPORTED: [str; 2] = [
     "a game's state beyond what it reports through pulse.App.state: coverage says which parts are opaque",
+    "drawing a 2D user interface: a UI node's bounds are where the game lays it out, and a capture does not show it",
 ]
 
 /// `pulse describe [TOPIC]` without a session.
@@ -134,6 +135,7 @@ priv fn static_specs(game: str) -> Option<Vec<pulse.ActionSpec>> {
         "scene" => scene.Viewer.actions(),
         "particles" => particles.Show.actions(),
         "crates" => crates.Pile.actions(),
+        "inventory" => inventory.Store.actions(),
         _ => return .None,
     }
     .Some(specs)

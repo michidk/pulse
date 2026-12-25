@@ -34,6 +34,9 @@ In the game's `impl pulse.App`:
   `args`, `children`). Give every node that acts a stable `id` and `bounds` (`[x, y, width, height]`, fractions of the
   picture from the top left) where it is drawn, so `pulse ui click` and a window's click reach it through the hit
   test; a `textbox` gets typed text as its action's `text`. Check with `pulse ui click --id ID` and `pulse observe`.
+- Several local players: `players()` says how many; each action's `player` (from 1, 0 for none) says who sent it.
+  `denied(game, action)` gives why that player may not take it (another's walker or item), and `hidden_for(player)`
+  what that player may not read (another's inventory). See `examples/inventory`; check with `--role player --player 2`.
 - Objectives and the player: `objectives(game)` gives `pulse.Objective`s (label, done, progress) and `actor(game)` the
   index of the entity a player controls; `pulse observe` then lists them and the entities nearest that one.
 

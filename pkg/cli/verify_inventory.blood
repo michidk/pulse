@@ -1,0 +1,30 @@
+/// The acceptance checks of the inventory example: the first walker is drawn red at its cell, and the arrow keys walk
+/// it to the next one.
+namespace pulse.cli
+
+/// Whether the pixel where `at` falls is red, or `.None` when it falls outside the picture.
+priv fn red_at(shot: pulse.host.Shot, camera: pulse.Camera, at: math.Vec3) -> Option<bool> {
+    let .Some(p) = camera.project(at, shot.width, shot.height) else { return .None }
+    if p.x < 0.0 || p.y < 0.0 || p.x >= shot.width.to_f32() || p.y >= shot.height.to_f32() { return .None }
+    let c = shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32())
+    .Some(c[0].to_u64() > c[1].to_u64() + 40 && c[0].to_u64() > c[2].to_u64() + 40)
+}
+
+pub fn verify_inventory(dir: str, mut v: Verify) needs { Machine, std.sys.Fs } {
+    let still = try { shoot_app<inventory.Store>(0, 800, 600)? } catch { pulse.gpu.Error { message, .. } => {
+        v.add("inventory.walker", false, message)
+        return
+    } }
+    // One tick of the arrow keys' orbit, a little more than a stride: the first walker steps from x = -1 to x = 0.
+    let walked = try { shoot_app<inventory.Store>(1, 800, 600, false, pulse.Scene {}, pulse.Input { orbit: math.Vec2.new(0.3, 0.0) })? } catch { pulse.gpu.Error { message, .. } => {
+        v.add("inventory.walk", false, message)
+        return
+    } }
+    let start: inventory.Store = pulse.App.new(pulse.Scene {})
+    let camera = start.frame(pulse.host.aspect_of(800, 600)).camera
+    let (home, next) = (math.Vec3.new(-1.0, 0.9, -2.0), math.Vec3.new(0.0, 0.9, -2.0))
+    let at_home = red_at(still, camera, home)
+    v.add("inventory.walker", at_home == .Some(true) && red_at(still, camera, next) == .Some(false), "the first walker is red at its cell (-1, -2), and the next cell is not", save(still, "$dir/inventory.png"))
+    // The negative control: after the step, its old cell is no longer red.
+    v.add("inventory.walk", red_at(walked, camera, next) == .Some(true) && red_at(walked, camera, home) == .Some(false), "after a tick of the arrow keys the first walker is red at (0, -2) and its old cell is not", save(walked, "$dir/inventory-walked.png"))
+}

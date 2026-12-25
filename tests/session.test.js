@@ -272,3 +272,19 @@ describe("waits and batches", () => {
     expect(pulse("batch", "--file", file, "--session", s).json.error).toMatchObject({ field: "[0].count", expected: ">= 1", actual: 0 });
   });
 });
+
+describe("simulation-only sessions", () => {
+  test("run the same systems without a GPU, and refuse what would draw", () => {
+    const sim = start("sim", "cube", "--simulation-only");
+    const drawn = start("drawn");
+    ok("step", "30", "--session", sim);
+    ok("step", "30", "--session", drawn);
+    expect(ok("session", "status", "--session", sim).result.simulation_only).toBe(true);
+    expect(ok("inspect", "state", "--session", sim).result.digest).toBe(ok("inspect", "state", "--session", drawn).result.digest);
+    for (const args of [["capture"], ["pick", "10", "10"], ["profile", "--ticks", "2"]]) {
+      const r = pulse(...args, "--session", sim);
+      expect([args[0], r.code, r.json.error.message]).toEqual([args[0], 4, expect.stringContaining("simulation-only")]);
+    }
+    expect(pulse("session", "start", "cube", "--name", `${prefix}-both`, "--visible", "--simulation-only").code).toBe(2);
+  });
+});

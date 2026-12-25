@@ -39,6 +39,8 @@ pub struct Action {
     pub args: std.json.Value = std.json.Value.Null
     /// Its place in the order actions came in, from 1.
     pub seq: u64 = 0
+    /// The local player who sent it, from 1, or 0 when no player did (a developer, a script, a window's own keys).
+    pub player: u64 = 0
 }
 
 /// A number argument. Checked actions always have their numbers; 0 for a name the spec does not have.

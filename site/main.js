@@ -1,4 +1,4 @@
-// The examples page: a list of the five examples, the same keys as `pulse run`, and dragging to turn the camera.
+// The examples page: a list of the six examples, the same keys as `pulse run`, and dragging to turn the camera.
 import { ASSETS, DEMOS, Demo, loadEngine, trapOf } from './engine.js'
 import { Renderer, openGpu } from './render.js'
 
@@ -29,6 +29,11 @@ const INFO = {
     title: 'Crates', tag: 'Rapier physics',
     summary: 'Rigid bodies simulated by Rapier, which runs as a second WebAssembly module. A ball knocks down a wall of 20 crates.',
     keys: `${ORBIT_KEYS} · <kbd>R</kbd> to throw again`,
+  },
+  inventory: {
+    title: 'Inventory', tag: 'Two players, keyboard',
+    summary: 'Two walkers on a grid, one for each local player, who pick things up and carry them. On this page the arrow keys walk the red one; through the pulse command each player drives their own walker.',
+    keys: '<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> to walk',
   },
 }
 

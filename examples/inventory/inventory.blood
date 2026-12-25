@@ -1,0 +1,228 @@
+/// Two walkers on a grid pick up the things that lie on it and carry them: keyboard movement and an inventory for two
+/// local players. Each walker belongs to one player, who alone may take with it and equip what it carries, and who
+/// alone sees what it carries. The arrow keys, which give the engine's `camera.orbit`, walk the first walker.
+namespace inventory
+
+pub const SHADER: str = "examples/inventory/inventory.wgsl"
+pub const BACKGROUND: pulse.Color = pulse.Color { r: 0.02, g: 0.02, b: 0.03 }
+
+/// The grid goes from -REACH to REACH cells on both axes.
+pub const REACH: i64 = 3
+
+/// How far the held arrow keys turn the orbit before the first walker takes a step: about ten ticks of a held key.
+pub const STRIDE: f32 = 0.29
+
+/// The things on the grid at the start, and where.
+pub const THINGS: [(str, i64, i64); 3] = [("key", 2, 0), ("lamp", -2, 0), ("rope", 0, 2)]
+
+/// A walker: where it is, what it carries, and what it holds.
+pub struct Walker {
+    pub x: i64
+    pub z: i64
+    pub items: Vec<str> = []
+    pub equipped: str = ""
+}
+
+/// A thing on the grid, until a walker takes it.
+pub struct Thing {
+    pub name: str
+    pub x: i64
+    pub z: i64
+    pub taken: bool = false
+}
+
+pub struct Store {
+    pub walkers: Vec<Walker>
+    pub things: Vec<Thing>
+    /// How far the held arrow keys have turned the orbit since the first walker's last step, along x and z.
+    pub stride: math.Vec2 = math.Vec2.ZERO
+    pub events: Vec<pulse.Event> = []
+}
+
+/// The walker an action moves: the sender's, and the first for an action no player sent.
+pub fn walker_of(a: pulse.Action) -> u64 { if a.player > 0 { a.player } else { 1 } }
+
+/// The walker `inventory.equip` names: the one it names, or the sender's own.
+pub fn named(a: pulse.Action) -> u64 { if a.integer("walker") > 0 { a.integer("walker").to_u64() } else { walker_of(a) } }
+
+/// The place in [[Store.things]] of the thing under a walker, if one lies there.
+pub fn Store.under(s: Store, walker: u64) -> Option<u64> {
+    let w = s.walkers[walker - 1]
+    for i in 0..s.things.len() { if !s.things[i].taken && s.things[i].x == w.x && s.things[i].z == w.z { return .Some(i) } }
+    .None
+}
+
+priv fn Store.tell(mut s: Store, name: str, walker: u64, item: str) {
+    let d = std.json.object()
+    d.push("walker", std.json.Value.from_u64(walker))
+    d.push("item", std.json.Value.Str { value: item.clone() })
+    s.events.push(pulse.Event { name: name.clone(), data: d.finish() })
+}
+
+priv fn Store.step_to(mut s: Store, walker: u64, dx: i64, dz: i64) {
+    let w = walker - 1
+    s.walkers[w].x = std.num.max(0 - REACH, std.num.min(REACH, s.walkers[w].x + dx))
+    s.walkers[w].z = std.num.max(0 - REACH, std.num.min(REACH, s.walkers[w].z + dz))
+}
+
+/// The actions of the tick, checked again: the world may have changed since the host asked [[pulse.App.denied]].
+priv fn act(mut s: Store, step: pulse.Step) {
+    for a in step.actions {
+        match a.name {
+            "walker.move" => s.step_to(walker_of(a), a.integer("dx"), a.integer("dz")),
+            "item.take" => {
+                let walker = walker_of(a)
+                if s.under(walker) is .Some(i) {
+                    s.things[i].taken = true
+                    s.walkers[walker - 1].items.push(s.things[i].name.clone())
+                    s.tell("item.taken", walker, s.things[i].name)
+                }
+            },
+            "inventory.equip" => {
+                let walker = named(a)
+                let slot = a.integer("slot").to_u64()
+                if (a.player == 0 || a.player == walker) && slot < s.walkers[walker - 1].items.len() {
+                    s.walkers[walker - 1].equipped = s.walkers[walker - 1].items[slot].clone()
+                    s.tell("item.equipped", walker, s.walkers[walker - 1].equipped)
+                }
+            },
+            _ => (),
+        }
+    }
+}
+
+/// The held arrow keys walk the first walker a cell each [[STRIDE]] of orbit they give.
+priv fn walk(mut s: Store, step: pulse.Step) {
+    s.stride = s.stride.add(step.input.orbit)
+    let dx: i64 = if s.stride.x >= STRIDE { 1 } else if s.stride.x <= 0.0 - STRIDE { -1 } else { 0 }
+    let dz: i64 = if s.stride.y >= STRIDE { 1 } else if s.stride.y <= 0.0 - STRIDE { -1 } else { 0 }
+    if dx != 0 { s.stride.x = 0.0 }
+    if dz != 0 { s.stride.y = 0.0 }
+    if dx != 0 || dz != 0 { s.step_to(1, dx, dz) }
+}
+
+priv fn walker_json(w: Walker) -> std.json.Value {
+    let o = std.json.object()
+    o.push("x", std.json.Value.from_i64(w.x))
+    o.push("z", std.json.Value.from_i64(w.z))
+    let items: Vec<std.json.Value> = []
+    for i in w.items { items.push(std.json.Value.Str { value: i.clone() }) }
+    o.push("items", pulse.list_of(move items))
+    o.push("equipped", std.json.Value.Str { value: w.equipped.clone() })
+    o.finish()
+}
+
+priv fn cell(x: i64, z: i64, y: f32) -> math.Vec3 { math.Vec3.new(x.to_f32(), y, z.to_f32()) }
+
+priv fn tagged(position: math.Vec3, tag: str) -> std.json.Value {
+    let t = std.json.object()
+    t.push("position", pulse.vec3_json(position))
+    let c = std.json.object()
+    c.push("transform", t.finish())
+    c.push("tags", pulse.list_of([std.json.Value.Str { value: tag.clone() }]))
+    c.finish()
+}
+
+priv fn box(mut draws: Vec<pulse.Draw>, at: math.Vec3, size: math.Vec3, color: math.Vec4, entity: Option<u64> = .None) {
+    let transform = math.Mat4.from_translation(at).mul(math.Mat4.from_scale(size))
+    draws.push(pulse.Draw { material: pulse.Material { shader: SHADER, base_color: color, texture: .Some(pulse.TextureId { index: 0 }) }, mesh: .Some(pulse.MeshId { index: 0 }), transform, entity })
+}
+
+impl pulse.App for Store {
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> Store {
+        let things: Vec<Thing> = []
+        for (name, x, z) in THINGS { things.push(Thing { name: name.clone(), x, z }) }
+        Store { walkers: [Walker { x: -1, z: -2 }, Walker { x: 1, z: -2 }], things }
+    }
+    fn meshes(_s: Store) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(0.5, [math.Vec3.ONE; 6])] }
+    fn textures(_s: Store) -> Vec<pulse.Texture> { [pulse.Texture.solid("white", [255, 255, 255, 255])] }
+    fn bodies(_s: Store) -> Vec<pulse.Body> { [] }
+    fn systems() -> Vec<str> { ["act", "walk"] }
+    fn players() -> u64 { 2 }
+    fn actions() -> Vec<pulse.ActionSpec> {
+        let own = pulse.input_actions_named(["camera.orbit"])
+        own.push(pulse.ActionSpec {
+            name: "walker.move", purpose: "Move your walker one cell; it stops at the edge of the grid.",
+            params: [
+                pulse.Param { name: "dx", kind: .Integer, help: "cells along x", default: .Some(0.0), min: .Some(-1.0), max: .Some(1.0) },
+                pulse.Param { name: "dz", kind: .Integer, help: "cells along z", default: .Some(0.0), min: .Some(-1.0), max: .Some(1.0) },
+            ],
+            effects: "walkers.wN.x and z", example: "{\"dx\":1}",
+        })
+        own.push(pulse.ActionSpec { name: "item.take", purpose: "Pick up what lies under your walker.", effects: "walkers.wN.items, floor", example: "{}" })
+        own.push(pulse.ActionSpec {
+            name: "inventory.equip", purpose: "Hold one of the things a walker carries.",
+            params: [
+                pulse.Param { name: "slot", kind: .Integer, help: "its place among the walker's items, from 0", min: .Some(0.0), max: .Some(9.0) },
+                pulse.Param { name: "walker", kind: .Integer, help: "whose: your own when 0; only a developer may name another's", default: .Some(0.0), min: .Some(0.0), max: .Some(2.0) },
+            ],
+            effects: "walkers.wN.equipped", example: "{\"slot\":0}",
+        })
+        own
+    }
+    fn denied(s: Store, action: pulse.Action) -> Option<str> {
+        match action.name {
+            "item.take" => if s.under(walker_of(action)).is_none() { return .Some("nothing lies under walker ${walker_of(action)}") },
+            "inventory.equip" => {
+                let walker = named(action)
+                if action.player > 0 && walker != action.player { return .Some("walker $walker belongs to player $walker") }
+                let carried = s.walkers[walker - 1].items.len()
+                if action.integer("slot").to_u64() >= carried { return .Some("walker $walker carries $carried thing(s)") }
+            },
+            _ => (),
+        }
+        .None
+    }
+    fn hidden() -> Vec<str> { ["game.walkers.w1.items", "game.walkers.w2.items"] }
+    fn hidden_for(player: u64) -> Vec<str> { if player == 1 { ["game.walkers.w2.items"] } else { ["game.walkers.w1.items"] } }
+    fn state(s: Store) -> std.json.Value {
+        let w = std.json.object()
+        for i in 0..s.walkers.len() { w.push("w${i + 1}", walker_json(s.walkers[i])) }
+        let floor: Vec<std.json.Value> = []
+        for t in s.things {
+            if t.taken { continue }
+            let o = std.json.object()
+            o.push("name", std.json.Value.Str { value: t.name.clone() })
+            o.push("x", std.json.Value.from_i64(t.x))
+            o.push("z", std.json.Value.from_i64(t.z))
+            floor.push(o.finish())
+        }
+        let o = std.json.object()
+        o.push("walkers", w.finish())
+        o.push("floor", pulse.list_of(move floor))
+        o.finish()
+    }
+    fn event_names() -> Vec<str> { ["item.taken", "item.equipped"] }
+    fn take_events(mut s: Store) -> Vec<pulse.Event> { std.mem.take(mut s.events) }
+    fn entities(s: Store) -> Vec<pulse.EntityRow> {
+        let rows: Vec<pulse.EntityRow> = []
+        for i in 0..s.walkers.len() { rows.push(pulse.EntityRow { index: i, name: "walker", components: tagged(cell(s.walkers[i].x, s.walkers[i].z, 0.5), "walker") }) }
+        for i in 0..s.things.len() { if !s.things[i].taken { rows.push(pulse.EntityRow { index: 2 + i, name: s.things[i].name.clone(), components: tagged(cell(s.things[i].x, s.things[i].z, 0.2), "thing") }) } }
+        rows
+    }
+    fn objectives(s: Store) -> Vec<pulse.Objective> {
+        let out: Vec<pulse.Objective> = []
+        for i in 0..s.walkers.len() { out.push(pulse.Objective { label: "Walker ${i + 1} holds something", done: !s.walkers[i].equipped.is_empty() }) }
+        out
+    }
+    fn actor(_s: Store) -> Option<u64> { .Some(0) }
+    fn update(mut s: Store, system: str, step: pulse.Step) {
+        match system {
+            "act" => act(mut s, step),
+            "walk" => walk(mut s, step),
+            _ => (),
+        }
+    }
+    fn frame(s: Store, aspect: f32) -> pulse.Frame {
+        let draws: Vec<pulse.Draw> = []
+        let side = (2 * REACH + 1).to_f32()
+        box(mut draws, math.Vec3.new(0.0, -0.05, 0.0), math.Vec3.new(side, 0.1, side), math.Vec4.new(0.25, 0.27, 0.3, 1.0))
+        let colors = [math.Vec4.new(0.9, 0.25, 0.2, 1.0), math.Vec4.new(0.2, 0.45, 0.95, 1.0)]
+        for i in 0..s.walkers.len() { box(mut draws, cell(s.walkers[i].x, s.walkers[i].z, 0.5), math.Vec3.new(0.7, 1.0, 0.7), colors[i], .Some(i)) }
+        for i in 0..s.things.len() { if !s.things[i].taken { box(mut draws, cell(s.things[i].x, s.things[i].z, 0.2), math.Vec3.splat(0.4), math.Vec4.new(0.95, 0.8, 0.2, 1.0), .Some(2 + i)) } }
+        let camera = pulse.Orbit { yaw: 0.0, pitch: 0.9, distance: 10.0 }
+        let sun = math.Mat4.from_rotation_y(0.4).mul(math.Mat4.from_rotation_x(-1.0)).transform_vector3(math.Vec3.Z.neg())
+        pulse.Frame { clear: BACKGROUND, camera: camera.camera(aspect), light: pulse.Light { direction: sun, color: math.Vec3.ONE, ambient: math.Vec3.splat(0.3) }, draws }
+    }
+}
