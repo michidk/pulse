@@ -1,0 +1,93 @@
+/// What `pulse observe` tells besides the changes: the screen, what can be done now, the actionable parts of the UI,
+/// the controlled entity and what is near it, and the game's objectives, so that an agent needs no screenshot.
+namespace pulse.host
+
+/// How many nearby objects `observe` lists.
+pub const NEARBY: u64 = 8
+
+/// The screen the game shows: its UI's label while that UI is open, else "play".
+fn screen_of(ui: std.json.Value) -> str {
+    if field(ui, "open").as_bool() == .Some(true) { return field(ui, "label").as_str() ?? "menu" }
+    "play"
+}
+
+/// Every node of a UI tree that can be used now: its id, label, the action and args that choosing it sends, its bounds,
+/// whether it has the focus, and whether another node covers it (null when it gives no bounds, so nobody knows).
+fn ui_targets(tree: std.json.Value, focus: str) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for node in pulse.ui_nodes(tree) {
+        if !pulse.ui_actionable(node) { continue }
+        let o = std.json.object()
+        o.push("id", field(node, "id"))
+        o.push("label", field(node, "label"))
+        o.push("action", field(node, "action"))
+        o.push("args", field(node, "args"))
+        o.push("bounds", field(node, "bounds"))
+        o.push("focused", std.json.Value.Bool { value: !focus.is_empty() && pulse.ui_id(node) == focus })
+        o.push("covered_by", covered_by(tree, node))
+        out.push(o.finish())
+    }
+    pulse.list_of(move out)
+}
+
+priv fn position_of(row: pulse.EntityRow) -> Option<[f64; 3]> {
+    let p = field(field(row.components, "transform"), "position")
+    let (.Some(x), .Some(y), .Some(z)) = (item(p, 0).as_f64(), item(p, 1).as_f64(), item(p, 2).as_f64()) else { return .None }
+    .Some([x, y, z])
+}
+
+/// The actions the game has, split into those it takes now and those it does not, with why.
+fn Session.action_summary<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value {
+    let now: Vec<std.json.Value> = []
+    let not: Vec<std.json.Value> = []
+    for spec in pulse.App.actions<A>() {
+        match s.stage.sim.app.unavailable(spec.name) {
+            .None => now.push(text_of(spec.name)),
+            .Some(why) => {
+                let o = std.json.object()
+                o.push("name", text_of(spec.name))
+                o.push("reason", text_of(why))
+                not.push(o.finish())
+            }
+        }
+    }
+    let o = std.json.object()
+    o.push("available", pulse.list_of(move now))
+    o.push("unavailable", pulse.list_of(move not))
+    o.finish()
+}
+
+/// The controlled entity, and the nearest others with their offset from it in meters, nearest first.
+fn Session.surroundings<A: std.Clone + pulse.App>(s: Session<A>) -> (std.json.Value, std.json.Value) {
+    let rows = s.stage.sim.app.entities()
+    let .Some(index) = s.stage.sim.app.actor() else { return (std.json.Value.Null, std.json.Value.Null) }
+    let found: Option<pulse.EntityRow> = .None
+    for r in rows { if r.index == index { found = .Some(r.clone()) } }
+    let .Some(me) = found else { return (std.json.Value.Null, std.json.Value.Null) }
+    let at = position_of(me) ?? [0.0, 0.0, 0.0]
+    let actor = std.json.object()
+    actor.push("ref", text_of(entity_ref(s.generation, me)))
+    actor.push("name", text_of(me.name))
+    actor.push("position", pulse.list_of([std.json.Value.from_f64(at[0]), std.json.Value.from_f64(at[1]), std.json.Value.from_f64(at[2])]))
+    let near: Vec<(f64, std.json.Value)> = []
+    for r in rows {
+        if r.index == index { continue }
+        let .Some(p) = position_of(r) else { continue }
+        let d = [p[0] - at[0], p[1] - at[1], p[2] - at[2]]
+        let distance = std.f64.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        let o = std.json.object()
+        o.push("ref", text_of(entity_ref(s.generation, r)))
+        o.push("name", text_of(r.name))
+        o.push("offset", pulse.list_of([std.json.Value.from_f64(d[0]), std.json.Value.from_f64(d[1]), std.json.Value.from_f64(d[2])]))
+        o.push("distance", std.json.Value.from_f64(distance))
+        near.push((distance, o.finish()))
+    }
+    near.sort_by(|a, b| if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal })
+    let out: Vec<std.json.Value> = []
+    for k in 0..std.num.min(near.len(), NEARBY) { out.push(near[k].1.clone()) }
+    (actor.finish(), pulse.list_of(move out))
+}
+
+fn Session.objectives_json<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(s.stage.sim.app.objectives())) ?? std.json.Value.Null
+}

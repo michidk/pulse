@@ -91,4 +91,30 @@ describe("pulse test", () => {
     const r = pulse("test", "scenarios/harbor-delivery.pulse", "--session", name);
     expect([r.code, r.json.status]).toEqual([3, "conflict"]);
   });
+
+  test("a scenario that checks nothing is refused: it would pass whatever the game did", () => {
+    const file = join(dir, "empty.pulse");
+    writeFileSync(file, "game cube\nticks 10\nat 1 camera.orbit {\"yaw\": 5}\n");
+    const r = pulse("test", file);
+    expect([r.code, r.json.status]).toEqual([2, "invalid"]);
+    expect(r.json.error.message).toContain("checks nothing");
+  });
+
+  test("a scenario out of time is a timeout, and a game that dies during it is a crash", async () => {
+    const file = join(dir, "long.pulse");
+    writeFileSync(file, "game cube\nticks 1000000\nalways tick >= 0\n");
+    const late = pulse("test", file, "--timeout-ms", "200");
+    expect([late.code, late.json.status, late.json.result.failure.kind]).toEqual([5, "timeout", "timeout"]);
+    const name = `crash-${process.pid}`;
+    started.push(name);
+    const run = Bun.spawn([pulseBin, "test", file, "--keep", name, "--json"], { cwd: root, stdout: "pipe", stderr: "pipe" });
+    await Bun.sleep(1500);
+    const host = ["pkill", "-9", "-f", `session host --game cube --name ${name}`];
+    const container = `pulse-dev-${process.getuid()}`;
+    const inside = Bun.spawnSync(["docker", "container", "inspect", container], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+    Bun.spawnSync(inside ? ["docker", "exec", container, ...host] : host);
+    const code = await run.exited;
+    const r = JSON.parse((await new Response(run.stdout).text()).trim());
+    expect([code, r.status, r.result.failure.kind]).toEqual([6, "internal", "crash"]);
+  }, 30000);
 });

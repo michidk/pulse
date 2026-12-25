@@ -70,15 +70,34 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   `g<world generation>.e<index>.v<generation>`. `pulse inspect entity REF` refuses a stale one as a `conflict`:
   from before a `reset`, or to a place that another entity took (its generation went up).
 - **Schedule and UI.** `describe state` lists the systems in the order they run each tick, with what each reads and
-  writes when the game declares it (`pulse.App.access`). `pulse inspect ui` gives a game's menu as a tree whose
-  nodes name the action and arguments that choosing them sends (`pulse.App.ui`). Harbor has a menu; of the examples,
-  the particles have a toolbar that picks the size of the cloud.
+  writes when the game declares it (`pulse.App.access`). `pulse inspect ui` gives a game's menu as a tree
+  (`pulse.App.ui`): each node's stable `id`, `role`, `label`, `enabled`, `visible`, `focused`, `bounds` (`[x, y,
+  width, height]` as fractions of the picture from the top left) and the action and arguments that choosing it sends.
+  Harbor has a menu; of the examples, the particles have a toolbar that picks the size of the cloud. Pulse draws no 2D
+  UI yet, so the bounds are the game's layout and a capture does not show the menu.
+- **Using the UI.** `pulse ui click --id ID` (or `--label TEXT`, or `--x --y` in pixels) moves the pointer to the
+  middle of the node and clicks there. The click goes through the same hit test as a window's
+  (`pulse.Devices.feed_ui`): the topmost visible node under the pointer gets the focus and, when it is enabled, its
+  action is queued; later nodes cover earlier ones, children cover their parent, and a hidden node hides what it
+  holds. A node that is hidden or disabled is `unavailable` (with the action's reason), one covered by another node is
+  a `conflict` naming it, and a label that several visible nodes share is a `conflict` listing their ids.
+  `ui select` clicks a node with a `selected` state, `ui focus` only moves the focus, `ui type --text T` sends text
+  to the focused text box (`role: textbox`) as its action with `text` added, and `ui navigate [--back]` moves the
+  focus as Tab does. In a window, Tab moves the focus and Enter chooses the focused node while one has it.
 - **Cursors.** `observe`, `events` and `session status` give a cursor, `g<world generation>.r<revision>.e<event>`.
-  `observe --since CURSOR` gives the events and the state changes (`path`, `from`, `to`) since then. A session keeps
+  `observe --since CURSOR` gives the events and the state changes (`path`, `kind` added, removed or modified,
+  `from`, `to`) since then. A session keeps
   the last 32 observed states and 4096 events; an older cursor, or one from before a `reset`, answers `resync: true`.
 - **Events.** The engine logs `session.*`, `input.queued`, `input.applied`, `input.pressed` and `input.released`; a game adds its own through
   `pulse.App.take_events` and names them in `pulse.App.event_names`. `wait --event NAME` in a paused session is an
-  explicit, bounded advance: it steps until the event, at most `--max-ticks`.
+  explicit, bounded advance: it steps until the event, at most `--max-ticks`. `wait --until 'state.game.delivered >= 1'`
+  steps until a condition on `inspect state` holds (the paths and comparisons of a scenario), and on a timeout gives
+  the last value it saw.
+- **Observing without a picture.** Besides the changes, `observe` gives the `screen` (the open menu's label, or
+  `play`), the `actions` available now and those that are not with their reasons, the `ui` nodes that can be used
+  now (with `bounds`, `focused` and `covered_by`: false, the id of the node over it, or null when the node gives no
+  bounds), the `actor` a player controls and the `nearby` entities nearest it with their offset and distance
+  (`pulse.App.actor`), and the game's `objectives` (`pulse.App.objectives`: label, done, progress).
 - **Roles.** The host binds each request to a role with a token from its private session file: observer (reads),
   player (also acts and waits in a running game), developer (also owns the clock, resets and stops). `--role` asks
   for one. A game's distribution build does not grant developer (`pulse.host.Options.privileged`). Paths a game lists
@@ -198,8 +217,11 @@ and the `actual` value. The kinds tell a game that fails from a test that cannot
 | `event_order` | `failed` | 1 | An event of an `order` line happened before its turn, or one did not happen by the end. |
 | `deadline` | `failed` | 1 | A `goal` did not hold by its tick. |
 | `setup` | `invalid`, `unavailable` | 2, 4 | An action of an `at` line does not exist, does not take its arguments, or cannot be taken at its tick. |
+| `timeout` | `timeout` | 5 | The run took longer than `--timeout-ms` (10 minutes by default). |
+| `crash` | `internal` | 6 | The game's process ended during the run. |
 
-A scenario that does not parse is `invalid` (exit 2) with its file and line. On a failure, the recording goes to
+A scenario that does not parse is `invalid` (exit 2) with its file and line, and so is one with no `goal`, `always`,
+`forbid` or `order` line, which would pass whatever the game did. On a failure, the recording goes to
 `build/scenarios/NAME.recording.json` (or `--out`), and `repro` is the one command that plays it again up to the
 failing tick and keeps that session to inspect: `pulse replay build/scenarios/NAME.recording.json --until T --keep
 repro`. `rerun` runs the scenario itself again; it gives the same result every time.
@@ -216,7 +238,7 @@ Every result is one JSON object: `schema_version`, `request_id`, `status`, `comm
 | `invalid` | 2 | The request is wrong: an unknown option, an argument out of range, a bad cursor. |
 | `conflict` | 3 | The session is not in the state the request expects: the name is taken, a request id was reused. |
 | `unavailable` | 4 | No such session, game or action, the action cannot be taken now, or the role does not allow it. |
-| `timeout` | 5 | A wait ended without its event. |
+| `timeout` | 5 | A wait ended without its event or condition, or a test ran out of time. |
 | `internal` | 6 | A bug in pulse. |
 
 ## One registry

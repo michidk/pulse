@@ -353,6 +353,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         "input" => s.queue_action(p.text("action") ?? "", field(p.args, "args")),
         "press" => s.press(p.text("control") ?? "", p.integer("ticks"), field(p.args, "value").as_f64() ?? 1.0, if stream { owner } else { 0 }, stream && owner != 0),
         "event" => s.device_event(p, owner, stream),
+        "ui" => s.use_ui(p, owner, stream),
         "release" => {
             let gone: Vec<str> = []
             if p.flag("all") {
@@ -378,7 +379,8 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
             let ui = s.stage.sim.app.ui()
             if ui.is_null() { return refused("unavailable", "${s.o.game} has no user interface to inspect", "its actions are in pulse describe actions") }
             let o = std.json.object()
-            o.push("ui", ui)
+            o.push("ui", with_focus(ui, s.devices.focus))
+            o.push("focus", if s.devices.focus.is_empty() { std.json.Value.Null } else { text_of(s.devices.focus) })
             done(o.finish())
         }
         "inspect entity" => inspect_entity(s.stage.sim.app.entities(), s.generation, p.text("ref") ?? "", p.text("fields") ?? ""),
@@ -469,7 +471,7 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
         "profile" => s.profile(p.integer("ticks") ?? 120, p.integer("warmup") ?? 10, p.text("out") ?? "${s.o.name}.profile.csv"),
         "record" => s.record_to(p.text("out") ?? ""),
         "pick" => s.pick(p.integer("x") ?? 0, p.integer("y") ?? 0, role),
-        "test" => s.test(field(p.args, "scenario"), p.text("file") ?? "", p.text("out") ?? ""),
+        "test" => s.test(field(p.args, "scenario"), p.text("file") ?? "", p.text("out") ?? "", p.integer("timeout-ms") ?? 600000),
         "edit" => {
             let changes = field(p.args, "changes")
             let list = if changes.is_null() {
@@ -607,7 +609,7 @@ fn Session.feed_device<A: std.Clone + pulse.App>(mut s: Session<A>, e: pulse.Dev
     let reads: Vec<str> = []
     for spec in pulse.App.actions<A>() { reads.push(spec.name.clone()) }
     let effects: Vec<std.json.Value> = []
-    for effect in s.devices.feed(e) {
+    for effect in s.devices.feed_app(s.stage.sim.app, e) {
         match effect {
             .Press { control, ticks: given, strength } => {
                 let length: Option<u64> = if ticks.is_some() { ticks } else { given }
@@ -684,6 +686,14 @@ priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Opti
     let queued: Vec<std.json.Value> = []
     for a in s.queue { queued.push(text_of(a.name)) }
     o.push("queued", pulse.list_of(move queued))
+    let ui = s.stage.sim.app.ui()
+    o.push("screen", text_of(screen_of(ui)))
+    o.push("actions", s.action_summary())
+    o.push("ui", ui_targets(ui, s.devices.focus))
+    let (actor, nearby) = s.surroundings()
+    o.push("actor", actor)
+    o.push("nearby", nearby)
+    o.push("objectives", s.objectives_json())
     let resync = false
     let events: Vec<std.json.Value> = []
     let changes: Vec<std.json.Value> = []
@@ -707,6 +717,17 @@ priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Opti
 
 priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> Outcome needs { pulse.physics.Engine, std.sys.Clock } {
     let name = p.text("event") ?? ""
+    let until_text = p.text("until") ?? ""
+    if name.is_empty() == until_text.is_empty() { return refused("invalid", "wait needs --event NAME or --until 'PATH OP VALUE', one of them", "pulse wait --until 'state.game.delivered >= 1' --max-ticks 600 --session S") }
+    let until = std.json.Value.Null
+    if !until_text.is_empty() {
+        let parsed = try condition("--until", 0, until_text)
+        match parsed {
+            .Ok(c) => until = c,
+            .Err(Invalid { message }) => return refused("invalid", message, "a condition is PATH OP VALUE, such as state.game.delivered >= 1"),
+        }
+    }
+    let path = field(until, "path").as_str() ?? ""
     let after = s.event_seq
     if p.text("since") is .Some(text) {
         let .Some(c) = read_cursor(text) else { return refused("invalid", "'$text' is not a cursor") }
@@ -718,6 +739,27 @@ priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, rol
     let start = std.sys.Clock.now()
     let ticks: u64 = 0
     loop {
+        if !until.is_null() {
+            let actual = at_path(s.observed(role), path)
+            if compare(actual, field(until, "op").as_str() ?? "", field(until, "value")) {
+                let o = std.json.object()
+                o.push("found", std.json.Value.Bool { value: true })
+                o.push("value", actual)
+                o.push("ticks", u(ticks))
+                return done(o.finish())
+            }
+            if ticks >= max_ticks || std.sys.Clock.now() - start >= timeout_ns {
+                let o = std.json.object()
+                o.push("found", std.json.Value.Bool { value: false })
+                o.push("value", actual)
+                o.push("ticks", u(ticks))
+                return Outcome { status: "timeout", result: o.finish(), message: "$until_text did not hold within $ticks ticks: $path is ${actual.encode()}", hint: "raise --max-ticks or --timeout-ms" }
+            }
+            if !s.stage.sim.paused { std.sys.Clock.sleep(std.time.nanos(TICK_NS)) }
+            s.tick()
+            ticks += 1
+            continue
+        }
         let found = s.events_after(after, name, 1)
         if !found.is_empty() {
             let o = std.json.object()
@@ -731,6 +773,8 @@ priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, rol
             let o = std.json.object()
             o.push("found", std.json.Value.Bool { value: false })
             o.push("ticks", u(ticks))
+            let last = s.events_after(after, "", KEEP_EVENTS)
+            o.push("last_event", if last.is_empty() { std.json.Value.Null } else { last[last.len() - 1].clone() })
             return Outcome { status: "timeout", result: o.finish(), message: "no '$name' event within $ticks ticks", hint: "raise --max-ticks or --timeout-ms" }
         }
         // shortcut: a wait in a running session holds the host until it ends, so other clients wait too.
@@ -755,6 +799,7 @@ priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str, r
     o.push("height", u(s.o.height.to_u64()))
     o.push("draws", u(shot.draws.to_u64()))
     o.push("visible", visible(meshes, s.stage.sim.app.frame(s.aspect()), s.o.width, s.o.height, s.stage.sim.app.entities(), s.generation))
+    o.push("ui", ui_targets(s.stage.sim.app.ui(), s.devices.focus))
     s.remember(state)
     Outcome { result: o.finish(), evidence: [out.clone()] }
 }

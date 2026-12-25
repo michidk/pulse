@@ -84,8 +84,10 @@ pulse observe --since g1.r60.e3 --session play --json
 pulse events --since g1.r60.e3 --limit 20 --session play --json
 ```
 
-`observe` gives a `cursor`; pass it back as `--since` to get the `events` and the state `changes` (`path`, `from`,
-`to`) since then. Use the cursor a reply gave you, not the example above. `resync: true` means the cursor is too old
+`observe` gives a `cursor`; pass it back as `--since` to get the `events` and the state `changes` (`path`, `kind`
+added/removed/modified, `from`, `to`) since then. It also says what you would otherwise need a screenshot for: the
+`screen`, the `actions` you can take now and why the others are unavailable, the `ui` nodes you can use, the `actor`
+you control and the `nearby` entities with their offset and distance, and the game's `objectives`. Use the cursor a reply gave you, not the example above. `resync: true` means the cursor is too old
 (or from before a `reset`): read `pulse inspect state` again. `pulse inspect state --session play --json` gives
 everything, with its `digest`.
 
@@ -93,10 +95,20 @@ everything, with its `digest`.
 
 ```sh
 pulse wait --event cube.turned --max-ticks 600 --session play --json
+pulse wait --until 'state.tick >= 200' --max-ticks 600 --session play --json
 ```
 
-In a paused session this advances the clock tick by tick until the event, at most `--max-ticks`; `status: timeout`
-(exit 5) if it never comes. Event names: `pulse describe events --session play --json`.
+In a paused session this advances the clock tick by tick until the event, or until the condition on `inspect state`
+holds (`PATH OP VALUE`, with `==`, `!=`, `<`, `<=`, `>`, `>=`), at most `--max-ticks`; `status: timeout` (exit 5) if
+it never comes, with the last `value` it saw.
+
+## Use the menu
+
+`pulse inspect ui` gives the game's UI tree. `pulse ui click --id menu.resume` (or `--label Resume`) clicks the
+middle of that node through the same hit test as a window, so it is refused when the node is hidden, disabled,
+covered by another node (`conflict`, naming it) or when several visible nodes share the label (`conflict`, listing
+their ids). `ui focus`, `ui type --text T` (into a focused text box), `ui select` and `ui navigate [--back]` do what
+a person's focus, typing, selection and Tab do. The click queues the node's action for the next tick: `step 1`. Event names: `pulse describe events --session play --json`.
 
 ## Evidence
 

@@ -30,7 +30,12 @@ In the game's `impl pulse.App`:
   with a `pulse.World` can return `world.rows()`.
 - Draws: set `entity` on each `pulse.Draw` of an entity to its index, so `pulse capture` and `pulse pick` name it.
 - Schedule: `access()` names what each system reads and writes.
-- Menus: `ui(game)` returns a tree of nodes (`role`, `label`, `enabled`, `action`, `args`, `children`).
+- Menus: `ui(game)` returns a tree of nodes (`id`, `role`, `label`, `enabled`, `visible`, `bounds`, `action`,
+  `args`, `children`). Give every node that acts a stable `id` and `bounds` (`[x, y, width, height]`, fractions of the
+  picture from the top left) where it is drawn, so `pulse ui click` and a window's click reach it through the hit
+  test; a `textbox` gets typed text as its action's `text`. Check with `pulse ui click --id ID` and `pulse observe`.
+- Objectives and the player: `objectives(game)` gives `pulse.Objective`s (label, done, progress) and `actor(game)` the
+  index of the entity a player controls; `pulse observe` then lists them and the entities nearest that one.
 
 ## Offer edits
 

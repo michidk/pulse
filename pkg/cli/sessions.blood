@@ -499,7 +499,19 @@ pub fn test_local(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, s
     args.push("file", std.json.Value.Str { value: file.clone() })
     args.push("scenario", sc)
     args.push("out", std.json.Value.Str { value: match p.text("out") { .Some(o) => absolute(o), .None => scenario_out(file) } })
+    // Sent only when changed, so that a game built before the argument existed still runs the scenario.
+    if p.integer("timeout-ms") is .Some(ms) && ms != 600000 { args.push("timeout-ms", std.json.Value.from_u64(ms)) }
     let reply = as_developer(name, "test", args.finish())
+    // The host answered nothing: the game's process ended during the test.
+    if pulse.host.read_info(name).is_some() && pulse.host.field(std.json.Value.parse(reply) ?? std.json.Value.Null, "status").as_str() == .Some("unavailable") && reply.contains("closed the connection") {
+        let f = std.json.object()
+        f.push("kind", std.json.Value.Str { value: "crash" })
+        f.push("message", std.json.Value.Str { value: "the game's process ended during the test" })
+        let r = std.json.object()
+        r.push("passed", std.json.Value.Bool { value: false })
+        r.push("failure", f.finish())
+        return finish(local_reply("test", "internal", r.finish(), "$file: crash: the game's process ended during the test", "run it again with --keep NAME and read the game's output", .Some(name.clone())), json)
+    }
     if keep.is_none() { let _ = as_developer(name, "session stop", std.json.object().finish()) }
     finish(reply, json)
 }

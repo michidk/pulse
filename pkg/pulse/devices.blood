@@ -51,6 +51,8 @@ pub fn key_known(name: str) -> bool {
 pub struct Devices {
     pub pointer: Option<math.Vec2> = .None
     pub buttons: Vec<str> = []
+    /// The id of the UI node that has the focus, or "": see [[Devices.feed_ui]].
+    pub focus: str = ""
 }
 
 /// What an event does. Keys hold the controls of [[bindings]] (a number key taps), a move puts the pointer there and,

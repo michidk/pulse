@@ -57,7 +57,7 @@ describe("edits", () => {
     const preview = ok("edit", "boat.place", "--args", '{"x":9,"z":0}', "--preview", "--session", harbor).result;
     expect(preview.preview).toBe(true);
     expect(preview.digest_before).toBe(before.digest);
-    expect(preview.changes).toContainEqual({ path: "game.boat.x", from: -10.5, to: 9 });
+    expect(preview.changes).toContainEqual({ path: "game.boat.x", kind: "modified", from: -10.5, to: 9 });
     expect(state(harbor).digest).toBe(before.digest);
     const made = ok("edit", "boat.place", "--args", '{"x":9,"z":0}', "--expect-revision", String(preview.revision), "--session", harbor);
     expect(made.result.digest).toBe(preview.digest_after);

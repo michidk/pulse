@@ -77,7 +77,9 @@ and the `actual` value; `error.message` reads `FILE:LINE: KIND: MESSAGE`.
   scenario does not allow. This is the test working.
 - `setup` (exit 4 or 2): the scenario cannot run as written. An action does not exist, does not take those
   arguments, or cannot be taken at its tick (the message gives the game's reason). Fix the scenario, not the game. A
-  line that does not parse is `invalid` (exit 2) with its line.
+  line that does not parse is `invalid` (exit 2) with its line, and so is a scenario that checks nothing.
+- `timeout` (exit 5): the run took longer than `--timeout-ms`. `crash` (status `internal`, exit 6): the game's process
+  ended during the run; that is a bug in the game or the engine, not a failed check.
 
 On a failure the recording is written to `build/scenarios/NAME.recording.json`, and `result.repro` is one command:
 `pulse replay build/scenarios/NAME.recording.json --until TICK --keep repro`. It plays the run again to the failing

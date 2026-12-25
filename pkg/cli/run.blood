@@ -92,22 +92,23 @@ priv fn windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
     gpu.close()
 }
 
-/// The input of the next tick: what the controls that are down give, then where the pointer is. The same actions as
-/// `pulse press` and `pulse input`, through [[pulse.Input.apply]].
-priv fn next_input(mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) -> pulse.Input {
+/// Computes one tick from what the controls that are down give, then where the pointer is, then the actions of this
+/// frame: the same actions as `pulse press` and `pulse input`, through [[pulse.Input.apply]], and the game's own (a
+/// click on its UI) go along to its systems.
+priv fn tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) needs { pulse.physics.Engine } {
     let input = controls.input()
     input.aspect = aspect
     if pointer is .Some(a) { input.apply(a) }
-    for a in once { input.apply(a) }
-    once.clear()
-    input
+    let own: Vec<pulse.Action> = []
+    for a in std.mem.take(mut once) { if pulse.is_input_action(a.name) { input.apply(a) } else { own.push(a.clone()) } }
+    stage.step(input, own)
 }
 
 /// Applies what a device event does to the window's controls: the pointer stays where it was put, and other actions
 /// (a drag, the wheel) apply on the next tick once. Gives the number key it tapped, or "".
-priv fn feed(mut devices: pulse.Devices, mut controls: pulse.Controls, mut pointer: Option<pulse.Action>, mut once: Vec<pulse.Action>, e: pulse.DeviceEvent) -> str {
+priv fn feed<A: pulse.App>(mut devices: pulse.Devices, app: A, mut controls: pulse.Controls, mut pointer: Option<pulse.Action>, mut once: Vec<pulse.Action>, e: pulse.DeviceEvent) -> str {
     let tapped = ""
-    for effect in devices.feed(e) {
+    for effect in devices.feed_app(app, e) {
         match effect {
             .Press { control, ticks, strength } => if pulse.binding(control) is .Some(b) {
                 controls.press(control, pulse.Action { name: b.action.clone(), args: b.args(strength) }, 0, ticks)
@@ -144,7 +145,7 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
     result.ended_by = "closed"
     while window.is_open() {
         if pad is .Some(g) {
-            for pe in g.poll() { if pulse.host.pad_event(pe) is .Some(d) { let _ = feed(mut devices, mut controls, mut pointer, mut once, d) } }
+            for pe in g.poll() { if pulse.host.pad_event(pe) is .Some(d) { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } }
         }
         while window.next_event() is .Some(e) {
             match e {
@@ -156,17 +157,17 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
                         return
                     },
                     .Space => if pressed { stage.sim.paused = !stage.sim.paused },
-                    .Char('N') => if pressed { stage.step(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once)) },
+                    .Char('N') => if pressed { tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once) },
                     .Char('R') => if pressed {
                         stage.reset()
-                        if !chosen.is_empty() { let _ = feed(mut devices, mut controls, mut pointer, mut once, pulse.DeviceEvent.KeyDown { key: chosen.clone() }) }
+                        if !chosen.is_empty() { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, pulse.DeviceEvent.KeyDown { key: chosen.clone() }) }
                     },
                     _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) {
-                        let tapped = feed(mut devices, mut controls, mut pointer, mut once, d)
+                        let tapped = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d)
                         if !tapped.is_empty() { chosen = tapped }
                     },
                 },
-                _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = feed(mut devices, mut controls, mut pointer, mut once, d) },
+                _ => if pulse.host.device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) },
             }
         }
         result.tick = stage.sim.tick
@@ -181,14 +182,14 @@ priv fn show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pulse.
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
         // While paused, the controls that are down wait for the next tick.
         if !stage.sim.paused && o.frames > 0 {
-            stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once))
+            tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once)
         } else if !stage.sim.paused {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { stage.advance(next_input(mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once)) }
+            for _ in 0..due { tick(mut stage, mut controls, pointer, pulse.host.aspect_of(surface.width(), surface.height()), mut once) }
         }
         if surface.is_empty() {
             result.skipped += 1

@@ -1,0 +1,167 @@
+/// A game's user interface as [[App.ui]] gives it, and how the pointer and keys reach it. A node may give `id` (stable
+/// across ticks), `visible` (true when left out) and `bounds: [x, y, width, height]`, from 0 to 1 from the top left of
+/// the picture like the pointer. A left click goes to the topmost visible node under the pointer: later nodes are drawn
+/// over earlier ones and children over their parent. It focuses that node and, when the node is enabled and acts, sends
+/// its action. Text goes to a focused `textbox` as its action with `text` added to its args, Tab moves the focus through
+/// the nodes that act and Enter chooses the focused one. A window, a session and `pulse ui` take this same path.
+namespace pulse
+
+/// The value under a key of a node, or null.
+priv fn key_of(node: std.json.Value, key: str) -> std.json.Value {
+    if node.get_view(key) is .Some(x) { return x.to_owned() }
+    std.json.Value.Null
+}
+
+/// The children of a node, in drawing order.
+pub fn ui_children(node: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let c = key_of(node, "children")
+    for i in 0..c.len() { if c.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+    out
+}
+
+/// A node's id, or "" when it gives none.
+pub fn ui_id(node: std.json.Value) -> str { key_of(node, "id").as_str() ?? "" }
+
+/// Whether a node is shown: `visible` unless it says false.
+pub fn ui_visible(node: std.json.Value) -> bool { key_of(node, "visible").as_bool() != .Some(false) }
+
+/// Whether choosing a node does something now: it is visible, not disabled, and has an action.
+pub fn ui_actionable(node: std.json.Value) -> bool {
+    ui_visible(node) && key_of(node, "enabled").as_bool() != .Some(false) && key_of(node, "action").as_str().is_some()
+}
+
+/// A node's bounds as [x, y, width, height], from 0 to 1, when it gives them.
+pub fn ui_bounds(node: std.json.Value) -> Option<[f64; 4]> {
+    let b = key_of(node, "bounds")
+    if b.len() != 4 { return .None }
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4 {
+        let .Some(v) = b.at_view(i) else { return .None }
+        let .Some(x) = v.to_owned().as_f64() else { return .None }
+        out[i] = x
+    }
+    .Some(out)
+}
+
+/// The middle of a node's bounds.
+pub fn ui_center(node: std.json.Value) -> Option<math.Vec2> {
+    let .Some(b) = ui_bounds(node) else { return .None }
+    .Some(math.Vec2.new((b[0] + b[2] / 2.0).to_f32(), (b[1] + b[3] / 2.0).to_f32()))
+}
+
+/// Every node of the tree, in drawing order: a parent before its children. A hidden node is there but not what it holds,
+/// which is hidden with it.
+pub fn ui_nodes(tree: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    collect(tree, mut out)
+    out
+}
+
+priv fn collect(node: std.json.Value, mut out: Vec<std.json.Value>) {
+    if !node.is_object() { return }
+    out.push(node.clone())
+    if !ui_visible(node) { return }
+    for c in ui_children(node) { collect(c, mut out) }
+}
+
+/// The topmost visible node whose bounds hold a point: the last one drawn there. A hidden node hides its children.
+pub fn ui_hit(tree: std.json.Value, at: math.Vec2) -> Option<std.json.Value> {
+    if !tree.is_object() || !ui_visible(tree) { return .None }
+    let children = ui_children(tree)
+    let i = children.len()
+    while i > 0 {
+        i -= 1
+        if ui_hit(children[i], at) is .Some(n) { return .Some(n) }
+    }
+    let .Some(b) = ui_bounds(tree) else { return .None }
+    let x = at.x.to_f64()
+    let y = at.y.to_f64()
+    if x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3] { .Some(tree.clone()) } else { .None }
+}
+
+/// The node with an id, if one has it.
+pub fn ui_find(tree: std.json.Value, id: str) -> Option<std.json.Value> {
+    if id.is_empty() { return .None }
+    for n in ui_nodes(tree) { if ui_id(n) == id { return .Some(n.clone()) } }
+    .None
+}
+
+/// What choosing a node sends: its action and args, with `extra` keys added to the args.
+pub fn ui_action(node: std.json.Value, extra: std.json.Value = std.json.Value.Null) -> Option<Action> {
+    if !ui_actionable(node) { return .None }
+    let name = key_of(node, "action").as_str() ?? ""
+    let args = key_of(node, "args")
+    let std.json.Value.Object { keys, values } = extra else { return .Some(Action { name, args }) }
+    let o = std.json.object()
+    if args is std.json.Value.Object { keys: given, values: set } {
+        for k in 0..given.len() { if extra.get_view(given.get(k)).is_none() { o.push(given.get(k).clone(), set.get(k).clone()) } }
+    }
+    for k in 0..keys.len() { o.push(keys.get(k).clone(), values.get(k).clone()) }
+    .Some(Action { name, args: o.finish() })
+}
+
+/// The id after (or before) `from` among the visible nodes that act and have an id, wrapping around. The first (or
+/// last) when `from` is not one of them; "" when there are none.
+pub fn ui_next(tree: std.json.Value, from: str, back: bool = false) -> str {
+    let ids: Vec<str> = []
+    for n in ui_nodes(tree) { if ui_actionable(n) && !ui_id(n).is_empty() { ids.push(ui_id(n)) } }
+    if ids.is_empty() { return "" }
+    let count = ids.len()
+    for i in 0..count {
+        if ids[i] == from { return ids[if back { (i + count - 1) % count } else { (i + 1) % count }].clone() }
+    }
+    ids[if back { count - 1 } else { 0 }].clone()
+}
+
+/// Whether the UI takes an event before the controls do: a left click on a node, text or Tab or Enter while a node is
+/// focused. Only then is [[App.ui]] built, so input that misses the UI costs nothing.
+pub fn Devices.wants_ui(d: Devices, e: DeviceEvent) -> bool {
+    match e {
+        .ButtonDown { button } => button == "left" && d.pointer.is_some(),
+        .Text { .. } => !d.focus.is_empty(),
+        .KeyDown { key } => !d.focus.is_empty() && (key == "Tab" || key == "Enter"),
+        _ => false,
+    }
+}
+
+/// What an event does to the UI: a click on a node focuses it and gives its action, text gives a focused text box's
+/// action, Tab moves the focus, Enter chooses the focused node. `.None` when the UI does not take the event, which then
+/// goes to [[Devices.feed]].
+pub fn Devices.feed_ui(mut d: Devices, tree: std.json.Value, e: DeviceEvent) -> Option<Vec<Effect>> {
+    let out: Vec<Effect> = []
+    match e {
+        .ButtonDown { button } => {
+            let .Some(at) = d.pointer else { return .None }
+            // A click that misses the UI takes the focus away and goes on to the camera.
+            let .Some(hit) = ui_hit(tree, at) else {
+                d.focus = ""
+                return .None
+            }
+            d.focus = ui_id(hit)
+            let _ = button
+            if key_of(hit, "role").as_str() != .Some("textbox") { if ui_action(hit) is .Some(a) { out.push(Effect.Act { action: a }) } }
+        },
+        .Text { text } => {
+            let .Some(node) = ui_find(tree, d.focus) else { return .None }
+            if key_of(node, "role").as_str() != .Some("textbox") { return .None }
+            let t = std.json.object()
+            t.push("text", std.json.Value.Str { value: text.clone() })
+            if ui_action(node, t.finish()) is .Some(a) { out.push(Effect.Act { action: a }) }
+        },
+        .KeyDown { key } => {
+            if key == "Tab" { d.focus = ui_next(tree, d.focus) } else {
+                let .Some(node) = ui_find(tree, d.focus) else { return .None }
+                if ui_action(node) is .Some(a) { out.push(Effect.Act { action: a }) }
+            }
+        },
+        _ => return .None,
+    }
+    .Some(out)
+}
+
+/// What an event does, the UI first: [[Devices.feed_ui]] when [[Devices.wants_ui]], else [[Devices.feed]].
+pub fn Devices.feed_app<A: App>(mut d: Devices, app: A, e: DeviceEvent) -> Vec<Effect> {
+    if d.wants_ui(e) { if d.feed_ui(app.ui(), e) is .Some(effects) { return effects } }
+    d.feed(e)
+}

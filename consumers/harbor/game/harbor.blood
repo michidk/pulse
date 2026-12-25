@@ -177,9 +177,12 @@ priv fn crate_position(h: Harbor, slot: u64) -> math.Vec3 {
     }
 }
 
-priv fn item(id: i64, label: str, enabled: bool) -> std.json.Value {
+/// A menu button: `name` is its stable id, `row` its place down the menu.
+priv fn item(id: i64, name: str, label: str, row: f32, enabled: bool) -> std.json.Value {
     let o = std.json.object()
+    o.push("id", std.json.Value.Str { value: name.clone() })
     o.push("role", std.json.Value.Str { value: "button" })
+    o.push("bounds", pulse.list_of([number(0.4), number(0.4 + row * 0.12), number(0.2), number(0.08)]))
     o.push("label", std.json.Value.Str { value: label.clone() })
     o.push("enabled", std.json.Value.Bool { value: enabled })
     o.push("action", std.json.Value.Str { value: "menu.choose" })
@@ -346,6 +349,10 @@ impl pulse.App for Harbor {
         o.finish()
     }
     fn hidden() -> Vec<str> { ["game.inspection"] }
+    fn actor(h: Harbor) -> Option<u64> { .Some(0) }
+    fn objectives(h: Harbor) -> Vec<pulse.Objective> {
+        [pulse.Objective { label: "Deliver a crate to the east pier", done: h.delivered > 0, progress: "${h.delivered} delivered" }]
+    }
     fn event_names() -> Vec<str> { ["boat.docked", "boat.aground", "cargo.loaded", "cargo.delivered"] }
     fn take_events(mut h: Harbor) -> Vec<pulse.Event> { std.mem.take(mut h.events) }
     fn entities(h: Harbor) -> Vec<pulse.EntityRow> {
@@ -374,11 +381,14 @@ impl pulse.App for Harbor {
     }
     fn ui(h: Harbor) -> std.json.Value {
         let o = std.json.object()
+        o.push("id", std.json.Value.Str { value: "menu" })
         o.push("role", std.json.Value.Str { value: "menu" })
         o.push("label", std.json.Value.Str { value: "Harbor" })
         o.push("enabled", std.json.Value.Bool { value: h.menu_open })
+        o.push("visible", std.json.Value.Bool { value: h.menu_open })
         o.push("open", std.json.Value.Bool { value: h.menu_open })
-        o.push("children", pulse.list_of([item(1, "Resume", h.menu_open), item(2, if h.boat.anchored { "Weigh anchor" } else { "Drop anchor" }, h.menu_open)]))
+        o.push("bounds", pulse.list_of([number(0.35), number(0.3), number(0.3), number(0.4)]))
+        o.push("children", pulse.list_of([item(1, "menu.resume", "Resume", 1.0, h.menu_open), item(2, "menu.anchor", if h.boat.anchored { "Weigh anchor" } else { "Drop anchor" }, 2.0, h.menu_open)]))
         o.finish()
     }
 }

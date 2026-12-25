@@ -38,7 +38,7 @@ priv fn tick_of(file: str, n: u64, text: str) -> u64 fails { Invalid } {
 }
 
 /// `PATH OP VALUE` as {line, path, op, value}.
-priv fn condition(file: str, n: u64, text: str) -> std.json.Value fails { Invalid } {
+fn condition(file: str, n: u64, text: str) -> std.json.Value fails { Invalid } {
     let (path, rest) = first_word(text)
     let (op, value) = first_word(rest)
     if path.is_empty() || value.is_empty() { fail line_error(file, n, "a condition is PATH OP VALUE, such as state.game.delivered >= 3") }
@@ -131,6 +131,8 @@ pub fn parse_scenario(text: str, file: str) -> std.json.Value fails { Invalid } 
         }
     }
     if game.is_empty() { fail Invalid { message: "$file: a scenario names its game: game NAME" } }
+    // A scenario that checks nothing would pass whatever the game does.
+    if always.is_empty() && goals.is_empty() && forbid.is_empty() && order.is_empty() { fail Invalid { message: "$file: the scenario checks nothing, so it cannot pass: add a goal, always, forbid or order line" } }
     let run = ticks ?? std.num.max(last, 1)
     if run < last { fail Invalid { message: "$file: ticks $run ends before tick $last, where an action or a deadline is" } }
     let o = std.json.object()
@@ -169,7 +171,7 @@ priv fn said(c: std.json.Value) -> str { "${field(c, "path").as_str() ?? ""} ${f
 
 /// Starts the world again and runs a parsed scenario to its end or its first failure, where the session stays. On a
 /// failure the recording is written to `out`, and `repro` plays it again up to the failing tick.
-fn Session.test<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+fn Session.test<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, out: str, timeout_ms: u64 = 600000) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
     let game = field(sc, "game").as_str() ?? ""
     if game != s.o.game { return refused("conflict", "$file is a scenario of $game, and this session runs ${s.o.game}", "pulse test $file without --session starts a session of $game") }
     if field(sc, "seed").as_u64() is .Some(seed) && s.o.seed != .Some(seed) { return refused("conflict", "$file needs seed $seed; this session was started with another", "pulse test $file without --session") }
@@ -186,7 +188,11 @@ fn Session.test<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value,
     let next: u64 = 0
     let failure = std.json.Value.Null
     let watch = always.len() > 0 || goals.len() > 0
+    let started = std.sys.Clock.now()
     for t in 1..ticks + 1 {
+        if (std.sys.Clock.now() - started) / 1_000_000 > timeout_ms {
+            return s.test_failed(sc, file, t - 1, met, failed("timeout", 0, t - 1, "the scenario ran out of time after ${timeout_ms} ms, at tick ${t - 1} of $ticks", std.json.Value.Null), out, "timeout")
+        }
         for i in 0..steps.len() {
             let step = item(steps, i)
             if field(step, "tick").as_u64() != .Some(t) { continue }
@@ -250,7 +256,7 @@ priv fn failed(kind: str, line: u64, tick: u64, message: str, actual: std.json.V
     o.finish()
 }
 
-priv fn Session.test_failed<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, tick: u64, met: [Option<u64>], failure: std.json.Value, out: str) -> Outcome needs { pulse.physics.Engine, std.sys.Fs } {
+priv fn Session.test_failed<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std.json.Value, file: str, tick: u64, met: [Option<u64>], failure: std.json.Value, out: str, status: str = "failed") -> Outcome needs { pulse.physics.Engine, std.sys.Fs } {
     let recording = ""
     let repro = ""
     if !out.is_empty() && s.record_to(out).status == "ok" {
@@ -261,7 +267,7 @@ priv fn Session.test_failed<A: std.Clone + pulse.App>(mut s: Session<A>, sc: std
     let place = if line is .Some(n) { "$file:$n" } else { file.clone() }
     let kind = field(failure, "kind").as_str() ?? ""
     let message = field(failure, "message").as_str() ?? ""
-    Outcome { status: "failed", result: test_result(sc, file, tick, met, failure, s.state(), recording, repro), message: "$place: $kind: $message", hint: repro.clone(), evidence: if recording.is_empty() { [] } else { [recording.clone()] } }
+    Outcome { status: status.clone(), result: test_result(sc, file, tick, met, failure, s.state(), recording, repro), message: "$place: $kind: $message", hint: repro.clone(), evidence: if recording.is_empty() { [] } else { [recording.clone()] } }
 }
 
 priv fn test_result(sc: std.json.Value, file: str, tick: u64, met: [Option<u64>], failure: std.json.Value, state: std.json.Value, recording: str, repro: str) -> std.json.Value {

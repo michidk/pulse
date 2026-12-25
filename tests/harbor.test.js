@@ -87,6 +87,33 @@ describe("harbor, a game outside the engine", () => {
     expect(game().menu_open).toBe(false);
   });
 
+  test("pulse ui clicks a menu button through the hit test, and refuses hidden targets and empty points", () => {
+    const hidden = pulse("ui", "click", "--id", "menu", "--session", s);
+    expect([hidden.code, hidden.json.error.message]).toEqual([4, "menu is hidden"]);
+    expect(pulse("ui", "click", "--id", "menu.resume", "--session", s).json.error.message).toContain("hidden node hides what it holds");
+    at("input", "menu.open");
+    at("step", "1");
+    const seen = at("observe").result;
+    expect(seen.screen).toBe("Harbor");
+    expect(seen.ui.map((t) => [t.id, t.action, t.covered_by])).toEqual([["menu.resume", "menu.choose", false], ["menu.anchor", "menu.choose", false]]);
+    const clicked = at("ui", "click", "--label", "Resume").result;
+    expect([clicked.node.id, clicked.focus, clicked.effects.at(-1)]).toEqual(["menu.resume", "menu.resume", "queued menu.choose"]);
+    expect(pulse("ui", "click", "--x", "10", "--y", "10", "--session", s).json.error.message).toContain("no visible node is at that point");
+    expect(at("ui", "navigate").result.focus).toBe("menu.anchor");
+    at("step", "1");
+    expect(game().menu_open).toBe(false);
+  });
+
+  test("observe names the actor, what is near it, the objectives and what can be done now", () => {
+    const seen = at("observe").result;
+    expect(seen.actor.name).toBe("boat");
+    expect(seen.nearby.length).toBeGreaterThan(0);
+    expect(seen.nearby.every((n, i) => i === 0 || n.distance >= seen.nearby[i - 1].distance)).toBe(true);
+    expect(seen.objectives).toEqual([{ label: "Deliver a crate to the east pier", done: false, progress: "0 delivered" }]);
+    expect(seen.actions.available).toContain("boat.steer");
+    expect(seen.actions.unavailable.find((a) => a.name === "gate.open").reason).toContain("locked");
+  });
+
   test("an agent's loop sails to the east pier and delivers the crate", () => {
     at("input", "sail.trim", "--args", '{"amount":1}');
     while (game().boat.x < 9) at("step", "30");

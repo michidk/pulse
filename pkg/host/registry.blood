@@ -181,9 +181,10 @@ pub fn commands() -> Vec<CommandSpec> {
                 text("out", "the recording to write on a failure; build/scenarios/NAME.recording.json when left out"),
                 text("keep", "without --session: keep the new session under this name, at the failing tick (it is stopped otherwise)"),
                 ArgSpec { name: "scenario", kind: .Json, help: "the scenario itself; the pulse command reads it from FILE" },
+                count("timeout-ms", "wall-clock time the scenario may take", "600000", 86400000.0, "milliseconds"),
             ],
-            result: "passed, ticks, digest, goals (line, goal, met_at), failure (kind: setup, invariant, forbidden_event, event_order or deadline; line, tick, message, actual), recording, repro and rerun",
-            errors: ["failed", "invalid", "conflict", "unavailable"], role: .Developer,
+            result: "passed, ticks, digest, goals (line, goal, met_at), failure (kind: setup, invariant, forbidden_event, event_order, deadline, timeout or crash; line, tick, message, actual), recording, repro and rerun",
+            errors: ["failed", "invalid", "conflict", "unavailable", "timeout", "internal"], role: .Developer,
             effects: "starts the world of the session again; writes a recording on a failure", example: "pulse test scenarios/harbor-delivery.pulse --json", runs: .Either,
         },
         CommandSpec {
@@ -227,6 +228,20 @@ pub fn commands() -> Vec<CommandSpec> {
             effects: "lets go of controls", example: "pulse release --all --session orbit --json", runs: .Session,
         },
         CommandSpec {
+            name: "ui", topic: "input", purpose: "Use the game's user interface (`pulse inspect ui`) as a person would: click or select a node by its id, its label or a point, which moves the pointer to the middle of its bounds and clicks there through the same hit test as a window; focus it; type into a focused text box; or move the focus. A node that is hidden, disabled, covered by another node or one of several with that label is refused, naming why.",
+            args: [
+                ArgSpec { name: "op", help: "what to do", positional: true, required: true, choices: ["click", "select", "focus", "type", "navigate"] },
+                text("id", "the node's id"),
+                text("label", "the node's label, when only one visible node has it"),
+                ArgSpec { name: "x", kind: .Number, help: "for click: pixels from the left of the session's picture, instead of a node", min: .Some(0.0), unit: "pixels" },
+                ArgSpec { name: "y", kind: .Number, help: "for click: pixels from the top", min: .Some(0.0), unit: "pixels" },
+                text("text", "for type: the characters typed"),
+                flag("back", "for navigate: move the focus to the previous node instead of the next"),
+            ],
+            result: "op, node (id, role, label, bounds), focus, effects (what it queued)", errors: ["invalid", "conflict", "unavailable"], role: .Player,
+            effects: "moves the pointer and the focus, queues the node's action for the next tick", example: "pulse ui click --id menu.resume --session harbor --json", runs: .Session,
+        },
+        CommandSpec {
             name: "play", topic: "input", purpose: "Keep one connection open and run the session commands read from stdin, one per line, printing one JSON reply per line. Controls it holds are let go when it ends, however it ends.",
             args: [ArgSpec { name: "session", help: "the session's name; $$PULSE_SESSION when left out", positional: true }, ArgSpec { name: "role", help: "the role to ask the session for", default: .Some("player"), choices: ["observer", "player", "developer"] }],
             result: "one reply envelope per line read", errors: ["invalid", "unavailable"], role: .Player,
@@ -262,8 +277,8 @@ pub fn commands() -> Vec<CommandSpec> {
             example: "pulse inspect entity g1.e0.v1 --session crates --json", runs: .Session,
         },
         CommandSpec {
-            name: "inspect ui", topic: "state", purpose: "The game's user interface as a tree: each node's role, label, whether it is enabled, and the action that choosing it sends. Never moves time.",
-            result: "ui: the root node (role, label, enabled, action, args, children)", errors: ["unavailable"],
+            name: "inspect ui", topic: "state", purpose: "The game's user interface as a tree: each node's id, role, label, bounds, whether it is enabled, visible and focused, and the action that choosing it sends. Never moves time.",
+            result: "ui: the root node (id, role, label, enabled, visible, focused, bounds as fractions of the picture, action, args, children), focus", errors: ["unavailable"],
             example: "pulse inspect ui --session harbor --json", runs: .Session,
         },
         CommandSpec {
@@ -273,14 +288,15 @@ pub fn commands() -> Vec<CommandSpec> {
             example: "pulse events --session orbit --limit 20 --json", runs: .Session,
         },
         CommandSpec {
-            name: "wait", topic: "state", purpose: "Wait for an event. In a paused session this is an explicit, bounded advance of the clock; in a running one it waits for time to pass.",
+            name: "wait", topic: "state", purpose: "Wait for an event, or until a condition on the state holds. In a paused session this is an explicit, bounded advance of the clock; in a running one it waits for time to pass.",
             args: [
-                ArgSpec { name: "event", help: "the event's name", required: true },
+                text("event", "the event's name"),
+                text("until", "a condition on what inspect state gives, PATH OP VALUE, such as 'state.game.delivered >= 1'"),
                 text("since", "count only events after this cursor; without one, events from now on"),
                 count("max-ticks", "give up after this many ticks", "600", 100000.0, "ticks"),
                 count("timeout-ms", "give up after this long", "5000", 600000.0, "milliseconds"),
             ],
-            result: "found, event, ticks: how many ticks passed", errors: ["invalid", "unavailable", "timeout"], role: .Player,
+            result: "found, ticks: how many ticks passed; event, or with --until the path's value (the last one seen on a timeout); last_event on a timeout", errors: ["invalid", "unavailable", "timeout"], role: .Player,
             effects: "in a paused session, advances the clock (needs developer)", example: "pulse wait --session orbit --event cube.turned --max-ticks 600 --json", runs: .Session,
         },
         CommandSpec {

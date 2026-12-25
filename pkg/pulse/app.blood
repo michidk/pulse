@@ -80,12 +80,24 @@ pub trait App {
     /// or a player gets the state without them, digests of what it can see, and their paths under `hidden`. None by
     /// default. Keep hidden values out of [[App.entities]], [[App.ui]] and events too: those are what a player sees.
     fn hidden() -> Vec<str> { [] }
+    /// What the game asks of a player now, for `pulse observe`. None by default.
+    fn objectives(a: Self) -> Vec<Objective> { [] }
+    /// The index in [[App.entities]] of the entity a player controls, for `pulse observe`, which lists the objects
+    /// nearest to it. None by default.
+    fn actor(a: Self) -> Option<u64> { .None }
     /// The values a developer may set in a running game, described like actions: `pulse edit NAME --args JSON`. None
     /// by default.
     fn edits() -> Vec<ActionSpec> { [] }
     /// Sets one of [[App.edits]], its arguments already checked against its spec. Gives why it cannot, or `.None` when
     /// it did. The host applies a list of edits to a copy of the game and keeps the copy only if every one succeeds.
     fn edit(mut a: Self, name: str, args: std.json.Value) -> Option<str> { .Some("this game takes no edits") }
+}
+
+/// A goal the game sets a player, for `pulse observe`: what it asks, whether it is done, and how far along.
+@derive(std.Json) pub struct Objective {
+    pub label: str
+    pub done: bool = false
+    pub progress: str = ""
 }
 
 /// What one system reads and writes: names of parts of the state, as the game calls them.

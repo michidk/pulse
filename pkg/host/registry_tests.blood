@@ -72,3 +72,17 @@ test "a hidden path is left out, and a path that is not there changes nothing" {
     assert without(v, "game.boat.x").encode() == "{\"game\":{\"target\":3,\"boat\":{}},\"tick\":5}"
     assert without(v, "game.nothing.here").encode() == v.encode() && without(v, "tick.x").encode() == v.encode()
 }
+
+test "pulse ui names a node by id, by a label only one visible node has, or by a point, and knows what covers it" {
+    let t = std.json.Value.parse("{\"id\":\"panel\",\"bounds\":[0,0,1,1],\"children\":[{\"id\":\"b\",\"label\":\"Same\",\"action\":\"x.b\",\"bounds\":[0.5,0.1,0.2,0.1]},{\"id\":\"c\",\"label\":\"Same\",\"action\":\"x.c\",\"bounds\":[0.55,0.1,0.2,0.1]},{\"id\":\"d\",\"label\":\"Alone\",\"action\":\"x.d\"}]}") ?? std.json.Value.Null
+    assert pulse.ui_id(resolve(t, "c", "", .None).result) == "c"
+    assert resolve(t, "zz", "", .None).status == "invalid"
+    let twice = resolve(t, "", "Same", .None)
+    assert twice.status == "conflict" && twice.message.contains("b, c")
+    assert pulse.ui_id(resolve(t, "", "Alone", .None).result) == "d"
+    assert pulse.ui_id(resolve(t, "", "", .Some(math.Vec2.new(0.6, 0.15))).result) == "c"
+    assert covered_by(t, pulse.ui_find(t, "b") ?? std.json.Value.Null).as_str() == .Some("c")
+    assert covered_by(t, pulse.ui_find(t, "c") ?? std.json.Value.Null).as_bool() == .Some(false)
+    assert covered_by(t, pulse.ui_find(t, "d") ?? std.json.Value.Null).is_null()
+    assert field(item(field(with_focus(t, "c"), "children"), 1), "focused").as_bool() == .Some(true)
+}

@@ -41,7 +41,8 @@ priv fn hex(bytes: [u8; 32]) -> str {
 /// Adds to `out` each place where `new` differs from `old`, as `{path, from, to}` (`{path, to}` without `with_from`),
 /// up to `limit` of them. Objects are compared key by key and lists of the same length item by item; anything else is
 /// one change.
-pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<std.json.Value>, limit: u64, with_from: bool = true) {
+/// The changes from `old` to `new`, by path. With `with_from`, each also says its `kind`: added, removed or modified.
+pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<std.json.Value>, limit: u64, with_from: bool = true, kind: str = "modified") {
     if out.len() >= limit { return }
     if old.is_object() && new.is_object() {
         let std.json.Value.Object { keys: new_keys, .. } = new else { return }
@@ -50,11 +51,11 @@ pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<st
             let k = new_keys.get(i)
             let before = field(old, k)
             let after = field(new, k)
-            diff(before, after, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit, with_from)
+            diff(before, after, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit, with_from, if old.get_view(k).is_none() { "added" } else { "modified" })
         }
         for i in 0..old_keys.len() {
             let k = old_keys.get(i)
-            if new.get_view(k).is_none() { diff(field(old, k), std.json.Value.Null, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit, with_from) }
+            if new.get_view(k).is_none() { diff(field(old, k), std.json.Value.Null, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit, with_from, "removed") }
         }
         return
     }
@@ -69,7 +70,10 @@ pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<st
     if old.encode() == new.encode() { return }
     let change = std.json.object()
     change.push("path", std.json.Value.Str { value: path.clone() })
-    if with_from { change.push("from", old) }
+    if with_from {
+        change.push("kind", std.json.Value.Str { value: kind.clone() })
+        change.push("from", old)
+    }
     change.push("to", new)
     out.push(change.finish())
 }

@@ -1,0 +1,140 @@
+/// `pulse ui`: the game's user interface used as a person uses it, through the pointer, the keys and the hit test of
+/// [[pulse.Devices.feed_ui]], so a click from the command line reaches the node a click in a window would.
+namespace pulse.host
+
+/// Whether two nodes are the same: by id when both have one.
+priv fn same_node(a: std.json.Value, b: std.json.Value) -> bool {
+    if !pulse.ui_id(a).is_empty() && !pulse.ui_id(b).is_empty() { return pulse.ui_id(a) == pulse.ui_id(b) }
+    a.encode() == b.encode()
+}
+
+/// A node named for a person: its id, else its label.
+priv fn name_of(node: std.json.Value) -> str {
+    if !pulse.ui_id(node).is_empty() { return pulse.ui_id(node) }
+    "'${field(node, "label").as_str() ?? field(node, "role").as_str() ?? "node"}'"
+}
+
+/// Whether a node is drawn over where it is, and by which node. Unknown (null) without bounds.
+fn covered_by(tree: std.json.Value, node: std.json.Value) -> std.json.Value {
+    let .Some(at) = pulse.ui_center(node) else { return std.json.Value.Null }
+    let .Some(top) = pulse.ui_hit(tree, at) else { return std.json.Value.Null }
+    if same_node(top, node) { std.json.Value.Bool { value: false } } else { text_of(name_of(top)) }
+}
+
+/// The node an `id`, a `label` or a point names, as the result of an ok outcome, or why there is none. A label must
+/// name exactly one visible node; a point gives the topmost node there.
+fn resolve(tree: std.json.Value, id: str, label: str, at: Option<math.Vec2>) -> Outcome {
+    if !id.is_empty() {
+        let .Some(node) = pulse.ui_find(tree, id) else {
+            let ids: Vec<str> = []
+            for n in pulse.ui_nodes(tree) { if !pulse.ui_id(n).is_empty() { ids.push(pulse.ui_id(n)) } }
+            return refused("invalid", "no shown node has the id '$id' (a hidden node hides what it holds); the ids are: ${std.text.join(ids, ", ")}", "pulse observe lists what can be used now")
+        }
+        return done(node)
+    }
+    if !label.is_empty() {
+        let found: Vec<std.json.Value> = []
+        for n in pulse.ui_nodes(tree) { if pulse.ui_visible(n) && field(n, "label").as_str() == .Some(label.clone()) { found.push(n.clone()) } }
+        if found.is_empty() { return refused("invalid", "no visible node is labeled '$label'", "pulse inspect ui") }
+        if found.len() > 1 {
+            let names: Vec<str> = []
+            for n in found { names.push(name_of(n)) }
+            return refused("conflict", "${found.len()} visible nodes are labeled '$label' (${std.text.join(names, ", ")}), so the label is ambiguous", "name one with --id")
+        }
+        return done(found[0].clone())
+    }
+    let .Some(point) = at else { return refused("invalid", "name a node with --id or --label, or a point with --x and --y", "pulse ui click --id menu.resume") }
+    let .Some(node) = pulse.ui_hit(tree, point) else { return refused("invalid", "no visible node is at that point", "pulse inspect ui gives the bounds") }
+    done(node)
+}
+
+/// The tree with `focused` on each node: true for the one that has the focus.
+fn with_focus(node: std.json.Value, focus: str) -> std.json.Value {
+    let std.json.Value.Object { keys, values } = node else { return node.clone() }
+    let o = std.json.object()
+    for k in 0..keys.len() {
+        if keys.get(k) == "focused" { continue }
+        if keys.get(k) == "children" {
+            let kids: Vec<std.json.Value> = []
+            for c in pulse.ui_children(node) { kids.push(with_focus(c, focus)) }
+            o.push("children", pulse.list_of(move kids))
+        } else {
+            o.push(keys.get(k).clone(), values.get(k).clone())
+        }
+    }
+    o.push("focused", std.json.Value.Bool { value: !focus.is_empty() && pulse.ui_id(node) == focus })
+    o.finish()
+}
+
+priv fn node_summary(node: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", field(node, "id"))
+    o.push("role", field(node, "role"))
+    o.push("label", field(node, "label"))
+    o.push("bounds", field(node, "bounds"))
+    o.finish()
+}
+
+/// `pulse ui OP`: see its entry in the registry.
+fn Session.use_ui<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, owner: u64, stream: bool) -> Outcome {
+    let op = p.text("op") ?? ""
+    let tree = s.stage.sim.app.ui()
+    if tree.is_null() { return refused("unavailable", "${s.o.game} has no user interface", "its actions are in pulse describe actions") }
+    let fed: Vec<std.json.Value> = []
+    if op == "navigate" {
+        let next = pulse.ui_next(tree, s.devices.focus, p.flag("back"))
+        if next.is_empty() { return refused("unavailable", "no visible node that acts has an id to take the focus") }
+        s.devices.focus = next.clone()
+    } else {
+        let at: Option<math.Vec2> = .None
+        if field(p.args, "x").as_f64() is .Some(x) && field(p.args, "y").as_f64() is .Some(y) {
+            if x > s.o.width.to_f64() || y > s.o.height.to_f64() { return refused("invalid", "($x, $y) is outside the ${s.o.width} x ${s.o.height} picture") }
+            at = .Some(math.Vec2.new((x / s.o.width.to_f64()).to_f32(), (y / s.o.height.to_f64()).to_f32()))
+        }
+        let id = p.text("id") ?? (if op == "type" { s.devices.focus.clone() } else { "" })
+        let found = resolve(tree, id, p.text("label") ?? "", at)
+        if found.status != "ok" { return found }
+        let node = found.result
+        let name = name_of(node)
+        if !pulse.ui_visible(node) { return refused("unavailable", "$name is hidden", "pulse observe lists what can be used now") }
+        if op == "focus" || op == "type" {
+            if pulse.ui_id(node).is_empty() { return refused("unavailable", "$name has no id, so it cannot keep the focus") }
+            s.devices.focus = pulse.ui_id(node)
+        }
+        if op == "type" {
+            if field(node, "role").as_str() != .Some("textbox") { return refused("invalid", "$name is not a text box", "type goes to a node whose role is textbox") }
+            let text = p.text("text") ?? ""
+            if text.is_empty() { return refused("invalid", "type needs --text", "pulse ui type --id name --text Ada") }
+            let r = s.feed_device(pulse.DeviceEvent.Text { text }, .None, if stream { owner } else { 0 }, false)
+            if r.status != "ok" { return r }
+            for i in 0..r.result.len() { fed.push(item(r.result, i)) }
+        }
+        if op == "click" || op == "select" {
+            if op == "select" && field(node, "selected").as_bool().is_none() { return refused("invalid", "$name cannot be selected: it has no selected state", "click it instead") }
+            if field(node, "enabled").as_bool() == .Some(false) {
+                let why: Option<str> = if field(node, "action").as_str() is .Some(a) { s.stage.sim.app.unavailable(a) } else { .None }
+                return refused("unavailable", "$name is disabled${if why is .Some(w) { ": $w" } else { "" }}")
+            }
+            let .Some(center) = if at.is_some() { at } else { pulse.ui_center(node) } else { return refused("unavailable", "$name gives no bounds, so a pointer cannot reach it", "pulse input sends its action directly") }
+            let top = pulse.ui_hit(tree, center)
+            if top is .Some(t) && !same_node(t, node) { return refused("conflict", "$name is covered by ${name_of(t)} where it is drawn", "close or move what covers it first") }
+            for e in [pulse.DeviceEvent.Moved { x: center.x, y: center.y }, pulse.DeviceEvent.ButtonDown { button: "left" }, pulse.DeviceEvent.ButtonUp { button: "left" }] {
+                let r = s.feed_device(e, .None, if stream { owner } else { 0 }, false)
+                if r.status != "ok" { return r }
+                for i in 0..r.result.len() { fed.push(item(r.result, i)) }
+            }
+        }
+        let o = std.json.object()
+        o.push("op", text_of(op))
+        o.push("node", node_summary(node))
+        o.push("focus", if s.devices.focus.is_empty() { std.json.Value.Null } else { text_of(s.devices.focus) })
+        o.push("effects", pulse.list_of(move fed))
+        return done(o.finish())
+    }
+    let o = std.json.object()
+    o.push("op", text_of(op))
+    o.push("node", if pulse.ui_find(tree, s.devices.focus) is .Some(n) { node_summary(n) } else { std.json.Value.Null })
+    o.push("focus", text_of(s.devices.focus))
+    o.push("effects", pulse.list_of(move fed))
+    done(o.finish())
+}

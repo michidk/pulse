@@ -1,0 +1,42 @@
+namespace pulse
+
+priv fn tree() -> std.json.Value {
+    std.json.Value.parse("{\"id\":\"panel\",\"role\":\"panel\",\"bounds\":[0,0,1,1],\"children\":[{\"id\":\"a\",\"role\":\"button\",\"label\":\"A\",\"action\":\"x.a\",\"args\":{\"n\":1},\"bounds\":[0.1,0.1,0.2,0.1]},{\"id\":\"b\",\"role\":\"button\",\"label\":\"Same\",\"action\":\"x.b\",\"bounds\":[0.5,0.1,0.2,0.1]},{\"id\":\"c\",\"role\":\"button\",\"label\":\"Same\",\"action\":\"x.c\",\"bounds\":[0.55,0.1,0.2,0.1]},{\"id\":\"t\",\"role\":\"textbox\",\"label\":\"Name\",\"action\":\"name.set\",\"bounds\":[0.1,0.5,0.3,0.1]},{\"id\":\"h\",\"role\":\"button\",\"visible\":false,\"action\":\"x.h\",\"bounds\":[0.1,0.1,0.2,0.1]},{\"id\":\"off\",\"role\":\"button\",\"enabled\":false,\"action\":\"x.off\",\"bounds\":[0.1,0.8,0.2,0.1]}]}") ?? std.json.Value.Null
+}
+
+priv fn acted(effects: Option<Vec<Effect>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in effects ?? [] { if e is Effect.Act { action } { out.push("${action.name} ${action.args.encode()}") } }
+    out
+}
+
+test "the hit test gives the topmost visible node: later over earlier, children over parents, hidden ones skipped" {
+    let t = tree()
+    assert ui_id(ui_hit(t, math.Vec2.new(0.15, 0.15)) ?? std.json.Value.Null) == "a"
+    assert ui_id(ui_hit(t, math.Vec2.new(0.6, 0.15)) ?? std.json.Value.Null) == "c"
+    assert ui_id(ui_hit(t, math.Vec2.new(0.9, 0.9)) ?? std.json.Value.Null) == "panel"
+    assert ui_hit(t, math.Vec2.new(0.5, 0.5)).is_some()
+    let closed = std.json.Value.parse("{\"id\":\"menu\",\"visible\":false,\"children\":[{\"id\":\"in\",\"action\":\"x.in\"}]}") ?? std.json.Value.Null
+    assert ui_find(closed, "menu").is_some() && ui_find(closed, "in").is_none()
+    assert ui_next(t, "") == "a" && ui_next(t, "a") == "b" && ui_next(t, "a", true) == "t" && ui_next(t, "t") == "a"
+}
+
+test "a click focuses the node under the pointer and sends its action; text goes to a focused text box; Tab and Enter move and choose" {
+    let t = tree()
+    let d = Devices { pointer: .Some(math.Vec2.new(0.15, 0.15)) }
+    assert d.wants_ui(DeviceEvent.ButtonDown { button: "left" })
+    assert acted(d.feed_ui(t, DeviceEvent.ButtonDown { button: "left" })) == ["x.a {\"n\":1}"]
+    assert d.focus == "a"
+    d.pointer = .Some(math.Vec2.new(0.2, 0.85))
+    assert acted(d.feed_ui(t, DeviceEvent.ButtonDown { button: "left" })).is_empty()
+    assert d.focus == "off"
+    d.pointer = .Some(math.Vec2.new(0.2, 0.55))
+    assert acted(d.feed_ui(t, DeviceEvent.ButtonDown { button: "left" })).is_empty()
+    assert acted(d.feed_ui(t, DeviceEvent.Text { text: "Ada" })) == ["name.set {\"text\":\"Ada\"}"]
+    assert acted(d.feed_ui(t, DeviceEvent.KeyDown { key: "Tab" })).is_empty() && d.focus == "a"
+    assert acted(d.feed_ui(t, DeviceEvent.KeyDown { key: "Enter" })) == ["x.a {\"n\":1}"]
+    // Off the UI the click goes on to the camera and the focus goes away.
+    d.pointer = .Some(math.Vec2.new(0.5, 0.5))
+    assert d.feed_ui(std.json.Value.Null, DeviceEvent.ButtonDown { button: "left" }).is_none() && d.focus.is_empty()
+    assert !d.wants_ui(DeviceEvent.Text { text: "j" })
+}

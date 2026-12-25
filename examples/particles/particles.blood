@@ -221,8 +221,10 @@ impl pulse.App for Show {
         let buttons: Vec<std.json.Value> = []
         for i in 0..PRESETS.len() {
             let b = std.json.object()
+            b.push("id", std.json.Value.Str { value: "size.${i + 1}" })
             b.push("role", std.json.Value.Str { value: "button" })
             b.push("label", std.json.Value.Str { value: "${PRESETS[i]} particles" })
+            b.push("bounds", pulse.list_of([std.json.Value.from_f64(0.03 + i.to_f64() * 0.32), std.json.Value.from_f64(0.91), std.json.Value.from_f64(0.3), std.json.Value.from_f64(0.06)]))
             b.push("enabled", std.json.Value.Bool { value: true })
             b.push("selected", std.json.Value.Bool { value: a.cloud.len() == PRESETS[i] })
             b.push("action", std.json.Value.Str { value: "choice.select" })
@@ -233,7 +235,9 @@ impl pulse.App for Show {
             buttons.push(b.finish())
         }
         let o = std.json.object()
+        o.push("id", std.json.Value.Str { value: "size" })
         o.push("role", std.json.Value.Str { value: "toolbar" })
+        o.push("bounds", pulse.list_of([std.json.Value.from_f64(0.02), std.json.Value.from_f64(0.9), std.json.Value.from_f64(0.96), std.json.Value.from_f64(0.08)]))
         o.push("label", std.json.Value.Str { value: "Size of the cloud" })
         o.push("enabled", std.json.Value.Bool { value: true })
         o.push("children", pulse.list_of(move buttons))

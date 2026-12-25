@@ -206,6 +206,17 @@ describe("waits and batches", () => {
     expect([late.code, late.json.status, late.json.tick]).toEqual([5, "timeout", 429]);
   });
 
+  test("wait --until advances until a condition on the state holds, and gives the last value it saw when it does not", () => {
+    const s = start("until");
+    const w = ok("wait", "--until", "state.tick >= 30", "--max-ticks", "100", "--session", s);
+    expect([w.result.found, w.result.value, w.result.ticks, w.tick]).toEqual([true, 30, 30, 30]);
+    const late = pulse("wait", "--until", "state.tick > 1000", "--max-ticks", "5", "--session", s);
+    expect([late.code, late.json.status, late.json.result.value, late.json.tick]).toEqual([5, "timeout", 35, 35]);
+    expect(pulse("wait", "--until", "state.tick is 3", "--session", s).code).toBe(2);
+    expect(pulse("wait", "--session", s).code).toBe(2);
+    expect(pulse("wait", "--event", "cube.turned", "--until", "tick > 1", "--session", s).code).toBe(2);
+  });
+
   test("a batch runs in order and stops at the first operation that fails", () => {
     const s = start("batch");
     const good = join(out, "good.json");
