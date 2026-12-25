@@ -63,7 +63,8 @@ Or give your coding agent this prompt:
 
 ```text
 Clone https://github.com/michidk/pulse with its submodules, read AGENTS.md and run `just verify`. Then run
-`just build`, put tools/bin on PATH, and follow `pulse skills show pulse-explore`.
+`just build`, put tools/bin on PATH, and follow `pulse skills show pulse-explore`. In a game's own project,
+`pulse onboard --apply` adds the skills and an AGENTS.md block.
 ```
 
 ## Development

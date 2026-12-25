@@ -21,6 +21,13 @@ build: native
 harbor: native
     {{bl}} blood build harbor.host.main -o consumers/harbor/build/harbor --release
 
+# A version-matched installation in build/dist/pulse (and pulse.tar.gz): the binary with the skills, shaders and
+# assets it reads, which it finds next to its bin/ directory.
+dist: build
+    rm -rf build/dist && mkdir -p build/dist/pulse/bin && cp build/pulse build/dist/pulse/bin/
+    tar -cf - skills assets examples/*/*.wgsl LICENSE THIRD-PARTY-NOTICES.md | tar -xf - -C build/dist/pulse
+    tar -czf build/dist/pulse.tar.gz -C build/dist pulse
+
 # Unit tests. One needs a Vulkan driver, which the container has.
 test: native
     {{bl}} blood test pkg examples consumers
@@ -92,7 +99,7 @@ serve-web: web
     python3 -m http.server -d build/site 8000
 
 # Drive real sessions through the pulse command as an agent would, and run every command the skills show (bun on the host).
-test-session: build harbor
+test-session: dist harbor
     bun test tests/
 
 # Everything a change must pass.

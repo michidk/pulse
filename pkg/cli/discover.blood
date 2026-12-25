@@ -320,16 +320,12 @@ pub fn shell_words(line: str) -> Vec<str> {
     out
 }
 
-/// `pulse skills export`: copies the skills into `--dest`. A file is updated only if it is still what an earlier export
-/// wrote (its digest is in `.pulse-skills.json`); a file someone changed is a conflict and is kept.
-priv fn skills_export(p: pulse.host.Parsed, found: Vec<Skill>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    let json = p.flag("json")
-    let dest = p.text("dest") ?? "./skills"
-    let apply = p.flag("apply")
+/// What exporting the skills into `dest` does to each file, applied when `apply` is set. A file is updated only if it is
+/// still what an earlier export wrote (its digest is in `.pulse-skills.json`); a file someone changed is a conflict
+/// and is kept. Returns the files, the number of conflicts, and why writing failed if it did.
+priv fn export_skills(found: Vec<Skill>, dest: str, apply: bool, mut files: Vec<std.json.Value>) -> (u64, Option<str>) needs { std.sys.Fs } {
     let record_path = "$dest/.pulse-skills.json"
-    let record = std.sys.Fs.read_text(record_path) ?? "{}"
-    let recorded = std.json.Value.parse(record) ?? std.json.Value.Null
-    let files: Vec<std.json.Value> = []
+    let recorded = std.json.Value.parse(std.sys.Fs.read_text(record_path) ?? "{}") ?? std.json.Value.Null
     let next = std.json.object()
     let conflicts: u64 = 0
     for k in found {
@@ -348,7 +344,7 @@ priv fn skills_export(p: pulse.host.Parsed, found: Vec<Skill>) -> u8 needs { std
         next.push(rel.clone(), s(if action == "conflict" { pulse.host.field(recorded, rel).as_str() ?? "" } else { ours.clone() }))
         if apply && (action == "create" || action == "update") {
             let made = try { std.sys.Fs.make_dir_all("$dest/${k.name}")?; std.sys.Fs.write(target, std.bytes.of_str(k.text))? }
-            if made is .Err(_) { return finish(local_reply("skills export", "unavailable", std.json.Value.Null, "cannot write $target"), json) }
+            if made is .Err(_) { return (conflicts, .Some("cannot write $target")) }
         }
         let o = std.json.object()
         o.push("path", s(target))
@@ -356,10 +352,93 @@ priv fn skills_export(p: pulse.host.Parsed, found: Vec<Skill>) -> u8 needs { std
         files.push(o.finish())
     }
     if apply { std.sys.Fs.write(record_path, std.bytes.of_str(next.finish().encode())) ?? () }
+    (conflicts, .None)
+}
+
+/// `pulse skills export`: copies the skills into `--dest`, keeping any file someone edited.
+priv fn skills_export(p: pulse.host.Parsed, found: Vec<Skill>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let json = p.flag("json")
+    let dest = p.text("dest") ?? "./skills"
+    let apply = p.flag("apply")
+    let files: Vec<std.json.Value> = []
+    let (conflicts, failed) = export_skills(found, dest, apply, mut files)
+    if failed is .Some(why) { return finish(local_reply("skills export", "unavailable", std.json.Value.Null, why), json) }
     let r = std.json.object()
     r.push("dest", s(dest))
     r.push("applied", std.json.Value.Bool { value: apply })
     r.push("files", pulse.list_of(move files))
     if conflicts > 0 { return finish(local_reply("skills export", "conflict", r.finish(), "$conflicts skill file(s) were changed since they were exported and are kept as they are", "compare them with `pulse skills show NAME`, then merge by hand"), json) }
     finish(local_reply("skills export", "ok", r.finish(), "", if apply { "" } else { "nothing was written: add --apply" }), json)
+}
+
+/// The lines that open and close the block `pulse onboard` keeps in a project's AGENTS.md.
+pub const BLOCK_BEGIN: str = "<!-- pulse:begin -->"
+pub const BLOCK_END: str = "<!-- pulse:end -->"
+
+/// What the AGENTS.md block does to `text`, the file as it is (empty if there is none): the action and the new text.
+/// `recorded` is the digest of the block an earlier onboarding wrote; a block someone changed since is a conflict.
+pub fn merge_block(text: str, exists: bool, block: str, recorded: str) -> (str, str) {
+    if !exists { return ("create", block.clone()) }
+    let found: Option<std.text.Pair> = try std.text.split_once(text, BLOCK_BEGIN)
+    let .Some(head) = found else {
+        let sep = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
+        return ("append", "$text$sep$block")
+    }
+    let closed: Option<std.text.Pair> = try std.text.split_once(head.after, BLOCK_END)
+    let .Some(tail) = closed else { return ("conflict", text.clone()) }
+    let current = "$BLOCK_BEGIN${tail.before}$BLOCK_END\n"
+    if current == block { return ("keep", text.clone()) }
+    if pulse.host.digest(s(current)) != recorded { return ("conflict", text.clone()) }
+    let rest = if tail.after.starts_with("\n") { tail.after[1..tail.after.len()].clone() } else { tail.after.clone() }
+    ("update", "${head.before}$block$rest")
+}
+
+/// `pulse onboard`: shows what using pulse in a project adds to it (the skills under `skills/` and a block in
+/// `AGENTS.md`) and writes it only with `--apply`. Nothing outside the project is touched.
+pub fn onboard(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let json = p.flag("json")
+    let op = "onboard"
+    let dir = p.text("dir") ?? "."
+    let apply = p.flag("apply")
+    let found = skills_found()
+    let block_path = std.path.join(skills_dir(), "agents-block.md")
+    let read: Option<str> = try std.sys.Fs.read_text(block_path)
+    let .Some(block) = read else { return finish(local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()} (or no agents-block.md there)", "set PULSE_SKILLS_DIR to the skills/ directory of a pulse installation"), json) }
+    if found.is_empty() { return finish(local_reply(op, "unavailable", std.json.Value.Null, "no skills in ${skills_dir()}"), json) }
+    let dest = std.path.join(dir, "skills")
+    let files: Vec<std.json.Value> = []
+    let (conflicts, failed) = export_skills(found, dest, apply, mut files)
+    if failed is .Some(why) { return finish(local_reply(op, "unavailable", std.json.Value.Null, why), json) }
+    let agents = std.path.join(dir, "AGENTS.md")
+    let existing: Option<str> = try std.sys.Fs.read_text(agents)
+    let record_path = "$dest/.pulse-skills.json"
+    let recorded = std.json.Value.parse(std.sys.Fs.read_text(record_path) ?? "{}") ?? std.json.Value.Null
+    let (action, text) = merge_block(existing ?? "", existing.is_some(), block, pulse.host.field(recorded, "AGENTS.md").as_str() ?? "")
+    if apply && (action == "create" || action == "append" || action == "update") {
+        let wrote = try std.sys.Fs.write(agents, std.bytes.of_str(text))
+        if wrote is .Err(_) { return finish(local_reply(op, "unavailable", std.json.Value.Null, "cannot write $agents"), json) }
+    }
+    if apply {
+        // The skills' record was just written without the block's digest; put it back, new unless the block was kept.
+        let r = std.json.object()
+        let now = std.json.Value.parse(std.sys.Fs.read_text(record_path) ?? "{}") ?? std.json.Value.Null
+        if now.is_object() {
+            let std.json.Value.Object { keys, values } = now else { return 1 }
+            for k in 0..keys.len() { if keys.get(k) != "AGENTS.md" { r.push(keys.get(k).clone(), values.get(k).clone()) } }
+        }
+        r.push("AGENTS.md", s(if action == "conflict" { pulse.host.field(recorded, "AGENTS.md").as_str() ?? "" } else { pulse.host.digest(s(block)) }))
+        std.sys.Fs.write(record_path, std.bytes.of_str(r.finish().encode())) ?? ()
+    }
+    let o = std.json.object()
+    o.push("path", s(agents))
+    o.push("action", s(action))
+    files.push(o.finish())
+    let r = std.json.object()
+    r.push("dir", s(dir))
+    r.push("applied", std.json.Value.Bool { value: apply })
+    r.push("files", pulse.list_of(move files))
+    r.push("block", s(block))
+    let kept = conflicts + if action == "conflict" { 1 } else { 0 }
+    if kept > 0 { return finish(local_reply(op, "conflict", r.finish(), "$kept file(s) were changed since pulse wrote them and are kept as they are", "merge by hand: `pulse skills show NAME`, and the block in this reply"), json) }
+    finish(local_reply(op, "ok", r.finish(), "", if apply { "" } else { "nothing was written: add --apply" }), json)
 }

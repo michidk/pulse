@@ -1,0 +1,17 @@
+namespace pulse.cli
+
+priv fn block_of(body: str) -> str { "$BLOCK_BEGIN\n$body\n$BLOCK_END\n" }
+
+priv fn digest_of(text: str) -> str { pulse.host.digest(std.json.Value.Str { value: text.clone() }) }
+
+test "the AGENTS.md block is created, appended, kept, updated, and never written over someone's edit" {
+    let (old, new) = (block_of("old"), block_of("new"))
+    assert merge_block("", false, new, "") == ("create", new.clone())
+    let (appended, text) = merge_block("# Mine\n", true, new, "")
+    assert appended == "append" && text == "# Mine\n\n$new"
+    assert merge_block(text, true, new, "").0 == "keep"
+    let (updated, after) = merge_block("# Mine\n\n${old}More\n", true, new, digest_of(old))
+    assert updated == "update" && after == "# Mine\n\n${new}More\n"
+    assert merge_block("# Mine\n\n${block_of("edited")}", true, new, digest_of(old)).0 == "conflict"
+    assert merge_block("# Mine\n$BLOCK_BEGIN\nno end\n", true, new, "").0 == "conflict"
+}

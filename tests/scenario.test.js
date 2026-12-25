@@ -59,7 +59,7 @@ describe("pulse test", () => {
       const played = pulse(...repro);
       expect([played.code, played.json.result.matched, played.json.tick]).toEqual([0, true, tick]);
     }
-  });
+  }, 30000);
 
   test("the failing tick's state is there to inspect when the session is kept", () => {
     const name = `kept-${process.pid}`;

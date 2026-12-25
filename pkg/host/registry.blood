@@ -382,6 +382,11 @@ pub fn commands() -> Vec<CommandSpec> {
             result: "files: path, action (create, update, keep, conflict)", errors: ["conflict", "unavailable"], effects: "with --apply, writes files", example: "pulse skills export --dest ./skills --json",
         },
         CommandSpec {
+            name: "onboard", topic: "skills", purpose: "Show what using pulse adds to a project (the skills in skills/ and a block in AGENTS.md); write it only with --apply, never over a file someone edited.",
+            args: [ArgSpec { name: "dir", help: "the project's directory", default: .Some(".") }, flag("apply", "write the files")],
+            result: "files: path, action (create, update, keep, append, conflict); block: the AGENTS.md block", errors: ["conflict", "unavailable"], effects: "with --apply, writes files in --dir", example: "pulse onboard --dir . --json",
+        },
+        CommandSpec {
             name: "skills check", topic: "skills", purpose: "Check every skill: its front matter, and that each `pulse` command in it parses.",
             result: "skills, problems", errors: ["failed"], example: "pulse skills check --json",
         },

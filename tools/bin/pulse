@@ -1,10 +1,11 @@
 #!/bin/sh
 # The `pulse` command from this checkout: put tools/bin on PATH. Runs build/pulse directly when this machine can, and
 # otherwise in a long-lived dev container (`pulse-dev-<uid>`), so that a session started by one call is still there
-# for the next. `tools/bin/pulse --stop-container` removes that container and every session in it.
+# for the next. `tools/bin/pulse --stop-container` removes that container and every session in it. PULSE_BIN runs
+# another pulse binary the same way, such as the one in `just dist`.
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-bin="$repo/build/pulse"
+bin=${PULSE_BIN:-$repo/build/pulse}
 [ -x "$bin" ] || { echo "pulse: $bin is not built; run 'just build'" >&2; exit 4; }
 if [ "${1:-}" != "--stop-container" ] && "$bin" --version >/dev/null 2>&1; then exec "$bin" "$@"; fi
 mount=${PULSE_MOUNT:-$(dirname "$repo")}

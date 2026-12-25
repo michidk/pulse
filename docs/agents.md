@@ -256,8 +256,22 @@ Pulse's public API and has no capabilities; a small host package provides the GP
 `pulse.host.serve<harbor.Harbor>`. Its `pulse-game.json` names that binary, so
 `pulse session start harbor --project consumers/harbor` starts it like any example. `just harbor` builds it;
 `tests/harbor.test.js` drives it as an agent would, and the `pulse-extend` skill shows how to do the same for
-another game. Blood 0.0.19 cannot fetch bgpu from outside the checkout, so its packages are members of Pulse's
-workspace.
+another game. Blood 0.0.19 cannot fetch bgpu as a dependency, and takes workspace members only from real directories
+inside the project, so a game in a repository of its own vendors Pulse under `third_party/pulse` (a submodule) and
+lists the engine's packages there, and bgpu's under `third_party/pulse/third_party/bgpu`, as members of its own
+workspace. `tests/external.test.js` builds harbor that way in `build/external/harbor` and drives it with the
+installed `pulse` alone.
+
+## Installing pulse and onboarding a project
+
+`just dist` makes a version-matched installation in `build/dist/pulse` (and `build/dist/pulse.tar.gz`): `bin/pulse`
+with the skills, shaders and assets it reads, which it finds next to its `bin/` directory. `PULSE_BIN` makes
+`tools/bin/pulse` run that binary in the dev container. In a game's project, `pulse onboard` shows what using pulse
+adds: the six skills under `skills/` and a block in `AGENTS.md` between `<!-- pulse:begin -->` and
+`<!-- pulse:end -->` ([`skills/agents-block.md`](../skills/agents-block.md), the same block as in this repository's
+AGENTS.md). It writes only with `--apply`, appends the block to an AGENTS.md that has none, and keeps any skill file
+or block someone changed since pulse wrote it (`conflict`, exit 3). Running it again after installing a newer pulse
+updates what is still as pulse wrote it. Nothing outside the project is touched.
 
 ## What is not built yet
 

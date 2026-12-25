@@ -71,6 +71,7 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
         "session list" => session_list(json),
         "play" => play(p),
         "skills list" | "skills show" | "skills check" | "skills export" => skills_command(p),
+        "onboard" => onboard(p),
         "doctor" => {
             let d = doctor()
             print(if json { std.json.encode(d) } else { d.text() })

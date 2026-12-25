@@ -67,6 +67,11 @@ describe("the shipped skills", () => {
 });
 
 describe("checking and exporting skills", () => {
+  test("this repository's AGENTS.md holds the block that pulse onboard ships, and its skills are the shipped ones", () => {
+    const r = JSON.parse(run("pulse onboard --dir . --json").out).result;
+    expect(r.files.filter((f) => f.action !== "keep")).toEqual([]);
+  });
+
   test("a skill with a command that does not parse, or a wrong name, is reported", () => {
     const dir = join(work, "broken");
     rmSync(dir, { recursive: true, force: true });
