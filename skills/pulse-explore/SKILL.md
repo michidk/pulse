@@ -49,6 +49,7 @@ pulse inspect state --session explore --out artifacts/explore-state.json --json
   current directory (the skills show `--project consumers/harbor`, the game in the Pulse repository).
 - A person may already be playing: `pulse session list --json` shows sessions that answer, including a game started
   with `pulse run EXAMPLE --attach NAME`. Attach with `--session NAME` instead of starting another; it keeps its state.
+  A session listed with `answering: false` died; `pulse session stop NAME` removes what it left behind.
 - In a session, each action also says whether it is `available` now, and the `reason` when it is not.
 - `describe state` gives the coverage (which parts of the state come from the engine, which from the game, which
   are opaque) and the order the game's systems run in each tick.

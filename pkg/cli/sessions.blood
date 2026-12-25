@@ -260,8 +260,35 @@ priv fn settle(c: Prepared, reply: str) -> str needs { std.sys.Fs } {
 pub fn session_command(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
     let json = p.flag("json")
     let c = try { prepare(p)? } catch { NotSent { reply } => return finish(reply, json) }
-    let reply = try { pulse.host.call(c.name, c.request)? } catch { pulse.host.Unreachable { message } => return finish(local_reply(c.op, "unavailable", std.json.Value.Null, message, "pulse session list", .Some(c.name)), json) }
+    let reply = try { pulse.host.call(c.name, c.request)? } catch { pulse.host.Unreachable { message } => {
+        if c.op == "session stop" && clear_stale(c.name) { return finish(stale_stopped(c.name), json) }
+        return finish(local_reply(c.op, "unavailable", std.json.Value.Null, message, "pulse session list", .Some(c.name)), json)
+    } }
     finish(settle(c, reply), json)
+}
+
+/// Removes the socket and info file a dead host left behind; false when the socket is missing or still answers.
+priv fn clear_stale(name: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let path = pulse.host.socket_path(name)
+    let live = try std.sys.Unix.connect(path)
+    match live {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(move fd)
+            return false
+        }
+        .Err(_) => {}
+    }
+    let removed = try std.sys.Fs.remove(path)
+    if removed is .Err(_) { return false }
+    std.sys.Fs.remove(pulse.host.info_path(name)) ?? ()
+    true
+}
+
+priv fn stale_stopped(name: str) -> str needs { std.sys.Env } {
+    let o = std.json.object()
+    o.push("stopped", std.json.Value.Bool { value: false })
+    o.push("removed", std.json.Value.Str { value: pulse.host.socket_path(name) })
+    local_reply("session stop", "ok", o.finish(), "", "", .Some(name.clone()))
 }
 
 /// `pulse play`: one connection for every line of stdin. Each line is a session command as it would follow `pulse`

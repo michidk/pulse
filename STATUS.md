@@ -98,7 +98,7 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | Acceptance: roles, hidden state, a locked gate, an equip rule | `just test-session` (`tests/external.test.js`) | pass: in the external harbor, `boat.equip` before the boat has docked is refused with the same reason through `input` and through `batch` as a player, and taken after; a developer reads `game.voyage` (31 after 31 ticks with a crate aboard) and `game.inspection`; a player gets the state without `game.inspection`, `hidden: ["game.inspection"]`, another digest, a failed assert on that path, and refusals for `record` and `edit` (4); `gate.open` is refused for a player and a developer alike until a crate is delivered |
 | Acceptance: a one-tick defect and a visual-only defect | `just test-session` (`tests/external.test.js`) | pass: a build that opens the gate during tick 100 only still passes the delivery scenario, and the replay of a recorded winning run finds it at tick 100 in `game.gate_open` (5 to 9 s from the edit to the replay's answer, rebuild included); a shader without its ambient term replays matched with the same digest and draws another PNG, while the right shader draws the same bytes again |
 | Acceptance: forbidden events, a missing action, debugger edits | `just test-session` (`tests/external.test.js`) | pass: the winning scenario with `forbid boat.docked` fails as `forbidden_event`; without its `cargo.unload` it fails as `deadline`; in a session where a developer moved the boat with an edit, `pulse test` starts the world again and still fails as `deadline` |
-| Acceptance: a fresh agent trial | one run by hand, reported in [docs/acceptance.md](docs/acceptance.md) | done once: with only the onboarded external project, the installed `pulse` and a plain-language objective, a Claude Sonnet subagent delivered a crate, recorded the run and replayed it matched (70 calls, 2 refused); its recording replays matched here too. Not an isolated evaluator |
+| Acceptance: fresh agent trials | two, run by hand, reported in [docs/acceptance.md](docs/acceptance.md) | done once each: with only the onboarded external project, the installed `pulse` and a plain-language objective, a Claude Sonnet subagent delivered a crate, recorded the run and replayed it matched (70 calls, 2 refused); another reproduced a menu bug through `pulse ui`, fixed the source, rebuilt and verified the fix, and its recording replayed matched (50 calls, 9 failed on one quoting mistake). Both recordings replay matched here too. Not an isolated evaluator |
 | Unit tests | `just test` | 56 of 56 pass (52 in `pkg` and `examples`, 4 in `consumers/harbor`) |
 | Acceptance checks | `just verify` | 43 pass, 0 skipped |
 | Type check and lint | `just check` | clean |
@@ -179,8 +179,8 @@ What these numbers are, and are not:
   replay compares only the end. A recording of the crates holds the changes of every pose: 3.3 MB for 50 ticks.
 - **Replays across machines.** Every replay ran in the same container as its recording.
 - **A wait in a running session** holds the host until it ends, so other clients wait for it too.
-- **Agent trials.** No agent other than the one that wrote it has used the CLI and the skills yet; only the scripted
-  tests above have run.
+- **Agent trials.** Two fresh-agent trials ran once each (`docs/acceptance.md`), with no isolated evaluator: the
+  agent had the same shell as everything else.
 
 ## Known issues
 

@@ -108,7 +108,8 @@ it never comes, with the last `value` it saw.
 middle of that node through the same hit test as a window, so it is refused when the node is hidden, disabled,
 covered by another node (`conflict`, naming it) or when several visible nodes share the label (`conflict`, listing
 their ids). `ui focus`, `ui type --text T` (into a focused text box), `ui select` and `ui navigate [--back]` do what
-a person's focus, typing, selection and Tab do. The click queues the node's action for the next tick: `step 1`. Event names: `pulse describe events --session play --json`.
+a person's focus, typing, selection and Tab do. The click queues the node's action for the next tick: `step 1`. A menu
+opened by an action (`menu.open`) is there only after that tick runs, so step before you click in it. Event names: `pulse describe events --session play --json`.
 
 ## Evidence
 

@@ -35,6 +35,8 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
 - **One running game per session, one clock.** A session host runs the game's normal systems at 60 ticks a second,
   or not at all when paused. `step N` runs exactly N ticks and stays paused. Reading (`describe`, `session status`,
   `observe`, `events`, `inspect state`, `capture`) never moves time.
+  A host that died leaves its socket: `session list` shows it with `answering: false`, and `session stop` removes it
+  (`stopped: false`, `removed`).
 - **Actions.** Each game lists the actions it accepts in `pulse.App.actions`: a namespaced name, typed params with
   units, ranges and defaults, what it changes, and a working example. `pulse input NAME --args JSON` checks the
   arguments against that spec in the host and queues the action. Queued actions apply at the start of the next tick

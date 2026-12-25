@@ -3,7 +3,7 @@
 The final acceptance of CLI control, on 2026-12-24. Scripted tests and an agent trial are reported apart. The engine,
 the CLI and the generic skills were frozen at `7372b99` before harbor gained the vocabulary these checks use (a
 voyage timer, a lantern, a locked gate and a hidden inspection target) in `8de43b5`, which changes only harbor and
-the tests. After the agent trial, `pulse-explore` gained two sentences that the trial showed were missing (below).
+the tests. After each agent trial, the skills or the CLI gained what that trial showed was missing (below).
 
 ## The two games
 
@@ -53,9 +53,11 @@ container of an 8-vCPU VM shared with other work. Tokens are not counted: no mod
 | Warm edit to verification: patch the game, rebuild, replay to the defect | 5.3 to 8.8 s over two runs |
 | A targeted read (`query --has cargo --fields cargo.place`) against the full state (`inspect state`) | 611 against 5,984 bytes |
 
-## Agent trial
+## Agent trials
 
-One trial, run once. It is not a scripted test, and it proves only that this agent did this once.
+Two trials, each run once. They are not scripted tests, and each proves only that its agent did this once.
+
+### First trial: deliver a crate
 
 - **Setup.** A clean copy of the external harbor project (no recordings, no scenarios, an AGENTS.md of one line),
   onboarded with `pulse onboard --apply`, and the installed `pulse` behind a wrapper that logged every call. The
@@ -80,11 +82,36 @@ One trial, run once. It is not a scripted test, and it proves only that this age
   message on stderr were probably interleaved in its terminal. The game does not say how slow and how close the boat
   must be to dock: that is the game's, not the CLI's, to tell.
 
+### Second trial: a menu bug, reproduced and fixed
+
+- **Setup.** Another clean copy of harbor, onboarded the same way, with one line changed so that the menu's Resume
+  also toggles the anchor (`item >= 1` where `item == 2` belongs). Its AGENTS.md gained one project line: build with
+  `./build.sh`. The same logging wrapper; a fresh Claude Sonnet subagent, told to stay in the project and use only that
+  `pulse`. Its objective was a player's report: "When I open the in-game menu and pick Resume, my boat stops and won't
+  sail any more." Reproduce it through a session and the menu, fix the source, rebuild, verify that Resume sails on and
+  the other menu item still works, record and replay the verifying run, stop its sessions.
+- **Result.** It completed every part. With the sail trimmed it saw x = -7.71 at 3.82 m/s; after `menu.open` and
+  `pulse ui click --id menu.resume`, `anchored` turned true and the boat crept 1.1 m in 60 ticks. It found the
+  comparison, restored `== 2` (the same line as the original, byte for byte), rebuilt, and showed the boat sailing on
+  to x = -3.63 after Resume and held at anchor after `menu.anchor`. Its recording replayed `matched: true` over 244
+  ticks; replaying it here again matched.
+- **Cost.** 50 `pulse` calls, 9 of them failed, 77,615 response bytes (from the wrapper's log); 10 tool calls and
+  49 s; the harness reported 66,756 tokens for the subagent.
+- **Failures it hit, and how it recovered.** All 9 failures were one mistake: `--session r` kept in a zsh variable
+  reached pulse as a single argument, and each call answered "has no option --session r". It wrote the arguments out
+  and ran the reproduction again.
+- **What it found unclear, and what changed.** That message now says the option and its value arrived as one
+  argument. `pulse-play` did not say that a menu opened by an action exists only after its tick: it does now.
+  `pulse session list` showed dead sessions other tests had left (`answering: false`) that `session stop` refused;
+  `session stop` now removes a dead session's socket (`stopped: false`, `removed`), `pulse-explore` says so, and
+  `scenario.test.js` checks it. It also noted that `pulse-debug` shows `--project consumers/harbor` where its project
+  needed none; `pulse-explore` already says when the flag is needed, so that was left.
+
 ## Not verified, or blocked
 
 - Only llvmpipe: no hardware GPU or real display has run any of this.
 - The first game is the examples, which have no inventory; the inventory-shaped checks (equip, a hidden target, a
   gate) ran on harbor.
-- One agent trial, with no isolated evaluator. An agent with the same shell could read or change anything.
+- Two agent trials, with no isolated evaluator. An agent with the same shell could read or change anything.
 - Hidden paths cover the state a game reports; a game must keep hidden values out of its entities, its UI and its
   events itself (`pulse.App.hidden` says so).

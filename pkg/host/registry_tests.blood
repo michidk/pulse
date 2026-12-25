@@ -33,6 +33,8 @@ test "arguments are typed, defaulted and range checked" {
         let refused = try { parse(line)?; false } catch { Invalid { .. } => true }
         assert refused
     }
+    let joined = try { parse(["step", "1", "--session orbit"])?; "" } catch { Invalid { message } => message }
+    assert joined.contains("two")
 }
 
 test "a session host checks requests against the same table" {

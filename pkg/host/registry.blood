@@ -514,7 +514,10 @@ pub fn parse(words: [str]) -> Parsed fails { Invalid } {
                 inline = .Some(name[at + 1..name.len()].clone())
                 name = name[0..at].clone()
             }
-            let .Some(arg) = cmd.arg(name) else { fail Invalid { message: "${cmd.name} has no option --$name; `pulse ${cmd.name} --help` lists them" } }
+            let .Some(arg) = cmd.arg(name) else {
+                if name.contains(" ") { fail Invalid { message: "'--$name' is one argument with a space in it: pass the option and its value as two (an unsplit shell variable does this)" } }
+                fail Invalid { message: "${cmd.name} has no option --$name; `pulse ${cmd.name} --help` lists them" }
+            }
             if arg.kind == .Flag {
                 given.push(name, std.json.Value.Bool { value: true })
                 continue

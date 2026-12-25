@@ -116,5 +116,9 @@ describe("pulse test", () => {
     const code = await run.exited;
     const r = JSON.parse((await new Response(run.stdout).text()).trim());
     expect([code, r.status, r.result.failure.kind]).toEqual([6, "internal", "crash"]);
+    // The dead host's socket is left behind: stop removes it, and list no longer shows it.
+    const stop = pulse("session", "stop", name);
+    expect([stop.code, stop.json.result.stopped]).toEqual([0, false]);
+    expect(pulse("session", "list").json.result.sessions.map((s) => s.name)).not.toContain(name);
   }, 30000);
 });
