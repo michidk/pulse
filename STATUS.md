@@ -65,6 +65,8 @@ The container image is not pinned by digest, so Mesa can change when it is rebui
 | M4: the benchmark runs and agrees with itself | `particles.bench`; `just bench --counts 1000,10000,100000 --seed 17 --json` | pass: exit 0, `layouts_equal: true`, six runs, raw CSV written |
 | M4: validation and window | `particles.validation`, `particles.window` | pass |
 | Physics: bodies fall, rest and repeat | `just test` (`pkg/physics`) | pass: a crate dropped from 2 m rests at a height of 0.5; the same bodies and steps give bit-equal poses |
+| Physics: the Rapier seam refuses what it cannot trust | `just test` (`cargo test` in `pkg/physics/native`) | pass: freed, stale and made-up handles do nothing, closing twice too; a reused slot is not reached by an old handle; NaN, infinite, zero or negative sizes, a zero rotation, negative density and a wrong length are refused, and the bodies after a refused one keep their numbers |
+| The safety boundary | `tests/boundary.test.js` | pass: only the six trusted packages declare `ffi`, only they and `pulse.render` and `pulse.host` have `allow_ffi`, only the six system packages hold capabilities; giving the cube a capability fails it |
 | Physics: Rapier's poses reach the pixels | `crates.poses`, `crates.poses_negative_control` | pass: five crates show their colors where Rapier has them at ticks 0, 20 and 240; the picture at tick 240 fails all 5 checks of the poses at tick 0 |
 | Physics: the demo | `crates.pixels`, `crates.validation`, `crates.window` | pass: the ball moves crates by more than 0.3 m, the picture is the same twice, 22 draws for 22 bodies |
 | M3: mirrored and two-sided parts, a camera that frames any scene | `just test` (`pkg/pulse`, `pkg/gltf`) | pass |

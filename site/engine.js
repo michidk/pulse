@@ -25,15 +25,16 @@ export async function loadEngine(fetchBytes) {
     try { return use(room) } finally { physics.pulse_physics_dealloc(room, len) }
   }
   const env = {
-    pulse_physics_new: (gx, gy, gz, dt) => BigInt(physics.pulse_physics_new(gx, gy, gz, dt) >>> 0),
-    pulse_physics_free: (world) => physics.pulse_physics_free(Number(world)),
-    pulse_physics_step: (world) => physics.pulse_physics_step(Number(world)),
+    // A world is a 64-bit handle on both sides, a BigInt here, passed through as it is.
+    pulse_physics_new: physics.pulse_physics_new,
+    pulse_physics_free: physics.pulse_physics_free,
+    pulse_physics_step: physics.pulse_physics_step,
     pulse_physics_add: (world, shape, dynamic, ptr, len) => withRoom(len, (room) => {
       floats(physics, room, len).set(floats(pulse, ptr, len))
-      return physics.pulse_physics_add(Number(world), shape, dynamic, room, len)
+      return physics.pulse_physics_add(world, shape, dynamic, room, len)
     }),
     pulse_physics_poses: (world, ptr, len) => withRoom(len, (room) => {
-      const count = physics.pulse_physics_poses(Number(world), room, len)
+      const count = physics.pulse_physics_poses(world, room, len)
       floats(pulse, ptr, len).set(floats(physics, room, len))
       return count
     }),

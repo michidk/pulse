@@ -49,6 +49,19 @@ control in `pulse verify`) without touching the example.
   inside `pkg/physics/native`; the Blood side sees a handle and arrays of `f32`.
 - **Capabilities are listed.** Every `package.blood` states its `caps`. `pulse.gpu` has `.Env` only because bgpu's
   types read the `WGPU_*` variables.
+- **The safety boundary is in the manifests.** Only `pulse.gpu` and `pulse.platform` (bgpu, Vulkan, the window),
+  `pulse.physics` (Rapier), `pulse.wasm` (the page's imports) and the program roots `pulse.cli` and `harbor.host`
+  declare `ffi`; `pulse.render` and `pulse.host` only wrap them. Everything else, `pulse`, `pulse.gltf`, `pulse.web`,
+  the examples and harbor's gameplay, is pure Blood with `caps: []`. `tests/boundary.test.js` reads every manifest and
+  fails when a package outside these lists gains `ffi`, `allow_ffi` or a capability.
+- **The Rapier seam trusts nothing it is given.** `pulse.physics.Native` is private, so no other package can call the
+  C functions. The Rust shim keeps its worlds in a table: a world is a handle with a generation, and a closed, stale or
+  made-up one (a copy of a closed `World`, too) is refused instead of dereferenced, so closing twice does nothing. It
+  checks every number before Rapier sees it: a gravity or step that is not finite opens no world, and a body that is
+  not finite, has a size that is not positive, a zero rotation or a negative restitution, friction or density keeps its
+  number but stays out of the simulation, at the origin. The only `unsafe` left reads the `(pointer, length)` slices
+  Blood's ABI hands over. Its tests (`cargo test`, part of `just test`) feed it freed, stale and invented handles and
+  each kind of bad number. What this cannot cover: bugs inside Rapier, bgpu or the Vulkan driver.
 
 ## Decisions
 

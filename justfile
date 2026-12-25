@@ -28,8 +28,9 @@ dist: build
     tar -cf - skills assets examples/*/*.wgsl LICENSE THIRD-PARTY-NOTICES.md | tar -xf - -C build/dist/pulse
     tar -czf build/dist/pulse.tar.gz -C build/dist pulse
 
-# Unit tests. One needs a Vulkan driver, which the container has.
+# Unit tests: the Rapier shim's (Rust) and Blood's. One needs a Vulkan driver, which the container has.
 test: native
+    sh tools/cargo test --locked
     {{bl}} blood test pkg examples consumers
 
 # Type check and lint: both must be clean before a change is done.

@@ -1,0 +1,56 @@
+// The safety boundary, read from every package manifest. Only the packages named here may call C (`ffi`), wrap a
+// package that does (`allow_ffi`) or hold capabilities; every other package, the engine core, the examples and a
+// game's own gameplay, is pure Blood with `caps: []`. Adding a package to a list is a decision for review, not a fix.
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const root = join(import.meta.dir, "..");
+
+/** The packages that hold the unsafe code: bgpu and Vulkan, the window, Rapier, browser imports, and program roots. */
+const FFI = ["pulse.gpu", "pulse.platform", "pulse.physics", "pulse.wasm", "pulse.cli", "harbor.host"];
+/** Safe Blood that links a package above, so it must say so on that dependency. */
+const WRAPS_FFI = [...FFI, "pulse.render", "pulse.host"];
+/** Packages that reach the system: files, the environment, sockets, processes, the clock. */
+const CAPS = ["pulse.gpu", "pulse.platform", "pulse.render", "pulse.host", "pulse.cli", "harbor.host"];
+
+function manifests(dir) {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory() && !["third_party", "build", "node_modules", ".git"].includes(e.name)) out.push(...manifests(join(dir, e.name)));
+    else if (e.name === "package.blood") out.push(join(dir, e.name));
+  }
+  return out;
+}
+
+const packages = manifests(root).map((file) => {
+  const text = readFileSync(file, "utf8").replace(/\/\/.*$/gm, "");
+  return {
+    file: relative(root, file),
+    name: text.match(/name:\s*"([^"]+)"/)[1],
+    ffi: /\bffi:\s*Ffi\b/.test(text),
+    allowFfi: /\ballow_ffi:\s*true\b/.test(text),
+    caps: /\bcaps:\s*\[\s*\./.test(text),
+  };
+});
+
+describe("the safety boundary", () => {
+  test("every package of the engine, the examples and harbor is checked", () => {
+    const names = packages.map((p) => p.name);
+    for (const n of ["pulse", "pulse.physics", "pulse.host", "pulse.cli", "pulse.wasm", "harbor", "harbor.host", "cube", "inventory"]) expect(names).toContain(n);
+  });
+
+  test("only the trusted packages call C, wrap a package that does, or hold capabilities", () => {
+    const broken = [];
+    for (const p of packages) {
+      if (p.ffi && !FFI.includes(p.name)) broken.push(`${p.file}: ${p.name} declares ffi`);
+      if (p.allowFfi && !WRAPS_FFI.includes(p.name)) broken.push(`${p.file}: ${p.name} has allow_ffi`);
+      if (p.caps && !CAPS.includes(p.name)) broken.push(`${p.file}: ${p.name} has capabilities`);
+    }
+    expect(broken).toEqual([]);
+  });
+
+  test("pulse.host and pulse.render call no C themselves", () => {
+    for (const n of ["pulse.host", "pulse.render"]) expect(packages.find((p) => p.name === n).ffi).toBe(false);
+  });
+});

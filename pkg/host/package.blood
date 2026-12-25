@@ -15,5 +15,4 @@ Package {
         Dep { name: "image", source: .Blood }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random]
-    ffi: Ffi {}
 }

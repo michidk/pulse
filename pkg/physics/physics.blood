@@ -5,8 +5,9 @@
 /// same poses bit for bit, on every machine.
 namespace pulse.physics
 
-/// The C functions of `native/src/lib.rs`. A world is a pointer, kept as a number.
-pub extern service Native {
+/// The C functions of `native/src/lib.rs`. A world is a handle the shim looks up, so a closed, stale or made-up one is
+/// refused there, and the shim checks every number before Rapier sees it. Private: only this package calls it.
+priv extern service Native {
     fn create(gx: f32, gy: f32, gz: f32, dt: f32) -> u64 = "pulse_physics_new"
     fn free(world: u64) = "pulse_physics_free"
     fn add(world: u64, shape: u32, dynamic: u32, params: [f32]) -> u64 = "pulse_physics_add"
@@ -21,14 +22,17 @@ pub bundle Engine = { Native }
 /// The pull of the earth, in meters a second squared.
 pub const GRAVITY: math.Vec3 = math.Vec3 { x: 0.0, y: -9.81, z: 0.0 }
 
-/// Rigid bodies that move together. Close it with [[World.close]]; a world without bodies holds nothing.
+/// Rigid bodies that move together. Close it with [[World.close]]; a world without bodies holds nothing. A copy names
+/// the same world: once one is closed, every step, read or close through any of them does nothing.
 pub struct World {
     priv raw: u64
     /// How many bodies it has.
     pub count: u64
 }
 
-/// A world of these bodies, which are numbered in this order. A step is `dt` seconds.
+/// A world of these bodies, which are numbered in this order. A step is `dt` seconds. A body with numbers the engine
+/// cannot take (not finite, a size that is not positive, a zero rotation, negative restitution, friction or density)
+/// keeps its number but is left out and stays at the origin; a `dt` or gravity that is not finite opens no world.
 pub fn World.of(bodies: [pulse.Body], dt: f32 = pulse.TICK_SECONDS, gravity: math.Vec3 = GRAVITY) -> World needs { Engine } {
     if bodies.len() == 0 { return World { raw: 0, count: 0 } }
     let raw = Native.create(gravity.x, gravity.y, gravity.z, dt)
@@ -59,5 +63,5 @@ pub fn World.poses(w: World) -> Vec<math.Mat4> needs { Engine } {
     out
 }
 
-/// Frees the world. It must not be used afterwards.
+/// Frees the world. Using it afterwards, or closing it again, does nothing.
 pub fn World.close(w: World) needs { Engine } { if w.raw != 0 { Native.free(w.raw) } }
