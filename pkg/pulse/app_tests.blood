@@ -21,6 +21,12 @@ impl App for Counter {
         }
     }
     fn frame(a: Counter, aspect: f32) -> Frame { Frame {} }
+    fn state(a: Counter) -> std.json.Value {
+        let o = std.json.object()
+        o.push("first", std.json.Value.from_u64(a.first))
+        o.push("second", std.json.Value.from_u64(a.second))
+        o.finish()
+    }
 }
 
 test "a tick runs every system once, in order" {
@@ -167,4 +173,18 @@ test "a scene is held by its ball, and a mirrored or two-sided part is drawn tha
     let _ = w.add_scene(scene, "s.wgsl", 0, TextureId { index: 0 })
     let draws = w.frame(1.0).draws
     assert !draws[0].material.mirrored && draws[0].material.cull_back && draws[1].material.mirrored && !draws[1].material.cull_back
+}
+
+test "a watched field names the system and tick that last changed it, and a reset starts it again" {
+    let s: Sim<Counter> = Sim.new()
+    s.watch("second")
+    s.watch("first")
+    s.watch("first")
+    assert s.watched.len() == 2 && s.watched[0].system.is_empty()
+    s.step()
+    s.step()
+    assert s.watched[0].system == "second" && s.watched[1].system == "first" && s.watched[1].tick == 2
+    assert s.watched[1].value.as_f64() == .Some(2.0) && s.app.order_held
+    s.reset()
+    assert s.watched[0].system.is_empty() && s.watched[0].value.as_f64() == .Some(0.0)
 }

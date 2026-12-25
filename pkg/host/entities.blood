@@ -44,17 +44,72 @@ priv fn row_json(world_generation: u64, row: pulse.EntityRow, fields: Vec<str>) 
     o.finish()
 }
 
-/// `pulse query`: the entities with every component in `has` whose name contains `name`, in index order, at most
-/// `limit` after the place `after` (a reference or the `next` of an earlier page).
-pub fn query_rows(rows: Vec<pulse.EntityRow>, world_generation: u64, has: str, name: str, fields: str, limit: u64, after: str) -> Outcome {
+/// What `pulse query` looks for. Every filter that is given must hold.
+pub struct Query {
+    /// Components every entity found has, with commas between them.
+    pub has: str = ""
+    /// Part of the name.
+    pub name: str = ""
+    /// Only these components or `component.field` paths in the result, with commas between them.
+    pub fields: str = ""
+    pub limit: u64 = 50
+    /// A reference: start after that entity.
+    pub after: str = ""
+    /// A tag its `tags` component (a list of strings) holds.
+    pub tag: str = ""
+    /// `COMPONENT:REF`: its component names that entity, as `parent: {"entity": 3}` does.
+    pub related: str = ""
+    /// `X,Y,Z`: its `transform.position` is at most `within` meters from there.
+    pub near: str = ""
+    pub within: f64 = 0.0
+}
+
+/// The point of `--near`, or why it is not one.
+priv fn point_of(text: str) -> Option<[f64; 3]> {
+    let parts = text.split(",")
+    if parts.len() != 3 { return .None }
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 {
+        let v: Option<f64> = try std.num.parse_f64(parts[i].trim().clone())
+        let .Some(x) = v else { return .None }
+        out[i] = x
+    }
+    .Some(out)
+}
+
+priv fn tagged(row: pulse.EntityRow, tag: str) -> bool {
+    let tags = field(row.components, "tags")
+    for i in 0..tags.len() { if item(tags, i).as_str() == .Some(tag.clone()) { return true } }
+    false
+}
+
+/// `pulse query`: the entities that match every filter of `q`, in index order, at most `q.limit` after `q.after` (a
+/// reference or the `next` of an earlier page). `total` counts every match, on every page.
+pub fn query_rows(rows: Vec<pulse.EntityRow>, world_generation: u64, q: Query, revision: u64 = 0) -> Outcome {
     let start: u64 = 0
-    if !after.is_empty() {
-        let .Some(r) = read_ref(after) else { return refused("invalid", "'$after' is not an entity reference", "references look like g1.e3.v1") }
-        if r.world != world_generation { return refused("conflict", "'$after' is from world generation ${r.world}; the world is at $world_generation since a reset", "query again without --after") }
+    if !q.after.is_empty() {
+        let .Some(r) = read_ref(q.after) else { return refused("invalid", "'${q.after}' is not an entity reference", "references look like g1.e3.v1") }
+        if r.world != world_generation { return refused("conflict", "'${q.after}' is from world generation ${r.world}; the world is at $world_generation since a reset", "query again without --after") }
         start = r.index + 1
     }
-    let wanted = names_in(has)
-    let picked = names_in(fields)
+    let link = ""
+    let target: u64 = 0
+    if !q.related.is_empty() {
+        let split: Option<std.text.Pair> = try std.text.split_once(q.related, ":")
+        let .Some(pair) = split else { return refused("invalid", "--related takes COMPONENT:REF, such as parent:g1.e0.v1") }
+        let .Some(r) = read_ref(pair.after) else { return refused("invalid", "'${pair.after}' is not an entity reference", "references look like g1.e3.v1") }
+        if r.world != world_generation { return refused("conflict", "'${pair.after}' is from world generation ${r.world}; the world is at $world_generation since a reset") }
+        link = pair.before.clone()
+        target = r.index
+    }
+    let center: Option<[f64; 3]> = .None
+    if !q.near.is_empty() {
+        let .Some(c) = point_of(q.near) else { return refused("invalid", "--near takes X,Y,Z in meters, such as 0,0,0") }
+        if q.within <= 0.0 { return refused("invalid", "--near needs --within, a distance in meters") }
+        center = .Some(c)
+    }
+    let wanted = names_in(q.has)
+    let picked = names_in(q.fields)
     let found: Vec<std.json.Value> = []
     let total: u64 = 0
     let next: Option<str> = .None
@@ -62,10 +117,17 @@ pub fn query_rows(rows: Vec<pulse.EntityRow>, world_generation: u64, has: str, n
     for row in rows {
         let all = true
         for c in wanted { if !has_component(row, c) { all = false } }
-        if !all || (!name.is_empty() && !row.name.contains(name)) { continue }
+        if !all || (!q.name.is_empty() && !row.name.contains(q.name)) { continue }
+        if !q.tag.is_empty() && !tagged(row, q.tag) { continue }
+        if !link.is_empty() && field(field(row.components, link), "entity").as_f64() != .Some(target.to_f64()) { continue }
+        if center is .Some(c) {
+            let .Some(p) = position_of(row) else { continue }
+            let (dx, dy, dz) = (p[0] - c[0], p[1] - c[1], p[2] - c[2])
+            if dx * dx + dy * dy + dz * dz > q.within * q.within { continue }
+        }
         total += 1
         if row.index < start { continue }
-        if found.len() >= limit {
+        if found.len() >= q.limit {
             if next.is_none() { next = .Some(last.clone()) }
             continue
         }
@@ -74,6 +136,7 @@ pub fn query_rows(rows: Vec<pulse.EntityRow>, world_generation: u64, has: str, n
     }
     let o = std.json.object()
     o.push("world_generation", std.json.Value.from_u64(world_generation))
+    o.push("revision", std.json.Value.from_u64(revision))
     o.push("total", std.json.Value.from_u64(total))
     o.push("entities", pulse.list_of(move found))
     o.push("next", match next { .Some(n) => std.json.Value.Str { value: n }, .None => std.json.Value.Null })

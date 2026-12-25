@@ -65,12 +65,19 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   canonical JSON (keys sorted): equal digests mean equal states.
 - **Entities.** A game that reports entities (`pulse.App.entities`; a `pulse.World` gives `world.rows()`) can be
   searched: `pulse query --has mesh,transform --name crate --fields transform.position --limit 20` gives a page,
-  with `next` to pass as `--after` for the one after it, and `total`. `pulse describe components` lists the
+  with `next` to pass as `--after` for the one after it, and `total`. `--tag cargo` keeps entities whose `tags`
+  component (a list of strings) holds it, `--related aboard:g1.e0.v1` those whose `aboard` component names that
+  entity (`{"entity": 0}`, as `parent` does in a `pulse.World`), and `--near X,Y,Z --within R` those whose
+  `transform.position` is that close. A page gives the `revision` it read; pass it as `--revision` with `--after`, and
+  a page of a session that moved since is a `conflict` instead of a page that skips or repeats an entity. `pulse describe components` lists the
   component names, how many entities have each, and their fields. Every entity has a reference
   `g<world generation>.e<index>.v<generation>`. `pulse inspect entity REF` refuses a stale one as a `conflict`:
   from before a `reset`, or to a place that another entity took (its generation went up).
 - **Schedule and UI.** `describe state` lists the systems in the order they run each tick, with what each reads and
-  writes when the game declares it (`pulse.App.access`). `pulse inspect ui` gives a game's menu as a tree
+  writes when the game declares it (`pulse.App.access`) and its `last_run`: the tick it last ran, or that it is
+  skipped because the session is paused. `pulse track state.game.boat.x,state.game.delivered` (developer) traces
+  fields of the game's state to the system and tick that last changed them; `pulse track` reads them and
+  `--clear` stops. While a field is traced, the state is read after every system, so each tick costs more. `pulse inspect ui` gives a game's menu as a tree
   (`pulse.App.ui`): each node's stable `id`, `role`, `label`, `enabled`, `visible`, `focused`, `bounds` (`[x, y,
   width, height]` as fractions of the picture from the top left) and the action and arguments that choosing it sends.
   Harbor has a menu; of the examples, the particles have a toolbar that picks the size of the cloud. Pulse draws no 2D

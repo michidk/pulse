@@ -374,7 +374,12 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
             done(o.finish())
         }
         "observe" => s.observe(p.text("since"), role),
-        "query" => query_rows(s.stage.sim.app.entities(), s.generation, p.text("has") ?? "", p.text("name") ?? "", p.text("fields") ?? "", p.integer("limit") ?? 50, p.text("after") ?? ""),
+        "track" => s.track(p.text("paths") ?? "", p.flag("clear")),
+        "query" => {
+            if p.integer("revision") is .Some(r) && r != s.revision { return refused("conflict", "the earlier pages are of revision $r and the session is at revision ${s.revision} now, so a page could skip or repeat an entity", "query again from the first page, or pause the session while paging") }
+            let q = Query { has: p.text("has") ?? "", name: p.text("name") ?? "", fields: p.text("fields") ?? "", limit: p.integer("limit") ?? 50, after: p.text("after") ?? "", tag: p.text("tag") ?? "", related: p.text("related") ?? "", near: p.text("near") ?? "", within: field(p.args, "within").as_f64() ?? 0.0 }
+            query_rows(s.stage.sim.app.entities(), s.generation, q, s.revision)
+        }
         "inspect ui" => {
             let ui = s.stage.sim.app.ui()
             if ui.is_null() { return refused("unavailable", "${s.o.game} has no user interface to inspect", "its actions are in pulse describe actions") }
@@ -448,10 +453,11 @@ pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: 
                             e.push("reads", std.json.Value.Null)
                             e.push("writes", std.json.Value.Null)
                         }
+                        e.push("last_run", text_of(if s.stage.sim.tick == 0 { "not yet: the clock is at tick 0" } else if s.stage.sim.paused { "tick ${s.stage.sim.tick}; skipped since, because the session is paused" } else { "tick ${s.stage.sim.tick}" }))
                         systems.push(e.finish())
                     }
                     o.push("schedule", pulse.list_of(move systems))
-                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step, the held controls and the queued actions; reads and writes are what the game declares through pulse.App.access, null where it declares nothing"))
+                    o.push("schedule_note", text_of("systems run in this order every tick, after the physics step, the held controls and the queued actions, and none runs while the session is paused (a system that returns early is the game's own business); reads and writes are what the game declares through pulse.App.access, null where it declares nothing"))
                     done(o.finish())
                 }
                 "events" => {

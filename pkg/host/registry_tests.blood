@@ -86,3 +86,22 @@ test "pulse ui names a node by id, by a label only one visible node has, or by a
     assert covered_by(t, pulse.ui_find(t, "d") ?? std.json.Value.Null).is_null()
     assert field(item(field(with_focus(t, "c"), "children"), 1), "focused").as_bool() == .Some(true)
 }
+
+priv fn matches(rows: Vec<pulse.EntityRow>, q: Query) -> f64 { field(query_rows(rows, 1, q).result, "total").as_f64() ?? -1.0 }
+
+test "a query filters by tag, by a relationship and by distance, and gives the revision it read" {
+    let rows: Vec<pulse.EntityRow> = [
+        pulse.EntityRow { index: 0, name: "boat", components: std.json.Value.parse("{\"transform\":{\"position\":[0,0,0]}}") ?? std.json.Value.Null },
+        pulse.EntityRow { index: 1, name: "crate", components: std.json.Value.parse("{\"transform\":{\"position\":[1,0,0]},\"tags\":[\"cargo\"],\"aboard\":{\"entity\":0}}") ?? std.json.Value.Null },
+        pulse.EntityRow { index: 2, name: "crate", components: std.json.Value.parse("{\"transform\":{\"position\":[9,0,0]},\"tags\":[\"cargo\"]}") ?? std.json.Value.Null },
+    ]
+    assert matches(rows, Query { tag: "cargo" }) == 2.0
+    assert matches(rows, Query { related: "aboard:g1.e0.v1" }) == 1.0
+    assert matches(rows, Query { near: "0,0,0", within: 2.0 }) == 2.0
+    assert matches(rows, Query { near: "0,0,0", within: 2.0, tag: "cargo" }) == 1.0
+    assert field(query_rows(rows, 1, Query {}, 7).result, "revision").as_f64() == .Some(7.0)
+    assert query_rows(rows, 1, Query { near: "0,0" , within: 1.0 }).status == "invalid"
+    assert query_rows(rows, 1, Query { near: "0,0,0" }).status == "invalid"
+    assert query_rows(rows, 1, Query { related: "aboard" }).status == "invalid"
+    assert query_rows(rows, 1, Query { related: "aboard:g0.e0.v1" }).status == "conflict"
+}

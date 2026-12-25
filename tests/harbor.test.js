@@ -41,7 +41,7 @@ describe("harbor, a game outside the engine", () => {
     expect(actions.find((a) => a.name === "sail.trim")).toMatchObject({ source: "game", available: true });
     expect(actions.find((a) => a.name === "cargo.unload")).toMatchObject({ available: false, reason: "the boat is not docked at the east pier" });
     const schedule = at("describe", "state").result.schedule;
-    expect(schedule.find((x) => x.system === "sail")).toEqual({ system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground", "cargo"], writes: ["boat.speed", "voyage"] });
+    expect(schedule.find((x) => x.system === "sail")).toEqual({ system: "sail", reads: ["boat.trim", "boat.anchored", "boat.aground", "cargo"], writes: ["boat.speed", "voyage"], last_run: "not yet: the clock is at tick 0" });
   });
 
   test("its checks are the game's: a trim out of range is invalid, unloading at home is unavailable", () => {
@@ -65,6 +65,14 @@ describe("harbor, a game outside the engine", () => {
     at("step", "1");
     expect(game().in_hold).toBe(1);
     expect(at("events", "--limit", "1000").result.events.filter((e) => e.name === "cargo.loaded").length).toBe(1);
+    // The loaded crate is aboard the boat: a relationship, a tag and a distance find it.
+    const aboard = at("query", "--related", "aboard:g1.e0.v1").result;
+    expect(aboard.entities.map((e) => e.ref)).toEqual(["g1.e1.v2"]);
+    expect(at("query", "--tag", "cargo").result.total).toBe(3);
+    const boat = at("inspect", "entity", "g1.e0.v1").result.components.transform.position;
+    expect(at("query", "--tag", "cargo", "--near", boat.join(","), "--within", "1").result.entities.map((e) => e.ref)).toEqual(["g1.e1.v2"]);
+    const page = at("query", "--tag", "cargo", "--limit", "1").result;
+    expect(at("query", "--tag", "cargo", "--after", page.next, "--revision", String(page.revision)).result.entities.length).toBe(2);
     const stale = pulse("inspect", "entity", first.ref, "--session", s);
     expect([stale.code, stale.json.status]).toEqual([3, "conflict"]);
     expect(stale.json.error.message).toContain("now generation 2");
@@ -114,7 +122,11 @@ describe("harbor, a game outside the engine", () => {
     expect(seen.actions.unavailable.find((a) => a.name === "gate.open").reason).toContain("locked");
   });
 
-  test("an agent's loop sails to the east pier and delivers the crate", () => {
+  test("an agent's loop sails to the east pier and delivers the crate, and tracing names who wrote what", () => {
+    const old = at("query", "--tag", "cargo", "--limit", "1").result;
+    expect(pulse("track", "state.game.boat.x", "--role", "observer", "--session", s).code).toBe(4);
+    expect(pulse("track", "state.tick", "--session", s).code).toBe(2);
+    expect(at("track", "state.game.boat.x,state.game.delivered").result.fields.map((f) => f.system)).toEqual([null, null]);
     at("input", "sail.trim", "--args", '{"amount":1}');
     while (game().boat.x < 9) at("step", "30");
     at("input", "sail.trim", "--args", '{"amount":0}');
@@ -124,6 +136,12 @@ describe("harbor, a game outside the engine", () => {
     at("input", "cargo.unload");
     at("step", "1");
     expect(game()).toMatchObject({ docked: "east", delivered: 1, in_hold: 0 });
+    const traced = at("track");
+    expect(traced.result.fields.map((f) => [f.path, f.system])).toEqual([["state.game.boat.x", "steer"], ["state.game.delivered", "actions"]]);
+    expect(traced.result.fields[1]).toMatchObject({ value: 1, tick: traced.tick });
+    expect(at("track", "--clear").result.fields).toEqual([]);
+    const stale = pulse("query", "--tag", "cargo", "--after", old.next, "--revision", String(old.revision), "--session", s);
+    expect([stale.code, stale.json.error.message]).toEqual([3, expect.stringContaining("could skip or repeat")]);
     const shot = at("capture", "--out", join(root, "build/test-session", `${s}.png`)).result;
     expect(shot.visible.length).toBeGreaterThan(5);
   }, 60000);

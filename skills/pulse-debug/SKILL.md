@@ -45,6 +45,20 @@ pulse session fork dbg --name dbg-b --tick 30 --json
 `restore T` takes the session back to tick T and drops what came after; `session fork` starts a second session at
 tick T and leaves the first one as it was. Try a change in the fork and compare the two with `inspect state`.
 
+## Which system wrote a value
+
+```sh
+pulse track state.game.boat.x --session dbg --json
+pulse step 10 --session dbg --json
+pulse track --session dbg --json
+pulse track --clear --session dbg --json
+```
+
+`track PATHS` starts tracing fields under `state.game` (commas between them); every later `track` lists each with
+its `value` and the `system` and `tick` that last changed it (null until one does). `describe state` gives the
+schedule: the order the systems run in, what each declares it reads and writes, and its `last_run`. Tracing reads
+the state after every system, so `--clear` it when you are done.
+
 ## A picture that is wrong
 
 ```sh

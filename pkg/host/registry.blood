@@ -259,16 +259,30 @@ pub fn commands() -> Vec<CommandSpec> {
             result: "digest, state, coverage", errors: ["unavailable"], example: "pulse inspect state --session orbit --out artifacts/world.json --json", runs: .Session,
         },
         CommandSpec {
-            name: "query", topic: "state", purpose: "Find entities by their components and name, with only the fields you ask for, a page at a time. Never moves time.",
+            name: "query", topic: "state", purpose: "Find entities by their components, name, tag, a relationship or a distance, with only the fields you ask for, a page at a time in index order. Never moves time.",
             args: [
                 text("has", "components every entity found has, with commas between them: mesh,transform"),
                 text("name", "only entities whose name contains this"),
                 text("fields", "only these components or component.field paths, with commas between them: transform.position,mesh"),
                 count("limit", "at most this many on a page", "50", 1000.0),
                 text("after", "the next of an earlier page, or any reference: start after that entity"),
+                text("tag", "only entities whose tags component (a list of strings) holds this"),
+                text("related", "COMPONENT:REF: only entities whose component names that entity, as parent:g1.e0.v1"),
+                text("near", "X,Y,Z in meters: only entities whose transform.position is within --within of it"),
+                ArgSpec { name: "within", kind: .Number, help: "for --near: the distance", min: .Some(0.0), unit: "meters" },
+                ArgSpec { name: "revision", kind: .Integer, help: "the revision of the first page: a later page is refused if the session moved since", min: .Some(0.0) },
             ],
-            result: "world_generation, total, entities (ref, index, generation, name, components), next (null on the last page)", errors: ["invalid", "conflict", "unavailable"],
+            result: "world_generation, revision, total, entities (ref, index, generation, name, components), next (null on the last page)", errors: ["invalid", "conflict", "unavailable"],
             example: "pulse query --has mesh --fields transform.position --limit 5 --session crates --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "track", topic: "state", purpose: "Trace fields of the game's state to the system and tick that last changed them: name them to start, give none to read, --clear to stop. While any field is traced, the state is read after every system, which slows each tick. Never moves time.",
+            args: [
+                ArgSpec { name: "paths", help: "paths under state.game, with commas between them: state.game.boat.x,state.game.delivered", positional: true },
+                flag("clear", "stop tracing every field first"),
+            ],
+            result: "fields (path, value, system and tick that last changed it, null until one does)", errors: ["invalid", "unavailable"], role: .Developer,
+            effects: "starts or stops tracing", example: "pulse track state.game.boat.x --session harbor --json", runs: .Session,
         },
         CommandSpec {
             name: "inspect entity", topic: "state", purpose: "One entity by its reference. A reference from before a reset, or to a place that another entity took, is refused as stale (conflict). Never moves time.",

@@ -30,7 +30,8 @@ fn ui_targets(tree: std.json.Value, focus: str) -> std.json.Value {
     pulse.list_of(move out)
 }
 
-priv fn position_of(row: pulse.EntityRow) -> Option<[f64; 3]> {
+/// Where an entity is: its `transform.position`.
+fn position_of(row: pulse.EntityRow) -> Option<[f64; 3]> {
     let p = field(field(row.components, "transform"), "position")
     let (.Some(x), .Some(y), .Some(z)) = (item(p, 0).as_f64(), item(p, 1).as_f64(), item(p, 2).as_f64()) else { return .None }
     .Some([x, y, z])
@@ -90,4 +91,33 @@ fn Session.surroundings<A: std.Clone + pulse.App>(s: Session<A>) -> (std.json.Va
 
 fn Session.objectives_json<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value {
     std.json.Value.parse(std.json.encode(s.stage.sim.app.objectives())) ?? std.json.Value.Null
+}
+
+/// `pulse track`: starts tracing the fields under `state.game` that `paths` names (with commas), or stops tracing all
+/// with `clear`, then lists each traced field with the system and tick that last changed it.
+fn Session.track<A: std.Clone + pulse.App>(mut s: Session<A>, paths: str, clear: bool) -> Outcome {
+    let inner: Vec<str> = []
+    let state = s.stage.sim.app.state()
+    for part in paths.split(",") {
+        let path = part.trim()
+        if path.is_empty() { continue }
+        let rest = if path.starts_with("state.game.") { path[11..path.len()].clone() } else if path.starts_with("game.") { path[5..path.len()].clone() } else { "" }
+        if rest.is_empty() { return refused("invalid", "'$path' is not under state.game: tracing follows what the game's systems write", "pulse track state.game.boat.x") }
+        if pulse.value_at(state, rest).is_null() { return refused("invalid", "'$path' is not in the game's state (array items cannot be traced)", "pulse inspect state shows the paths") }
+        inner.push(rest)
+    }
+    if clear { s.stage.sim.watched.clear() }
+    for path in inner { s.stage.sim.watch(path) }
+    let out: Vec<std.json.Value> = []
+    for w in s.stage.sim.watched {
+        let o = std.json.object()
+        o.push("path", text_of("state.game.${w.path}"))
+        o.push("value", w.value)
+        o.push("system", if w.system.is_empty() { std.json.Value.Null } else { text_of(w.system) })
+        o.push("tick", if w.system.is_empty() { std.json.Value.Null } else { u(w.tick) })
+        out.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("fields", pulse.list_of(move out))
+    done(o.finish())
 }

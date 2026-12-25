@@ -375,6 +375,13 @@ impl pulse.App for Harbor {
             let cc = std.json.object()
             cc.push("transform", p.finish())
             cc.push("cargo", k.finish())
+            cc.push("tags", pulse.list_of([std.json.Value.Str { value: "cargo" }]))
+            // A crate in the hold is aboard the boat, entity 0: `pulse query --related aboard:REF` finds it.
+            if slot.place is .Hold {
+                let on = std.json.object()
+                on.push("entity", std.json.Value.from_u64(0))
+                cc.push("aboard", on.finish())
+            }
             rows.push(pulse.EntityRow { index: crate_index(i), generation: slot.generation, name: "crate", components: cc.finish() })
         }
         rows
