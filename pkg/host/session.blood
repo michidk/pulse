@@ -21,6 +21,11 @@ pub struct Options {
     /// Whether a client may be bound to the developer role (the clock, reset, stop). Off unless the build is for
     /// development: a game's distribution build leaves it off.
     pub privileged: bool = false
+    /// Keep the digest and the changes of every tick, so that a replay of a recording can say where it first differs.
+    pub record: bool = false
+    /// The directory of a game's `pulse-game.json`, or "" for an example: a recording names it so that a replay can
+    /// start the same game.
+    pub project: str = ""
 }
 
 priv struct Logged {
@@ -72,6 +77,11 @@ pub struct Session<A> {
     priv replies: Vec<Reply> = []
     /// Every action applied, as {tick, seq, action, args}: what a replay needs besides the seed.
     priv applied: Vec<std.json.Value> = []
+    /// With [[Options.record]]: the digest and the changes of every tick since tick 0, as {tick, digest, changes}.
+    priv frames: Vec<std.json.Value> = []
+    /// The state at tick 0, and after the last tick that was kept.
+    priv origin: std.json.Value = std.json.Value.Null
+    priv last: std.json.Value = std.json.Value.Null
     priv stopping: bool = false
     priv developer_token: str = ""
     priv player_token: str = ""
@@ -106,7 +116,9 @@ priv fn u(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
 pub fn Session.new<A: pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene, o.seed)
     stage.sim.paused = o.paused
-    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged } }
+    let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged, record: o.record, project: o.project.clone() } }
+    s.origin = s.state()
+    s.last = s.origin.clone()
     s.log("session.started", std.json.Value.Null)
     s
 }
@@ -144,13 +156,24 @@ priv fn read_cursor(text: str) -> Option<Cursor> {
 pub fn Session.tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
     let ended: Vec<str> = []
     let input = pulse.Input {}
-    for a in s.controls.take(mut ended) { input.apply(a) }
+    let held = s.controls.take(mut ended)
+    for a in held { input.apply(a) }
     let actions = std.mem.take(mut s.queue)
     let own: Vec<pulse.Action> = []
     for a in actions { if pulse.is_input_action(a.name) { input.apply(a) } else { own.push(a.clone()) } }
     s.stage.step(input, own)
     s.revision += 1
     for control in ended { s.released(control, "expired") }
+    // Held controls applied first, so a replay that queues these in this order gives the same input.
+    for a in held {
+        let r = std.json.object()
+        r.push("tick", u(s.stage.sim.tick))
+        r.push("seq", u(a.seq))
+        r.push("action", text_of(a.name))
+        r.push("args", a.args)
+        r.push("held", std.json.Value.Bool { value: true })
+        s.applied.push(r.finish())
+    }
     for a in actions {
         let d = std.json.object()
         d.push("seq", u(a.seq))
@@ -166,6 +189,23 @@ pub fn Session.tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engin
         s.applied.push(r.finish())
     }
     for e in s.stage.sim.app.take_events() { s.log(e.name, e.data) }
+    if s.o.record { s.keep_tick() }
+}
+
+/// Goes back to tick 0 with the same seed: a new world generation, nothing queued or held, nothing recorded yet.
+fn Session.restart<A: pulse.App>(mut s: Session<A>, reason: str) needs { pulse.physics.Engine } {
+    s.stage.reset()
+    s.generation += 1
+    s.revision += 1
+    s.queue.clear()
+    s.applied.clear()
+    s.frames.clear()
+    for control in s.controls.release_all() { s.released(control, reason) }
+    s.origin = s.state()
+    s.last = s.origin.clone()
+    let d = std.json.object()
+    d.push("reason", text_of(reason))
+    s.log("session.reset", d.finish())
 }
 
 /// The world's state and its digest, as one snapshot.
@@ -194,6 +234,7 @@ priv fn Session.status<A: pulse.App>(s: Session<A>, role: Role) -> std.json.Valu
     o.push("held", s.held())
     o.push("bound_role", text_of(role_name(role)))
     o.push("privileged", std.json.Value.Bool { value: s.o.privileged })
+    o.push("recording", std.json.Value.Bool { value: s.o.record })
     o.push("cursor", text_of(s.cursor()))
     o.finish()
 }
@@ -279,13 +320,7 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
             done(o.finish())
         }
         "reset" => {
-            s.stage.reset()
-            s.generation += 1
-            s.revision += 1
-            s.queue.clear()
-            s.applied.clear()
-            for control in s.controls.release_all() { s.released(control, "reset") }
-            s.log("session.reset", std.json.Value.Null)
+            s.restart("reset")
             let o = std.json.object()
             o.push("world_generation", u(s.generation))
             done(o.finish())
@@ -402,6 +437,19 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
             }
         }
         "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
+        "record" => s.record_to(p.text("out") ?? ""),
+        "replay" => {
+            let file = p.text("file") ?? ""
+            let read: Option<str> = try std.sys.Fs.read_text(file)
+            let .Some(text) = read else { return refused("invalid", "cannot read $file") }
+            let rec = try { std.json.Value.parse(text)? } catch { b => return refused("invalid", "$file is not JSON: ${b.format()}") }
+            s.replay(rec, p.integer("until"), file)
+        }
+        "restore" => {
+            let tick = p.integer("tick") ?? 0
+            if tick > s.stage.sim.tick { return refused("invalid", "restore goes back in time; the session is at tick ${s.stage.sim.tick}", "pulse step ${tick - s.stage.sim.tick} goes forward") }
+            s.replay(s.recording(), .Some(tick), "")
+        }
         "batch" => s.batch(field(p.args, "ops"), role, owner, stream),
         _ => refused("invalid", "'$op' is not something a session does"),
     }
@@ -729,8 +777,8 @@ priv fn Session.envelope<A: pulse.App>(s: Session<A>, id: str, op: str, role: Ro
     o.finish().encode()
 }
 
-/// Reads the arguments `pulse session start` gives a session host: `--game G --name N [--paused] [--headless] [--seed N]
-/// [--width N] [--height N]`. A game's own binary passes what follows `session host` here, then sets
+/// Reads the arguments `pulse session start` gives a session host: `--game G --name N [--paused] [--headless] [--record]
+/// [--seed N] [--width N] [--height N] [--project DIR]`. A game's own binary passes what follows `session host` here, then sets
 /// [[Options.privileged]] itself.
 pub fn host_options(args: [str]) -> Options fails { Invalid } {
     let o = Options { game: "", name: "" }
@@ -743,12 +791,17 @@ pub fn host_options(args: [str]) -> Options fails { Invalid } {
             continue
         }
         if word == "--headless" { continue }
+        if word == "--record" {
+            o.record = true
+            continue
+        }
         if i >= args.len() { fail Invalid { message: "$word needs a value" } }
         let value = args[i].clone()
         i += 1
         match word {
             "--game" => o.game = value,
             "--name" => o.name = value,
+            "--project" => o.project = value,
             "--seed" => o.seed = .Some(std.num.parse_u64(value) catch { _ => fail Invalid { message: "--seed takes a number" } }),
             "--width" => o.width = (std.num.parse_u64(value) catch { _ => fail Invalid { message: "--width takes a number" } }).to_u32(),
             "--height" => o.height = (std.num.parse_u64(value) catch { _ => fail Invalid { message: "--height takes a number" } }).to_u32(),

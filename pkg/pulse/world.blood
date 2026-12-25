@@ -104,7 +104,7 @@ pub fn World.frame(w: World, aspect: f32) -> Frame {
         let along = w.world_from_local(sun.entity).transform_vector3(math.Vec3.Z.neg()).normalize_or_zero()
         frame.light = Light { direction: along, color: sun.color, ambient: w.ambient }
     }
-    for i in w.instances { frame.draws.push(Draw { material: i.material.clone(), mesh: .Some(i.mesh), transform: w.world_from_local(i.entity) }) }
+    for i in w.instances { frame.draws.push(Draw { material: i.material.clone(), mesh: .Some(i.mesh), transform: w.world_from_local(i.entity), entity: .Some(i.entity.index.to_u64()) }) }
     frame
 }
 

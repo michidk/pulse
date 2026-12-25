@@ -65,6 +65,8 @@ priv fn run(args: [str]) -> u8 needs { Machine, pulse.platform.System, Sys } {
         "describe" => describe(p),
         "games list" => games_list(p),
         "session start" => session_start(p),
+        "session fork" => session_fork(p),
+        "replay" => replay_local(p),
         "session list" => session_list(json),
         "play" => play(p),
         "skills list" | "skills show" | "skills check" | "skills export" => skills_command(p),

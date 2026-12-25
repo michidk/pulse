@@ -187,6 +187,10 @@ priv fn prepare(p: pulse.host.Parsed, stream: bool = false, session: Option<str>
             args.push(k, read)
             continue
         }
+        if op == "replay" && k == "file" {
+            args.push(k, std.json.Value.Str { value: absolute(v.as_str() ?? "") })
+            continue
+        }
         if op == "batch" && k == "file" {
             let ops = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "--file: $message", "", .Some(name)) } }
             args.push("file", v)
@@ -323,15 +327,33 @@ priv fn with_evidence(reply: str, path: str) -> str {
 
 /// `pulse session start`: runs a session host in the background and waits until it answers.
 pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
-    let json = p.flag("json")
-    let game = p.text("game") ?? ""
-    let name = p.text("name") ?? ""
+    if p.flag("visible") { return finish(local_reply("session start", "unavailable", std.json.Value.Null, "visible sessions are not built yet: a session draws only when asked to capture", "leave out --visible; `pulse run GAME` shows a window without a session"), p.flag("json")) }
+    let h = Hosted { game: p.text("game") ?? "", name: p.text("name") ?? "", paused: p.flag("paused"), record: p.flag("record"), seed: p.integer("seed"), width: p.integer("width") ?? 800, height: p.integer("height") ?? 600, project: p.text("project") }
+    finish(start_host(h), p.flag("json"))
+}
+
+/// What a session host is started with.
+priv struct Hosted {
+    game: str
+    name: str
+    paused: bool
+    record: bool
+    seed: Option<u64>
+    width: u64
+    height: u64
+    /// The directory of the game's manifest; the working directory when left out, for a game that is not an example.
+    project: Option<str>
+}
+
+/// Runs a session host in the background and waits until it answers. Gives its status, as `session start` replies.
+priv fn start_host(h: Hosted) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let game = h.game.clone()
+    let name = h.name.clone()
     let op = "session start"
-    if !pulse.host.valid_name(name) { return finish(local_reply(op, "invalid", std.json.Value.Null, "'$name' is not a session name: letters, digits, '-' and '_', at most 40"), json) }
-    if p.flag("visible") { return finish(local_reply(op, "unavailable", std.json.Value.Null, "visible sessions are not built yet: a session draws only when asked to capture", "leave out --visible; `pulse run GAME` shows a window without a session"), json) }
-    let dir = try { pulse.host.ensure_session_dir()? } catch { pulse.host.Unreachable { message } => return finish(local_reply(op, "unavailable", std.json.Value.Null, message), json) }
+    if !pulse.host.valid_name(name) { return local_reply(op, "invalid", std.json.Value.Null, "'$name' is not a session name: letters, digits, '-' and '_', at most 40") }
+    let dir = try { pulse.host.ensure_session_dir()? } catch { pulse.host.Unreachable { message } => return local_reply(op, "unavailable", std.json.Value.Null, message) }
     let ping = try pulse.host.call(name, "{\"op\":\"session status\",\"args\":{}}")
-    if ping is .Ok(_) { return finish(local_reply(op, "conflict", std.json.Value.Null, "a session named '$name' is already running", "pulse session stop $name, or choose another --name", .Some(name)), json) }
+    if ping is .Ok(_) { return local_reply(op, "conflict", std.json.Value.Null, "a session named '$name' is already running", "pulse session stop $name, or choose another --name", .Some(name)) }
     let program = "/proc/self/exe"
     let args: Vec<str> = []
     // The examples read their shaders and assets by paths from the root of the checkout.
@@ -339,20 +361,25 @@ pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs
     let builtin = false
     for g in builtin_games() { if g.name == game { builtin = true } }
     if !builtin {
-        let project = p.text("project") ?? "."
+        let project = h.project ?? "."
         let .Some(m) = read_manifest(project) else {
             let names: Vec<str> = []
             for g in builtin_games() { names.push(g.name.clone()) }
-            return finish(local_reply(op, "unavailable", std.json.Value.Null, "no game '$game': there is ${std.text.join(names, ", ")}, and no pulse-game.json in $project", "pulse games list --json"), json)
+            return local_reply(op, "unavailable", std.json.Value.Null, "no game '$game': there is ${std.text.join(names, ", ")}, and no pulse-game.json in $project", "pulse games list --json")
         }
-        if m.name != game || m.command.is_empty() { return finish(local_reply(op, "unavailable", std.json.Value.Null, "$project/pulse-game.json is for '${m.name}', not '$game'"), json) }
+        if m.name != game || m.command.is_empty() { return local_reply(op, "unavailable", std.json.Value.Null, "$project/pulse-game.json is for '${m.name}', not '$game'") }
         cwd = absolute(project)
         program = if std.path.is_abs(m.command[0]) { m.command[0].clone() } else { std.path.join(cwd, m.command[0]) }
         for i in 1..m.command.len() { args.push(m.command[i].clone()) }
     }
-    for a in ["session", "host", "--game", game.clone(), "--name", name.clone(), "--width", "${p.integer("width") ?? 800}", "--height", "${p.integer("height") ?? 600}"] { args.push(a.clone()) }
-    if p.flag("paused") { args.push("--paused") }
-    if p.integer("seed") is .Some(seed) {
+    for a in ["session", "host", "--game", game.clone(), "--name", name.clone(), "--width", "${h.width}", "--height", "${h.height}"] { args.push(a.clone()) }
+    if !builtin {
+        args.push("--project")
+        args.push(cwd.clone())
+    }
+    if h.paused { args.push("--paused") }
+    if h.record { args.push("--record") }
+    if h.seed is .Some(seed) {
         args.push("--seed")
         args.push("$seed")
     }
@@ -364,10 +391,10 @@ pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs
             .Ok(_) => (),
             .Err(std.sys.IoDetachError { child, .. }) => {
                 let reaped: Option<std.sys.Exit> = try child.close_exit()
-                return finish(local_reply(op, "internal", std.json.Value.Null, "cannot detach the session host${if reaped.is_none() { ", nor stop it" } else { "" }}"), json)
+                return local_reply(op, "internal", std.json.Value.Null, "cannot detach the session host${if reaped.is_none() { ", nor stop it" } else { "" }}")
             }
         },
-        .Err(_) => return finish(local_reply(op, "unavailable", std.json.Value.Null, "cannot run $program"), json),
+        .Err(_) => return local_reply(op, "unavailable", std.json.Value.Null, "cannot run $program"),
     }
     // Up to ten seconds: loading a GLB file takes a moment.
     for _ in 0..200 {
@@ -375,10 +402,93 @@ pub fn session_start(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs
         let token = match pulse.host.read_info(name) { .Some(info) => info.developer_token.clone(), .None => "" }
         if token.is_empty() { continue }
         let reply = try pulse.host.call(name, "{\"v\":1,\"op\":\"session status\",\"args\":{},\"token\":\"$token\"}")
-        if reply is .Ok(text) { return finish(text.replace("\"command\":\"session status\"", "\"command\":\"session start\""), json) }
+        if reply is .Ok(text) { return text.replace("\"command\":\"session status\"", "\"command\":\"session start\"") }
     }
     let tail = std.sys.Fs.read_text(log) ?? ""
-    finish(local_reply(op, "timeout", std.json.Value.Null, "the session host did not answer within 10 s: ${tail.trim()}", "see $log", .Some(name)), json)
+    local_reply(op, "timeout", std.json.Value.Null, "the session host did not answer within 10 s: ${tail.trim()}", "see $log", .Some(name))
+}
+
+/// Sends one operation to a session as its developer and gives the reply.
+priv fn as_developer(name: str, op: str, args: std.json.Value) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let token = match pulse.host.read_info(name) { .Some(info) => info.developer_token.clone(), .None => "" }
+    let request = std.json.object()
+    request.push("v", std.json.Value.from_u64(1))
+    request.push("op", std.json.Value.Str { value: op.clone() })
+    request.push("args", args)
+    request.push("token", std.json.Value.Str { value: token })
+    let reply = try pulse.host.call(name, request.finish().encode())
+    match reply {
+        .Ok(text) => text,
+        .Err(pulse.host.Unreachable { message }) => local_reply(op, "unavailable", std.json.Value.Null, message, "pulse session list", .Some(name.clone())),
+    }
+}
+
+/// The header of a recording file: what a session that replays it must be started with.
+priv fn recording_hosted(path: str, name: str, paused: bool) -> Hosted needs { std.sys.Fs, std.sys.Stdio } fails { pulse.host.Invalid } {
+    let rec = read_json(path)?
+    if pulse.host.field(rec, "format").as_str() != .Some("pulse.recording") { fail pulse.host.Invalid { message: "$path is not a pulse recording" } }
+    let project = pulse.host.field(rec, "project").as_str() ?? ""
+    Hosted {
+        game: pulse.host.field(rec, "game").as_str() ?? "", name: name.clone(), paused, record: pulse.host.field(rec, "per_tick").as_bool() ?? false,
+        seed: pulse.host.field(rec, "seed").as_u64(), width: pulse.host.field(rec, "width").as_u64() ?? 800, height: pulse.host.field(rec, "height").as_u64() ?? 600,
+        project: if project.is_empty() { .None } else { .Some(project) },
+    }
+}
+
+/// The reply of `reply` under another command's name, with `session` as its session.
+priv fn renamed(reply: str, command: str) -> str {
+    let parsed = try std.json.Value.parse(reply)
+    let .Ok(v) = parsed else { return reply.clone() }
+    let o = std.json.object()
+    let std.json.Value.Object { keys, values } = v else { return reply.clone() }
+    for i in 0..keys.len() { o.push(keys.get(i).clone(), if keys.get(i) == "command" { std.json.Value.Str { value: command.clone() } } else { values.get(i).clone() }) }
+    o.finish().encode()
+}
+
+/// `pulse replay FILE` without --session: starts a session of the recording's game, replays the file in it, and stops
+/// it unless --keep names it.
+pub fn replay_local(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let json = p.flag("json")
+    let file = absolute(p.text("file") ?? "")
+    let keep = p.text("keep")
+    let name = keep ?? "replay-${std.text.to_hex(std.sys.Random.bytes(4) ?? [])}"
+    let h = try { recording_hosted(file, name, true)? } catch { pulse.host.Invalid { message } => return finish(local_reply("replay", "invalid", std.json.Value.Null, message), json) }
+    let started = start_host(h)
+    if pulse.host.field(std.json.Value.parse(started) ?? std.json.Value.Null, "status").as_str() != .Some("ok") { return finish(renamed(started, "replay"), json) }
+    let args = std.json.object()
+    args.push("file", std.json.Value.Str { value: file })
+    if p.integer("until") is .Some(t) { args.push("until", std.json.Value.from_u64(t)) }
+    let reply = as_developer(name, "replay", args.finish())
+    if keep.is_none() { let _ = as_developer(name, "session stop", std.json.object().finish()) }
+    finish(reply, json)
+}
+
+/// `pulse session fork SOURCE --name NEW [--tick T]`: records the source, starts a session of its game, and plays the
+/// recording there up to the tick. The source is not changed.
+pub fn session_fork(p: pulse.host.Parsed) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let json = p.flag("json")
+    let op = "session fork"
+    let source = (p.text("session") ?? (std.sys.Env.var_non_empty("PULSE_SESSION") ?? "")).clone()
+    let name = p.text("name") ?? ""
+    if !pulse.host.valid_name(source) { return finish(local_reply(op, "invalid", std.json.Value.Null, "fork needs the session to fork from", "pulse session fork orbit --name orbit-b"), json) }
+    let dir = try { pulse.host.ensure_session_dir()? } catch { pulse.host.Unreachable { message } => return finish(local_reply(op, "unavailable", std.json.Value.Null, message), json) }
+    let file = "$dir/$name.fork.json"
+    let out = std.json.object()
+    out.push("out", std.json.Value.Str { value: file.clone() })
+    let recorded = as_developer(source, "record", out.finish())
+    if pulse.host.field(std.json.Value.parse(recorded) ?? std.json.Value.Null, "status").as_str() != .Some("ok") { return finish(renamed(recorded, op), json) }
+    let h = try { recording_hosted(file, name, true)? } catch { pulse.host.Invalid { message } => return finish(local_reply(op, "internal", std.json.Value.Null, message), json) }
+    let started = start_host(h)
+    if pulse.host.field(std.json.Value.parse(started) ?? std.json.Value.Null, "status").as_str() != .Some("ok") {
+        std.sys.Fs.remove(file) ?? ()
+        return finish(renamed(started, op), json)
+    }
+    let args = std.json.object()
+    args.push("file", std.json.Value.Str { value: file.clone() })
+    if p.integer("tick") is .Some(t) { args.push("until", std.json.Value.from_u64(t)) }
+    let reply = as_developer(name, "replay", args.finish())
+    std.sys.Fs.remove(file) ?? ()
+    finish(renamed(reply, op), json)
 }
 
 /// `pulse session list`: the sessions that answer, and stale sockets that do not.

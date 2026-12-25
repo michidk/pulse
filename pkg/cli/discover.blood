@@ -16,7 +16,7 @@ pub const UNSUPPORTED: [str; 7] = [
     "visible sessions: a session draws only when asked to capture (session start --visible is refused)",
     "physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in a window: use controls (pulse press) and actions",
     "a UI tree for the examples: none of them has a UI (pulse inspect ui works for a game that reports one through pulse.App.ui)",
-    "edits, saved recordings, forks and replay files: a replay is the same seed and the same actions in a new session",
+    "edits of a running game: a recording, replay, restore and fork replay the actions of a session instead",
     "pixel picking: capture reports each visible mesh with its projected bounds instead",
     "profiling with instrumentation on and off",
     "a game's state beyond what it reports through pulse.App.state: coverage says which parts are opaque",

@@ -48,8 +48,9 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   host lets go of everything a connection held when it ends, however it ends (`input.released`, reason `disconnect`).
   Release also happens when the ticks run out (`expired`), on `reset` and on `session stop`. In each tick, held
   controls apply first in the order they were pressed, then queued actions by `seq`.
-- **State.** `inspect state` gives the clock, the seed, what the frame shows (camera, light, every draw), where the
-  physics engine has each body, and what the game reports through `pulse.App.state`. The `coverage` part says where
+- **State.** `inspect state` gives the clock, the seed, what the frame shows (camera, light, every draw, and the
+  entity a draw draws), where the physics engine has each body, what the game reports through `pulse.App.state`,
+  and its entities under `entities.e<index>`. The `coverage` part says where
   each part comes from; a game that reports nothing is marked opaque, not hidden. The `digest` is the SHA-256 of the
   canonical JSON (keys sorted): equal digests mean equal states.
 - **Entities.** A game that reports entities (`pulse.App.entities`; a `pulse.World` gives `world.rows()`) can be
@@ -75,6 +76,35 @@ that started it; `tools/bin/pulse --stop-container` removes that container and i
   with another command is a conflict.
 - **Batches.** `pulse batch --file F` runs a JSON list of `step`, `input`, `observe`, `capture` and `assert`
   operations in one request, in order, and stops at the first that fails.
+
+## Recordings, replay, restore and forks
+
+A session is deterministic: the same game, seed, size and actions at the same ticks give the same states, and so the
+same digests. `pulse record --session S --out FILE` writes what a session did since tick 0: the seed, every action at
+the tick it applied (held controls included), the state at tick 0, the digest at the end, and, for a session started
+with `session start --record`, the digest and the changes of every tick (up to 3600 ticks). Without `--record`, a
+session serializes nothing while it runs, and a replay can compare only the start and the end.
+
+```sh
+pulse session start crates --name bug --headless --paused --seed 17 --record --json
+pulse step 120 --session bug --json
+pulse record --session bug --out artifacts/bug.json --json
+pulse replay artifacts/bug.json --json                    # in a new session; matched: true, every tick compared
+pulse replay artifacts/bug.json --keep again --json       # after a change: where it first differs, and stays there
+pulse restore 60 --session bug --json                     # back to tick 60; what came after it is dropped
+pulse session fork bug --name bug-b --tick 60 --json      # a second session at tick 60; bug is not changed
+```
+
+`replay` stops at the first tick whose digest differs and lists the places, at most 20: the `path` in the state, the
+`entity` it belongs to (`entities.e3...`, or a draw of that entity) with its name, the `field` inside the entity, and
+the `expected` and `actual` values, with a `repro` command that plays it again up to that tick. The session stays at
+that tick, so it can be inspected and captured there. With `--session`, a replay starts that session's world again
+instead of a new one; the session must run the same game with the same seed and size (`conflict` otherwise).
+
+A recording is refused when it cannot be played the same way: another format version (`invalid`; there is no older
+format to migrate from yet), an action the game no longer has or whose version changed (`unavailable`, `conflict`), or
+arguments that no longer fit (`invalid`). `restore` is a replay of the session's own recording; if it fails, the game
+does not play the same way twice, and the difference says where.
 
 ## Results and exit codes
 
@@ -138,5 +168,5 @@ workspace.
 
 `pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
 sessions, physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in
-a window, a UI tree, edits, saved recordings and replay files, pixel picking,
-profiling, and a game's state beyond what it reports.
+a window, a UI tree for the examples, edits of a running game, pixel picking, profiling, and a game's state beyond
+what it reports.

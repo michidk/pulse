@@ -99,6 +99,9 @@ pub struct Draw {
     /// `struct Sprites { clip_from_world: mat4x4<f32>, camera_right: vec4<f32>, camera_up: vec4<f32> }` at group 0,
     /// binding 0.
     pub instances: Option<Instances> = .None
+    /// The place of the entity it draws ([[EntityRow.index]]), when it draws one: for picking and for saying which
+    /// entity a difference is in. It changes nothing in the picture.
+    pub entity: Option<u64> = .None
 }
 
 /// The light of a frame: one far away, like the sun, and the light that comes from everywhere.

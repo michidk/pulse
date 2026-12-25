@@ -105,6 +105,7 @@ pub fn commands() -> Vec<CommandSpec> {
                 flag("headless", "draw only when asked to capture; no window (the default)"),
                 flag("visible", "show a window as well"),
                 flag("paused", "start paused at tick 0: time moves only by `step` or a bounded `wait`"),
+                flag("record", "keep the digest and the changes of every tick (up to 3600), so that a replay can say at which tick, entity and field it first differs"),
                 ArgSpec { name: "seed", kind: .Integer, help: "what a game that uses chance starts from; without one, the game's own", min: .Some(0.0) },
                 ArgSpec { name: "width", kind: .Integer, help: "the picture's width", default: .Some("800"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
                 ArgSpec { name: "height", kind: .Integer, help: "the picture's height", default: .Some("600"), min: .Some(1.0), max: .Some(8192.0), unit: "pixels" },
@@ -134,6 +135,12 @@ pub fn commands() -> Vec<CommandSpec> {
             result: "stopped", errors: ["unavailable"], role: .Developer, effects: "ends the session", example: "pulse session stop orbit --json", runs: .Session,
         },
         CommandSpec {
+            name: "session fork", topic: "session", purpose: "Start a second session that is where another one is, or was at an earlier tick: the same game, seed and actions, played again. The first goes on unchanged.",
+            args: [named_session(), ArgSpec { name: "name", help: "the new session's name", required: true }, ArgSpec { name: "tick", kind: .Integer, help: "the tick to fork at; the source's tick when left out", min: .Some(0.0), unit: "ticks" }],
+            result: "the replay up to that tick in the new session: matched, tick, digest", errors: ["invalid", "conflict", "unavailable", "failed"], role: .Developer,
+            effects: "starts a session, paused at the tick", example: "pulse session fork orbit --name orbit-b --tick 30 --json",
+        },
+        CommandSpec {
             name: "pause", topic: "session", purpose: "Stop the clock. Queued input waits for the next tick.",
             result: "paused", errors: ["unavailable"], role: .Developer, effects: "the clock", example: "pulse pause --session orbit --json", runs: .Session,
         },
@@ -150,6 +157,22 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec {
             name: "reset", topic: "session", purpose: "Start the game again from tick 0 with the same seed. The world generation goes up, so older entity references and cursors no longer match.",
             result: "world_generation", errors: ["unavailable"], role: .Developer, effects: "the whole world; drops queued input", example: "pulse reset --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "restore", topic: "session", purpose: "Go back to an earlier tick: play the session's own recording again up to it. What happened after it is dropped; fork first to keep it. The world generation goes up.",
+            args: [ArgSpec { name: "tick", kind: .Integer, help: "the tick to go back to", positional: true, required: true, min: .Some(0.0), unit: "ticks" }],
+            result: "matched, tick, digest; failed with the first difference if the game does not play the same way twice", errors: ["invalid", "failed", "unavailable"], role: .Developer,
+            effects: "the whole world; drops queued input and what came after the tick", example: "pulse restore 30 --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "replay", topic: "session", purpose: "Play a recording again and compare every tick it kept: say at which tick, entity and field it first differs, and stay there. Without --session, in a new session of the recording's game.",
+            args: [
+                ArgSpec { name: "file", help: "a recording from `pulse record`", positional: true, required: true },
+                ArgSpec { name: "until", kind: .Integer, help: "stop at this tick; the recording's end when left out", min: .Some(0.0), unit: "ticks" },
+                text("keep", "without --session: keep the new session under this name (it is stopped otherwise)"),
+            ],
+            result: "matched, tick, digest, compared_ticks; or diverged_at, differences (path, entity, field, expected, actual) and repro", errors: ["failed", "invalid", "conflict", "unavailable"], role: .Developer,
+            effects: "starts the world of the session again and plays the recording", example: "pulse replay artifacts/orbit.recording.json --json", runs: .Either,
         },
         CommandSpec {
             name: "input", topic: "input", purpose: "Queue an action of the game for the next tick: see `pulse describe actions`.",
@@ -256,6 +279,12 @@ pub fn commands() -> Vec<CommandSpec> {
             ],
             result: "out, tick, draws, digest and visible (each drawn mesh with its projected bounds) for a session", errors: ["failed", "invalid", "unavailable"],
             effects: "writes the PNG", example: "pulse capture --session orbit --out artifacts/cube-60.png --json", runs: .Either,
+        },
+        CommandSpec {
+            name: "record", topic: "evidence", purpose: "Write what the session did since tick 0 as a recording: the seed, the actions at their ticks, the state at tick 0, and the digest and changes of every tick when started with --record. Never moves time.",
+            args: [ArgSpec { name: "out", help: "the JSON file to write", required: true }],
+            result: "out, ticks, inputs, per_tick (how many ticks were kept), digest", errors: ["invalid", "unavailable"],
+            effects: "writes the file", example: "pulse record --session orbit --out artifacts/orbit.recording.json --json", runs: .Session,
         },
         CommandSpec {
             name: "run", topic: "tooling", purpose: "Show an example in a window (needs a display).",

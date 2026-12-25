@@ -1,0 +1,242 @@
+/// Recordings and replays. A session is deterministic: the same seed, size and actions at the same ticks give the same
+/// states. A recording keeps those, the state at tick 0 and the digest at the end, and, for a session started with
+/// `--record`, the digest and the changes of every tick. A replay starts the world again, applies the recorded actions
+/// at their ticks and compares each tick, so it can say at which tick, in which entity and in which field it first
+/// differs. `restore` and `session fork` are replays of a session's own recording, up to a tick.
+namespace pulse.host
+
+/// The format of a recording file. A file of another version is refused: there is no older format to migrate from.
+pub const RECORDING_VERSION: u64 = 1
+/// A session started with `--record` keeps at most this many ticks: a minute at 60 ticks a second. After that a replay
+/// checks only the digest at the end.
+pub const KEEP_TICKS: u64 = 3600
+/// The most differences a divergence lists.
+priv const SHOW_DIFFERENCES: u64 = 20
+
+/// Keeps the digest of this tick and what changed since the last one.
+fn Session.keep_tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
+    if s.frames.len() >= KEEP_TICKS { return }
+    let state = s.state()
+    let changes: Vec<std.json.Value> = []
+    diff(s.last, state, "", mut changes, 1_000_000_000, false)
+    let f = std.json.object()
+    f.push("tick", u(s.stage.sim.tick))
+    f.push("digest", text_of(digest(state)))
+    f.push("changes", pulse.list_of(move changes))
+    s.frames.push(f.finish())
+    s.last = state
+}
+
+/// What the session did since tick 0, as a recording.
+fn Session.recording<A: pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } {
+    let o = std.json.object()
+    o.push("format", text_of("pulse.recording"))
+    o.push("version", u(RECORDING_VERSION))
+    o.push("pulse", text_of(VERSION))
+    o.push("game", text_of(s.o.game))
+    o.push("project", text_of(s.o.project))
+    o.push("seed", match s.o.seed { .Some(n) => u(n), .None => std.json.Value.Null })
+    o.push("width", u(s.o.width.to_u64()))
+    o.push("height", u(s.o.height.to_u64()))
+    let actions: Vec<std.json.Value> = []
+    for a in A.actions() {
+        let e = std.json.object()
+        e.push("name", text_of(a.name))
+        e.push("version", u(a.version.to_u64()))
+        actions.push(e.finish())
+    }
+    o.push("actions", pulse.list_of(move actions))
+    let start = std.json.object()
+    start.push("tick", u(0))
+    start.push("digest", text_of(digest(s.origin)))
+    start.push("state", s.origin)
+    o.push("start", start.finish())
+    let end = std.json.object()
+    end.push("tick", u(s.stage.sim.tick))
+    end.push("digest", text_of(digest(s.state())))
+    o.push("end", end.finish())
+    o.push("per_tick", std.json.Value.Bool { value: s.o.record })
+    o.push("inputs", pulse.list_of(s.applied.clone()))
+    o.push("ticks", pulse.list_of(s.frames.clone()))
+    o.finish()
+}
+
+fn Session.record_to<A: pulse.App>(s: Session<A>, out: str) -> Outcome needs { pulse.physics.Engine, std.sys.Fs } {
+    if out.is_empty() { return refused("invalid", "record needs --out FILE") }
+    let rec = s.recording()
+    let written = try std.sys.Fs.write(out, std.bytes.of_str(rec.encode()))
+    if written is .Err(_) { return refused("invalid", "cannot write $out") }
+    let o = std.json.object()
+    o.push("out", text_of(out))
+    o.push("ticks", u(s.stage.sim.tick))
+    o.push("inputs", u(s.applied.len()))
+    o.push("per_tick", u(s.frames.len()))
+    o.push("digest", field(field(rec, "end"), "digest"))
+    if !s.o.record { o.push("note", text_of("without --record on session start, a replay checks the digests at tick 0 and at the end only, so it cannot say where a difference starts")) }
+    Outcome { result: o.finish(), evidence: [out.clone()] }
+}
+
+/// Why this session cannot replay `rec`, or `.None` when it can.
+priv fn Session.refuse_recording<A: pulse.App>(s: Session<A>, rec: std.json.Value) -> Option<Outcome> {
+    if field(rec, "format").as_str() != .Some("pulse.recording") { return .Some(refused("invalid", "this is not a pulse recording", "pulse record --session NAME --out FILE makes one")) }
+    let version = field(rec, "version").as_u64() ?? 0
+    if version != RECORDING_VERSION { return .Some(refused("invalid", "the recording is format version $version; this pulse reads version $RECORDING_VERSION and has no migration from it", "record it again with this pulse")) }
+    let game = field(rec, "game").as_str() ?? ""
+    if game != s.o.game { return .Some(refused("conflict", "the recording is of $game; this session runs ${s.o.game}", "pulse replay FILE without --session starts a session of the right game")) }
+    let seed = field(rec, "seed")
+    let mine = match s.o.seed { .Some(n) => u(n), .None => std.json.Value.Null }
+    if seed.encode() != mine.encode() || field(rec, "width").as_u64() != .Some(s.o.width.to_u64()) || field(rec, "height").as_u64() != .Some(s.o.height.to_u64()) {
+        return .Some(refused("conflict", "the recording has seed ${seed.encode()} at ${field(rec, "width").encode()} x ${field(rec, "height").encode()}; this session has seed ${mine.encode()} at ${s.o.width} x ${s.o.height}", "pulse replay FILE without --session starts a session that matches"))
+    }
+    let specs = A.actions()
+    let recorded = field(rec, "actions")
+    let inputs = field(rec, "inputs")
+    for i in 0..inputs.len() {
+        let input = item(inputs, i)
+        let name = field(input, "action").as_str() ?? ""
+        if name.is_empty() { continue }
+        let tick = field(input, "tick").encode()
+        let found: Option<pulse.ActionSpec> = .None
+        for spec in specs { if spec.name == name { found = .Some(spec.clone()) } }
+        let .Some(spec) = found else { return .Some(refused("unavailable", "the recording applies $name at tick $tick, which ${s.o.game} does not have", "pulse describe actions --session ${s.o.name}")) }
+        for j in 0..recorded.len() {
+            let r = item(recorded, j)
+            if field(r, "name").as_str() == .Some(name.clone()) && field(r, "version").as_u64() != .Some(spec.version.to_u64()) {
+                return .Some(refused("conflict", "the recording has $name version ${field(r, "version").encode()}; ${s.o.game} has version ${spec.version}, whose arguments mean something else", "record it again"))
+            }
+        }
+        let checked = try spec.check(field(input, "args"))
+        if checked is .Err(pulse.BadArgs { message }) { return .Some(refused("invalid", "the recording's $name at tick $tick no longer fits: $message")) }
+    }
+    .None
+}
+
+/// Starts the world again and plays `rec` up to `until` (its end without one), comparing each tick it kept. Stops at
+/// the first difference and stays there, so the session can be inspected at the tick where it starts. `source` is the
+/// file, for the command that repeats it, or "" for a session's own recording.
+fn Session.replay<A: pulse.App>(mut s: Session<A>, rec: std.json.Value, until: Option<u64>, source: str) -> Outcome needs { pulse.physics.Engine } {
+    if s.refuse_recording(rec) is .Some(no) { return no }
+    let end = field(field(rec, "end"), "tick").as_u64() ?? 0
+    let target = until ?? end
+    if target > end { return refused("invalid", "the recording ends at tick $end", "--until $end or less") }
+    s.restart(if source.is_empty() { "restore" } else { "replay" })
+    let start = field(rec, "start")
+    let expected_start = field(start, "digest").as_str() ?? ""
+    if digest(s.origin) != expected_start {
+        return s.diverged(0, field(start, "state"), s.origin, pulse.list_of([]), expected_start, source, true)
+    }
+    let inputs = field(rec, "inputs")
+    let frames = field(rec, "ticks")
+    let next_input: u64 = 0
+    let next_frame: u64 = 0
+    let compared: u64 = 0
+    let before = s.origin.clone()
+    for t in 1..target + 1 {
+        while next_input < inputs.len() && (field(item(inputs, next_input), "tick").as_u64() ?? 0) <= t {
+            let input = item(inputs, next_input)
+            next_input += 1
+            let name = field(input, "action").as_str() ?? ""
+            if name.is_empty() { continue }
+            if s.stage.sim.app.unavailable(name) is .Some(why) {
+                let o = std.json.object()
+                o.push("matched", std.json.Value.Bool { value: false })
+                o.push("diverged_at", u(t))
+                o.push("refused", text_of(name))
+                o.push("repro", text_of(repro(source, t)))
+                return Outcome { status: "failed", result: o.finish(), message: "at tick $t the game no longer takes $name, which the recording applies: $why" }
+            }
+            s.seq += 1
+            s.queue.push(pulse.Action { name: name.clone(), args: field(input, "args"), seq: s.seq })
+        }
+        s.tick()
+        while next_frame < frames.len() && (field(item(frames, next_frame), "tick").as_u64() ?? 0) < t { next_frame += 1 }
+        if next_frame < frames.len() && field(item(frames, next_frame), "tick").as_u64() == .Some(t) {
+            let frame = item(frames, next_frame)
+            let state = s.state()
+            let expected = field(frame, "digest").as_str() ?? ""
+            if digest(state) != expected { return s.diverged(t, before, state, field(frame, "changes"), expected, source, false) }
+            compared += 1
+            before = state
+        }
+    }
+    let now = digest(s.state())
+    if target == end && now != (field(field(rec, "end"), "digest").as_str() ?? "") {
+        let o = std.json.object()
+        o.push("matched", std.json.Value.Bool { value: false })
+        o.push("diverged_at", u(end))
+        o.push("compared_ticks", u(compared))
+        o.push("repro", text_of(repro(source, end)))
+        return Outcome { status: "failed", result: o.finish(), message: "the replay ends at another state than the recording", hint: "record with `session start --record` to find the tick and the field where it starts" }
+    }
+    let o = std.json.object()
+    o.push("matched", std.json.Value.Bool { value: true })
+    o.push("tick", u(target))
+    o.push("digest", text_of(now))
+    o.push("compared_ticks", u(compared))
+    o.push("inputs", u(s.applied.len()))
+    done(o.finish())
+}
+
+/// The command that plays a recording again up to a tick.
+priv fn repro(source: str, tick: u64) -> str { if source.is_empty() { "pulse restore $tick --session NAME" } else { "pulse replay $source --until $tick --keep NAME" } }
+
+/// The result of a replay that differs from its recording at `tick`: each place where it does, with the entity it
+/// belongs to when the path is under `entities`.
+priv fn Session.diverged<A>(s: Session<A>, tick: u64, before: std.json.Value, actual: std.json.Value, expected_changes: std.json.Value, expected_digest: str, source: str, whole: bool) -> Outcome {
+    // At tick 0 there is no step to compare: `before` is the recorded state itself.
+    let found = if whole { differences(actual, before, pulse.list_of([]), SHOW_DIFFERENCES) } else { differences(before, actual, expected_changes, SHOW_DIFFERENCES) }
+    let places: Vec<std.json.Value> = []
+    for d in found {
+        let path = field(d, "path").as_str() ?? ""
+        let o = std.json.object()
+        o.push("path", text_of(path))
+        let entity = std.json.Value.Null
+        let entity_name = std.json.Value.Null
+        let in_entity = path.clone()
+        if path.starts_with("entities.e") {
+            let parts = path.split(".")
+            let key = parts[1].clone()
+            let index: Option<u64> = try std.num.parse_u64(key[1..key.len()].clone())
+            let row = field(field(actual, "entities"), key)
+            if index is .Some(n) { entity = text_of("g${s.generation}.e$n.v${field(row, "generation").as_u64() ?? 1}") }
+            entity_name = field(row, "name")
+            let rest: Vec<str> = []
+            for i in 2..parts.len() { if !(i == 2 && parts[i] == "components") { rest.push(parts[i].clone()) } }
+            in_entity = std.text.join(rest, ".")
+        } else if path.starts_with("frame.draws[") {
+            // A draw names the entity it draws, if any; the field stays the draw's.
+            let close = try path.find("]")
+            if close is .Ok(at) {
+                let index: Option<u64> = try std.num.parse_u64(path[12..at].clone())
+                let e = field(item(field(field(actual, "frame"), "draws"), index ?? 0), "entity")
+                if e.as_u64() is .Some(n) {
+                    let row = field(field(actual, "entities"), "e$n")
+                    entity = text_of("g${s.generation}.e$n.v${field(row, "generation").as_u64() ?? 1}")
+                    entity_name = field(row, "name")
+                }
+            }
+        }
+        o.push("entity", entity)
+        o.push("entity_name", entity_name)
+        o.push("field", text_of(in_entity))
+        // In whole-state mode the roles are swapped: `before` is what was recorded.
+        o.push("expected", if whole { field(d, "actual") } else { field(d, "expected") })
+        o.push("actual", if whole { field(d, "expected") } else { field(d, "actual") })
+        places.push(o.finish())
+    }
+    let first = if places.is_empty() { ", though every value is the same: the recording's digest does not match its own changes (was the file edited?)" } else {
+        let p = places[0]
+        ": ${field(p, "path").as_str() ?? ""} is ${field(p, "actual").encode()}, the recording has ${field(p, "expected").encode()}"
+    }
+    let o = std.json.object()
+    o.push("matched", std.json.Value.Bool { value: false })
+    o.push("diverged_at", u(tick))
+    let digests = std.json.object()
+    digests.push("expected", text_of(expected_digest))
+    digests.push("actual", text_of(digest(actual)))
+    o.push("digest", digests.finish())
+    o.push("differences", pulse.list_of(move places))
+    o.push("session_at", u(tick))
+    o.push("repro", text_of(repro(source, tick)))
+    Outcome { status: "failed", result: o.finish(), message: "the replay first differs from the recording at tick $tick$first", hint: "the session stays at tick $tick: inspect it, or capture it" }
+}

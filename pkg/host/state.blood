@@ -3,8 +3,14 @@
 /// state through [[pulse.App.state]].
 namespace pulse.host
 
-/// The value with the keys of every object sorted, so that the same state always reads the same.
+/// The value with the keys of every object sorted and every number written one way, so that the same state always
+/// reads the same, also after another tool has rewritten it (`1e-05` and `0.00001`).
 pub fn canonical(v: std.json.Value) -> std.json.Value {
+    if v is std.json.Value.Number { .. } {
+        if v.as_u64() is .Some(n) { return std.json.Value.from_u64(n) }
+        if v.as_i64() is .Some(n) { return std.json.Value.from_i64(n) }
+        return std.json.Value.from_f64(v.as_f64() ?? 0.0)
+    }
     if v.is_object() {
         let std.json.Value.Object { keys, values } = v else { return v.clone() }
         let pairs: Vec<(str, u64)> = []
@@ -32,9 +38,10 @@ priv fn hex(bytes: [u8; 32]) -> str {
     std.text.to_hex(all)
 }
 
-/// Adds to `out` each place where `new` differs from `old`, as `{path, from, to}`, up to `limit` of them. Objects are
-/// compared key by key and lists of the same length item by item; anything else is one change.
-pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<std.json.Value>, limit: u64) {
+/// Adds to `out` each place where `new` differs from `old`, as `{path, from, to}` (`{path, to}` without `with_from`),
+/// up to `limit` of them. Objects are compared key by key and lists of the same length item by item; anything else is
+/// one change.
+pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<std.json.Value>, limit: u64, with_from: bool = true) {
     if out.len() >= limit { return }
     if old.is_object() && new.is_object() {
         let std.json.Value.Object { keys: new_keys, .. } = new else { return }
@@ -43,11 +50,11 @@ pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<st
             let k = new_keys.get(i)
             let before = field(old, k)
             let after = field(new, k)
-            diff(before, after, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit)
+            diff(before, after, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit, with_from)
         }
         for i in 0..old_keys.len() {
             let k = old_keys.get(i)
-            if new.get_view(k).is_none() { diff(field(old, k), std.json.Value.Null, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit) }
+            if new.get_view(k).is_none() { diff(field(old, k), std.json.Value.Null, if path.is_empty() { k.clone() } else { "$path.$k" }, mut out, limit, with_from) }
         }
         return
     }
@@ -55,14 +62,14 @@ pub fn diff(old: std.json.Value, new: std.json.Value, path: str, mut out: Vec<st
         for i in 0..new.len() {
             let before = item(old, i)
             let after = item(new, i)
-            diff(before, after, "$path[$i]", mut out, limit)
+            diff(before, after, "$path[$i]", mut out, limit, with_from)
         }
         return
     }
     if old.encode() == new.encode() { return }
     let change = std.json.object()
     change.push("path", std.json.Value.Str { value: path.clone() })
-    change.push("from", old)
+    if with_from { change.push("from", old) }
     change.push("to", new)
     out.push(change.finish())
 }
@@ -125,6 +132,7 @@ pub fn frame_state(frame: pulse.Frame) -> std.json.Value {
         o.push("blend", text_value(match d.material.blend { .Opaque => "opaque", .Alpha => "alpha", .Additive => "additive" }))
         o.push("base_color", pulse.list_of([num(d.material.base_color.x.to_f64()), num(d.material.base_color.y.to_f64()), num(d.material.base_color.z.to_f64()), num(d.material.base_color.w.to_f64())]))
         o.push("transform", pulse.mat4_json(d.transform))
+        if d.entity is .Some(e) { o.push("entity", std.json.Value.from_u64(e)) }
         if d.instances is .Some(inst) {
             o.push("instances", std.json.Value.from_u64(inst.count.to_u64()))
             o.push("instances_digest", text_value("sha256:${hex(std.crypto.sha256(inst.bytes))}"))
@@ -152,7 +160,55 @@ pub fn world_state<A: pulse.App>(stage: pulse.physics.Stage<A>, aspect: f32) -> 
     for p in stage.poses() { bodies.push(pulse.mat4_json(p)) }
     s.push("bodies", pulse.list_of(move bodies))
     s.push("game", stage.sim.app.state())
+    // Keyed by place, so that a change names its entity: entities.e3.components.transform.position.
+    let entities = std.json.object()
+    for row in stage.sim.app.entities() {
+        let e = std.json.object()
+        e.push("name", text_value(row.name))
+        e.push("generation", std.json.Value.from_u64(row.generation))
+        e.push("components", row.components)
+        entities.push("e${row.index}", e.finish())
+    }
+    s.push("entities", entities.finish())
     s.finish()
+}
+
+/// Where a step from `before` went somewhere else than a recording says it should: the places where the changes that
+/// `after` shows differ from `expected` (a list of `{path, to}`), as `{path, expected, actual}`, at most `limit` of
+/// them. Both steps start from `before`, so these are exactly the places where the two states differ.
+pub fn differences(before: std.json.Value, after: std.json.Value, expected: std.json.Value, limit: u64) -> Vec<std.json.Value> {
+    let got: Vec<std.json.Value> = []
+    diff(before, after, "", mut got, 1_000_000_000, false)
+    let wanted: std.Map<str, std.json.Value> = std.Map.new()
+    for i in 0..expected.len() {
+        let c = item(expected, i)
+        wanted.insert(field(c, "path").as_str() ?? "", field(c, "to"))
+    }
+    let out: Vec<std.json.Value> = []
+    let seen: std.Set<str> = std.Set.new()
+    for c in got {
+        let path = field(c, "path").as_str() ?? ""
+        seen.insert(path.clone())
+        let actual = field(c, "to")
+        let want = wanted.get(path) ?? at_path(before, path)
+        if canonical(want).encode() == canonical(actual).encode() { continue }
+        if out.len() < limit { out.push(difference(path, want, actual)) }
+    }
+    for i in 0..expected.len() {
+        let c = item(expected, i)
+        let path = field(c, "path").as_str() ?? ""
+        if seen.contains(path) { continue }
+        if out.len() < limit { out.push(difference(path, field(c, "to"), at_path(after, path))) }
+    }
+    out
+}
+
+priv fn difference(path: str, expected: std.json.Value, actual: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("path", text_value(path))
+    o.push("expected", expected)
+    o.push("actual", actual)
+    o.finish()
 }
 
 /// Which parts of the state are reported, and from where. Nothing a game keeps is hidden without saying so.
