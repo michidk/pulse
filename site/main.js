@@ -230,13 +230,18 @@ function wireInput() {
   $('step').addEventListener('click', () => state.demo?.step(input()))
   $('reset').addEventListener('click', () => { state.demo?.reset(); state.choice = state.chosen })
 
+  const pointAt = (e) => {
+    const r = canvas.getBoundingClientRect()
+    state.pointer = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]
+  }
   canvas.addEventListener('pointerdown', (e) => {
+    // A touch has no hover: a tap gives no pointermove, so the touch itself places the pointer.
+    pointAt(e)
     state.drag = [e.clientX, e.clientY]
     canvas.setPointerCapture(e.pointerId)
   })
   canvas.addEventListener('pointermove', (e) => {
-    const r = canvas.getBoundingClientRect()
-    state.pointer = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]
+    pointAt(e)
     if (!state.drag) return
     state.dragTurn[0] -= (e.clientX - state.drag[0]) * DRAG_RADIANS_PER_PIXEL
     state.dragTurn[1] += (e.clientY - state.drag[1]) * DRAG_RADIANS_PER_PIXEL
