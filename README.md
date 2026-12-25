@@ -53,18 +53,6 @@ just verify                        # the acceptance checks
 
 `just capture` writes `triangle.png` and prints one JSON object with `"ok":true`; `just verify` prints one `pass` line per check and ends with `ok`. `just --list` shows every recipe. `pulse COMMAND --help` explains a command and `--schema` gives its arguments as JSON. Exit codes: 0 ok, 1 a check failed, 2 a wrong request, 3 conflict, 4 unavailable, 5 timeout, 6 internal.
 
-## Platforms
-
-| Platform | Backend | Status |
-|---|---|---|
-| Linux (X11, Wayland) | Vulkan, or OpenGL with `WGPU_BACKEND=gl` | ✅ every check, on both |
-| Windows | Direct3D 12 | ✅ every check, on WARP in CI |
-| macOS | Metal | ✅ every check, on GitHub's virtual Mac in CI |
-| Web | WebGPU | ✅ [live demo](https://michidk.github.io/pulse/) |
-| Android, iOS | | Blocked by bgpu: it has nothing for iOS or Android yet |
-
-`WGPU_BACKEND` (`vulkan`, `dx12`, `metal`, `gl`) picks another backend where the system has it. Sessions (`pulse session`) need Unix sockets and `/proc`, so they run on Linux only for now.
-
 ## Drive it from the command line
 
 A game runs in a named session and is driven by its own actions, one JSON result per call, with no network and no model in the loop. [docs/agents.md](docs/agents.md) is the reference; [`skills/`](skills) teaches an agent the workflow; [`consumers/harbor`](consumers/harbor) is a game outside the engine driven the same way.
