@@ -216,4 +216,5 @@ The web page runs the same examples, with the same fixed ticks, as the desktop b
   unpacks Ubuntu's Clang 20 onto the mounted disk for `tools/web`, so the dev image stays as it is.
 
 `.github/workflows/pages.yml` runs `sh tools/web`, `bun test site/` and `just verify-web` on every push to `main` and
-publishes `build/site` to GitHub Pages.
+publishes `build/site` to GitHub Pages. `.github/workflows/test.yml` runs `just check`, `just test`, `just verify` and `just test-session`
+(sessions, skills, harbor and the game built in a project of its own) on every push to `main` and every pull request.
