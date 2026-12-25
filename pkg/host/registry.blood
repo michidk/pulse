@@ -84,7 +84,7 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec {
             name: "describe", topic: "discovery",
             purpose: "Say what pulse can do: a short overview, or one topic in full.",
-            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "controls", "components", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
+            args: [ArgSpec { name: "topic", help: "what to describe", positional: true, default: .Some("overview"), choices: ["overview", "commands", "actions", "edits", "controls", "components", "input", "state", "events", "errors", "roles", "games", "skills"] }, text("game", "describe the actions of a game without starting a session"), flag("schema", "for 'input': the JSON schema of an action and of its arguments")],
             result: "for overview: commands, topics, games, skills, exit codes and what is not supported; for a topic: its entries",
             errors: ["invalid", "unavailable"], example: "pulse describe actions --game cube --json", runs: .Either,
         },
@@ -279,6 +279,25 @@ pub fn commands() -> Vec<CommandSpec> {
             ],
             result: "out, tick, draws, digest and visible (each drawn mesh with its projected bounds) for a session", errors: ["failed", "invalid", "unavailable"],
             effects: "writes the PNG", example: "pulse capture --session orbit --out artifacts/cube-60.png --json", runs: .Either,
+        },
+        CommandSpec {
+            name: "edit", topic: "state", purpose: "Set values in the running game through its own edits (`pulse describe edits`): all of them or none. --preview shows what would change and keeps nothing; --expect-revision refuses if the world changed since. A replay makes the edit again.",
+            args: [
+                ArgSpec { name: "name", help: "the edit's name, such as boat.place", positional: true },
+                ArgSpec { name: "args", kind: .Json, help: "its arguments as a JSON object, @FILE for a file, or - for stdin", default: .Some("{}") },
+                text("file", "in place of NAME: a JSON list of {\"name\", \"args\"}, made all together or not at all"),
+                ArgSpec { name: "changes", kind: .Json, help: "the list itself; the pulse command reads it from --file" },
+                flag("preview", "show the changes and the digest after, and keep nothing"),
+                ArgSpec { name: "expect-revision", kind: .Integer, help: "the revision the edit was previewed at: if the session is past it, nothing is made (conflict)", min: .Some(0.0) },
+            ],
+            result: "edits, changes (path, from, to); a preview adds digest_before, digest_after and revision; a commit adds committed, revision and digest",
+            errors: ["invalid", "conflict", "unavailable"], role: .Developer, effects: "the game's state (not with --preview)",
+            example: "pulse edit cube.angle --args '{\"y\":90}' --preview --session orbit --json", runs: .Session,
+        },
+        CommandSpec {
+            name: "undo", topic: "state", purpose: "Take back the last edit, if nothing changed since it. Earlier ones can be taken back after it, in turn.",
+            result: "undone, revision, digest, changes", errors: ["unavailable", "conflict"], role: .Developer,
+            effects: "the game's state", example: "pulse undo --session orbit --json", runs: .Session,
         },
         CommandSpec {
             name: "record", topic: "evidence", purpose: "Write what the session did since tick 0 as a recording: the seed, the actions at their ticks, the state at tick 0, and the digest and changes of every tick when started with --record. Never moves time.",

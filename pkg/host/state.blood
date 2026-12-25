@@ -151,7 +151,7 @@ pub fn frame_state(frame: pulse.Frame) -> std.json.Value {
 
 /// The whole logical state of a game: the clock, what its frame shows at this aspect, its bodies, and its own state.
 /// The digest is taken over this.
-pub fn world_state<A: pulse.App>(stage: pulse.physics.Stage<A>, aspect: f32) -> std.json.Value needs { pulse.physics.Engine } {
+pub fn world_state<A: std.Clone + pulse.App>(stage: pulse.physics.Stage<A>, aspect: f32) -> std.json.Value needs { pulse.physics.Engine } {
     let s = std.json.object()
     s.push("tick", std.json.Value.from_u64(stage.sim.tick))
     s.push("seed", match stage.sim.seed { .Some(n) => std.json.Value.from_u64(n), .None => std.json.Value.Null })
@@ -212,7 +212,7 @@ priv fn difference(path: str, expected: std.json.Value, actual: std.json.Value) 
 }
 
 /// Which parts of the state are reported, and from where. Nothing a game keeps is hidden without saying so.
-pub fn coverage<A: pulse.App>(stage: pulse.physics.Stage<A>) -> std.json.Value {
+pub fn coverage<A: std.Clone + pulse.App>(stage: pulse.physics.Stage<A>) -> std.json.Value {
     let parts: Vec<std.json.Value> = []
     for (part, source, note) in [
         ("tick", "engine", "the clock"),

@@ -106,6 +106,28 @@ format to migrate from yet), an action the game no longer has or whose version c
 arguments that no longer fit (`invalid`). `restore` is a replay of the session's own recording; if it fails, the game
 does not play the same way twice, and the difference says where.
 
+## Edits
+
+A game can offer edits: changes made to it directly, not by playing (`pulse.App.edits` lists them like actions, and
+`pulse.App.edit` makes one or says why it cannot). `pulse describe edits --session S` lists them. Edits are a
+developer's tool: they need the developer role, which a distribution build never grants.
+
+```sh
+pulse describe edits --session dock --json
+pulse edit boat.place --args '{"x":4,"z":2}' --preview --session dock --json    # the changes, nothing kept
+pulse edit boat.place --args '{"x":4,"z":2}' --expect-revision 0 --session dock --json
+pulse edit --file artifacts/moves.json --session dock --json  # a list of {name, args}: all of them or none
+pulse undo --session dock --json
+```
+
+A preview returns the changes in the state, the digest before and after, and the command that commits it. Each commit
+raises the session's `revision`; with `--expect-revision`, an edit made on a revision that has moved on is refused as
+`conflict`. A list of edits is made all together or not at all: if one cannot be made, the session is not changed and
+the reason names it (`unavailable`). `undo` takes back the last commit; it is refused when nothing is left to undo
+(`unavailable`) or when the session has stepped or changed since (`conflict`). A recording keeps every edit and undo
+at its tick, so a replay, a restore and a fork make them again; a recording with an edit the game no longer has is
+refused (`unavailable`).
+
 ## Results and exit codes
 
 Every result is one JSON object: `schema_version`, `request_id`, `status`, `command`, `role`, `session`, `game`,
@@ -168,5 +190,5 @@ workspace.
 
 `pulse describe --json` lists it under `unsupported`, and [STATUS.md](../STATUS.md) has the details: visible
 sessions, physical input events from the command line (key codes, text, mouse buttons, drag, scroll) and gamepads in
-a window, a UI tree for the examples, edits of a running game, pixel picking, profiling, and a game's state beyond
+a window, a UI tree for the examples, pixel picking, profiling, and a game's state beyond
 what it reports.

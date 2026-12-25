@@ -31,6 +31,14 @@ In the game's `impl pulse.App`:
 - Schedule: `access()` names what each system reads and writes.
 - Menus: `ui(game)` returns a tree of nodes (`role`, `label`, `enabled`, `action`, `args`, `children`).
 
+## Offer edits
+
+Edits change the game directly, for a developer who wants it in a given place. `edits()` lists them as
+`pulse.ActionSpec`s, as `actions()` does, and `edit(mut game, name, args)` makes one: return `.None` when it is made,
+or `.Some(reason)` when it cannot be (see `boat.place` in harbor). The host checks the arguments first, makes a list
+of edits on a copy that it drops if one fails, keeps the game as it was for `undo`, and records the edit so a replay
+makes it again.
+
 ## A game outside the engine
 
 Three files beside the gameplay package, as in `consumers/harbor`:

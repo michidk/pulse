@@ -182,9 +182,14 @@ priv fn prepare(p: pulse.host.Parsed, stream: bool = false, session: Option<str>
         let k = keys.get(i)
         if k == "session" || k == "request-id" || k == "role" || k == "json" { continue }
         let v = values.get(i)
-        if op == "input" && k == "args" && v.is_str() {
+        if (op == "input" || op == "edit") && k == "args" && v.is_str() {
             let read = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "--args: $message", "", .Some(name)) } }
             args.push(k, read)
+            continue
+        }
+        if op == "edit" && k == "file" {
+            let changes = try { read_json(v.as_str() ?? "")? } catch { pulse.host.Invalid { message } => fail NotSent { reply: local_reply(op, "invalid", std.json.Value.Null, "--file: $message", "", .Some(name)) } }
+            args.push("changes", changes)
             continue
         }
         if op == "replay" && k == "file" {

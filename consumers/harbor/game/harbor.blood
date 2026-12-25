@@ -225,6 +225,39 @@ impl pulse.App for Harbor {
         })
         all
     }
+    fn edits() -> Vec<pulse.ActionSpec> {
+        [
+            pulse.ActionSpec {
+                name: "boat.place", purpose: "Put the boat somewhere on the water, stopped and afloat.",
+                params: [pulse.Param { name: "x", help: "east of the middle of the harbor", unit: "meters", min: .Some(-20.0), max: .Some(20.0) }, pulse.Param { name: "z", help: "south of it", unit: "meters", min: .Some(-20.0), max: .Some(20.0) }],
+                effects: "boat.x, boat.z; the boat stops and is afloat again", example: "{\"x\":9,\"z\":0}",
+            },
+            pulse.ActionSpec {
+                name: "boat.heading", purpose: "Turn the boat to face a direction.",
+                params: [pulse.Param { name: "degrees", help: "0 faces east, 90 north", unit: "degrees", min: .Some(-360.0), max: .Some(360.0) }],
+                effects: "boat.heading", example: "{\"degrees\":90}",
+            },
+        ]
+    }
+    fn edit(mut h: Harbor, name: str, args: std.json.Value) -> Option<str> {
+        let a = pulse.Action { name: name.clone(), args: args.clone() }
+        match name {
+            "boat.place" => {
+                let z = a.number("z").to_f32()
+                if std.f32.abs(z) > ROCKS_Z { return .Some("z = $z is on the rocks, which start ${ROCKS_Z} m from the middle") }
+                h.boat.x = a.number("x").to_f32()
+                h.boat.z = z
+                h.boat.speed = 0.0
+                h.boat.aground = false
+                .None
+            }
+            "boat.heading" => {
+                h.boat.heading = (a.number("degrees") * 0.017453292519943295).to_f32()
+                .None
+            }
+            _ => .Some("harbor has no edit $name"),
+        }
+    }
     fn unavailable(h: Harbor, action: str) -> Option<str> {
         if action == "menu.open" { return if h.menu_open { .Some("the menu is open already") } else { .None } }
         if action == "menu.choose" { return if h.menu_open { .None } else { .Some("the menu is closed: menu.open first") } }

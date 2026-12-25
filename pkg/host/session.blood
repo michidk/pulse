@@ -58,9 +58,9 @@ pub struct Outcome {
     pub evidence: Vec<str> = []
 }
 
-priv fn done(move result: std.json.Value) -> Outcome { Outcome { result } }
+fn done(move result: std.json.Value) -> Outcome { Outcome { result } }
 
-priv fn refused(status: str, message: str, hint: str = "") -> Outcome { Outcome { status: status.clone(), message: message.clone(), hint: hint.clone() } }
+fn refused(status: str, message: str, hint: str = "") -> Outcome { Outcome { status: status.clone(), message: message.clone(), hint: hint.clone() } }
 
 pub struct Session<A> {
     pub stage: pulse.physics.Stage<A>
@@ -82,6 +82,8 @@ pub struct Session<A> {
     /// The state at tick 0, and after the last tick that was kept.
     priv origin: std.json.Value = std.json.Value.Null
     priv last: std.json.Value = std.json.Value.Null
+    /// The game as it was before each kept edit, with the revision the edit made.
+    priv undo: Vec<(u64, A)> = []
     priv stopping: bool = false
     priv developer_token: str = ""
     priv player_token: str = ""
@@ -108,12 +110,12 @@ priv struct Conn {
 /// At most this many connections are open at once.
 priv const MAX_CONNS: u64 = 64
 
-priv fn text_of(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+fn text_of(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
 
-priv fn u(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+fn u(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
 
 /// A session of game `A` at tick 0, not yet listening. Tests drive one directly with [[Session.request]].
-pub fn Session.new<A: pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
+pub fn Session.new<A: std.Clone + pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> needs { pulse.physics.Engine } {
     let stage: pulse.physics.Stage<A> = pulse.physics.Stage.new(scene, o.seed)
     stage.sim.paused = o.paused
     let s = Session { stage, o: Options { game: o.game.clone(), name: o.name.clone(), paused: o.paused, seed: o.seed, width: o.width, height: o.height, privileged: o.privileged, record: o.record, project: o.project.clone() } }
@@ -123,11 +125,11 @@ pub fn Session.new<A: pulse.App>(o: Options, scene: pulse.Scene) -> Session<A> n
     s
 }
 
-pub fn Session.close<A: pulse.App>(s: Session<A>) needs { pulse.physics.Engine } { s.stage.close() }
+pub fn Session.close<A: std.Clone + pulse.App>(s: Session<A>) needs { pulse.physics.Engine } { s.stage.close() }
 
 pub fn Session.aspect<A>(s: Session<A>) -> f32 { aspect_of(s.o.width, s.o.height) }
 
-priv fn Session.log<A>(mut s: Session<A>, name: str, data: std.json.Value) {
+fn Session.log<A>(mut s: Session<A>, name: str, data: std.json.Value) {
     s.event_seq += 1
     s.events.push(Logged { seq: s.event_seq, tick: s.stage.sim.tick, generation: s.generation, name: name.clone(), data: data.clone() })
     if s.events.len() > KEEP_EVENTS { s.events.drop_front(1) }
@@ -153,7 +155,7 @@ priv fn read_cursor(text: str) -> Option<Cursor> {
 
 /// Computes one tick: the queued actions apply in the order they came, then every system runs once, then the game's
 /// events are logged.
-pub fn Session.tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
+pub fn Session.tick<A: std.Clone + pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
     let ended: Vec<str> = []
     let input = pulse.Input {}
     let held = s.controls.take(mut ended)
@@ -193,13 +195,14 @@ pub fn Session.tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engin
 }
 
 /// Goes back to tick 0 with the same seed: a new world generation, nothing queued or held, nothing recorded yet.
-fn Session.restart<A: pulse.App>(mut s: Session<A>, reason: str) needs { pulse.physics.Engine } {
+fn Session.restart<A: std.Clone + pulse.App>(mut s: Session<A>, reason: str) needs { pulse.physics.Engine } {
     s.stage.reset()
     s.generation += 1
     s.revision += 1
     s.queue.clear()
     s.applied.clear()
     s.frames.clear()
+    s.undo.clear()
     for control in s.controls.release_all() { s.released(control, reason) }
     s.origin = s.state()
     s.last = s.origin.clone()
@@ -209,7 +212,7 @@ fn Session.restart<A: pulse.App>(mut s: Session<A>, reason: str) needs { pulse.p
 }
 
 /// The world's state and its digest, as one snapshot.
-pub fn Session.state<A: pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } { world_state(s.stage, s.aspect()) }
+pub fn Session.state<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } { world_state(s.stage, s.aspect()) }
 
 priv fn Session.remember<A>(mut s: Session<A>, state: std.json.Value) {
     for k in s.snapshots { if k.generation == s.generation && k.revision == s.revision { return } }
@@ -217,7 +220,7 @@ priv fn Session.remember<A>(mut s: Session<A>, state: std.json.Value) {
     if s.snapshots.len() > KEEP_SNAPSHOTS { s.snapshots.drop_front(1) }
 }
 
-priv fn Session.status<A: pulse.App>(s: Session<A>, role: Role) -> std.json.Value {
+priv fn Session.status<A: std.Clone + pulse.App>(s: Session<A>, role: Role) -> std.json.Value {
     let o = std.json.object()
     o.push("game", text_of(s.o.game))
     o.push("name", text_of(s.o.name))
@@ -256,9 +259,9 @@ priv fn Session.events_after<A>(s: Session<A>, after: u64, name: str, limit: u64
 }
 
 /// The actions of the game, each with whether it can be taken now and why not.
-pub fn Session.describe_actions<A: pulse.App>(s: Session<A>) -> std.json.Value {
+pub fn Session.describe_actions<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value {
     let out: Vec<std.json.Value> = []
-    for spec in A.actions() { out.push(action_entry(spec, s.stage.sim.app.unavailable(spec.name))) }
+    for spec in pulse.App.actions<A>() { out.push(action_entry(spec, s.stage.sim.app.unavailable(spec.name))) }
     pulse.list_of(move out)
 }
 
@@ -279,7 +282,7 @@ pub fn action_entry(spec: pulse.ActionSpec, why_not: Option<str>) -> std.json.Va
 ///
 /// `owner` is the connection the request came on, and `stream` whether that connection stays open (`pulse play`): a
 /// control held until let go needs one, so that it is let go when the connection ends.
-pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Value, role: Role, owner: u64 = 0, stream: bool = false) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+pub fn Session.run<A: std.Clone + pulse.App>(mut s: Session<A>, op: str, given: std.json.Value, role: Role, owner: u64 = 0, stream: bool = false) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
     let .Some(spec) = command(op) else { return refused("invalid", "no operation '$op'") }
     if spec.runs == .Local { return refused("invalid", "'$op' runs in the pulse command, not in a session") }
     if !allows(role, spec.role) {
@@ -392,14 +395,15 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
             let topic = p.text("topic") ?? "overview"
             match topic {
                 "actions" => done(s.describe_actions()),
-                "controls" => done(controls_of(A.actions())),
+                "edits" => done(s.describe_edits()),
+                "controls" => done(controls_of(pulse.App.actions<A>())),
                 "components" => done(describe_components(s.stage.sim.app.entities())),
                 "state" => {
                     let o = std.json.object()
                     o.push("coverage", coverage(s.stage))
-                    let declared = A.access()
+                    let declared = pulse.App.access<A>()
                     let systems: Vec<std.json.Value> = []
-                    for name in A.systems() {
+                    for name in pulse.App.systems<A>() {
                         let e = std.json.object()
                         e.push("system", text_of(name))
                         let found = false
@@ -430,14 +434,25 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
                     for n in names { list.push(text_of(n)) }
                     let o = std.json.object()
                     o.push("seen", pulse.list_of(move list))
-                    o.push("engine", pulse.list_of([text_of("session.started"), text_of("session.paused"), text_of("session.resumed"), text_of("session.reset"), text_of("session.stopped"), text_of("input.queued"), text_of("input.applied"), text_of("input.pressed"), text_of("input.released")]))
+                    o.push("engine", pulse.list_of([text_of("session.started"), text_of("session.paused"), text_of("session.resumed"), text_of("session.reset"), text_of("session.stopped"), text_of("input.queued"), text_of("input.applied"), text_of("input.pressed"), text_of("input.released"), text_of("edit.committed"), text_of("edit.undone")]))
                     done(o.finish())
                 }
-                _ => refused("invalid", "a session describes actions, controls, components, state and events; '$topic' is described without --session"),
+                _ => refused("invalid", "a session describes actions, edits, controls, components, state and events; '$topic' is described without --session"),
             }
         }
         "capture" => s.capture(p.text("out") ?? "${s.o.name}.png"),
         "record" => s.record_to(p.text("out") ?? ""),
+        "edit" => {
+            let changes = field(p.args, "changes")
+            let list = if changes.is_null() {
+                let one = std.json.object()
+                one.push("name", text_of(p.text("name") ?? ""))
+                one.push("args", field(p.args, "args"))
+                if (p.text("name") ?? "").is_empty() { pulse.list_of([]) } else { pulse.list_of([one.finish()]) }
+            } else { changes }
+            s.edit(list, p.flag("preview"), p.integer("expect-revision"))
+        }
+        "undo" => s.undo(),
         "replay" => {
             let file = p.text("file") ?? ""
             let read: Option<str> = try std.sys.Fs.read_text(file)
@@ -455,10 +470,10 @@ pub fn Session.run<A: pulse.App>(mut s: Session<A>, op: str, given: std.json.Val
     }
 }
 
-priv fn Session.queue_action<A: pulse.App>(mut s: Session<A>, name: str, given: std.json.Value) -> Outcome {
+priv fn Session.queue_action<A: std.Clone + pulse.App>(mut s: Session<A>, name: str, given: std.json.Value) -> Outcome {
     let found: Option<pulse.ActionSpec> = .None
     let names: Vec<str> = []
-    for spec in A.actions() {
+    for spec in pulse.App.actions<A>() {
         names.push(spec.name.clone())
         if spec.name == name { found = .Some(spec.clone()) }
     }
@@ -482,14 +497,14 @@ priv fn Session.queue_action<A: pulse.App>(mut s: Session<A>, name: str, given: 
 }
 
 /// Holds a control down: for `ticks` ticks, or until it is let go or its connection ends.
-priv fn Session.press<A: pulse.App>(mut s: Session<A>, control: str, ticks: Option<u64>, strength: f64, owner: u64, held_open: bool) -> Outcome {
+priv fn Session.press<A: std.Clone + pulse.App>(mut s: Session<A>, control: str, ticks: Option<u64>, strength: f64, owner: u64, held_open: bool) -> Outcome {
     let .Some(b) = pulse.binding(control) else {
         let names: Vec<str> = []
         for x in pulse.bindings() { names.push(x.control.clone()) }
         return refused("invalid", "no control '$control'; there is: ${std.text.join(names, ", ")}", "pulse describe controls")
     }
     let found: Option<pulse.ActionSpec> = .None
-    for spec in A.actions() { if spec.name == b.action { found = .Some(spec.clone()) } }
+    for spec in pulse.App.actions<A>() { if spec.name == b.action { found = .Some(spec.clone()) } }
     let .Some(spec) = found else { return refused("unavailable", "${s.o.game} does not read ${b.action}, which $control gives", "pulse describe controls --session ${s.o.name}") }
     if s.stage.sim.app.unavailable(b.action) is .Some(why) { return refused("unavailable", "${b.action} cannot be taken now: $why") }
     if !b.axis && strength != 1.0 { return refused("invalid", "$control is a key: it takes no --value", "only stick.x and stick.y take --value") }
@@ -556,7 +571,7 @@ pub fn controls_of(actions: Vec<pulse.ActionSpec>) -> std.json.Value {
     pulse.list_of(move out)
 }
 
-priv fn Session.observe<A: pulse.App>(mut s: Session<A>, since: Option<str>) -> Outcome needs { pulse.physics.Engine } {
+priv fn Session.observe<A: std.Clone + pulse.App>(mut s: Session<A>, since: Option<str>) -> Outcome needs { pulse.physics.Engine } {
     let state = s.state()
     let o = std.json.object()
     o.push("cursor", text_of(s.cursor()))
@@ -588,7 +603,7 @@ priv fn Session.observe<A: pulse.App>(mut s: Session<A>, since: Option<str>) -> 
     done(o.finish())
 }
 
-priv fn Session.wait<A: pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> Outcome needs { pulse.physics.Engine, std.sys.Clock } {
+priv fn Session.wait<A: std.Clone + pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> Outcome needs { pulse.physics.Engine, std.sys.Clock } {
     let name = p.text("event") ?? ""
     let after = s.event_seq
     if p.text("since") is .Some(text) {
@@ -623,7 +638,7 @@ priv fn Session.wait<A: pulse.App>(mut s: Session<A>, p: Parsed, role: Role) -> 
     }
 }
 
-priv fn Session.capture<A: pulse.App>(mut s: Session<A>, out: str) -> Outcome needs { Machine, std.sys.Fs } {
+priv fn Session.capture<A: std.Clone + pulse.App>(mut s: Session<A>, out: str) -> Outcome needs { Machine, std.sys.Fs } {
     let state = s.state()
     let meshes = s.stage.sim.app.meshes()
     let frame = s.stage.sim.app.frame(s.aspect())
@@ -645,7 +660,7 @@ priv fn Session.capture<A: pulse.App>(mut s: Session<A>, out: str) -> Outcome ne
 /// Runs a list of operations in order and stops at the first that does not end `ok`. Each is `{"op": NAME, ...its
 /// arguments}`, or `{"op": "assert", "path": P, "equals"|"not_equals"|"above"|"below": V}` over
 /// `{tick, revision, world_generation, digest, paused, state}`.
-priv fn Session.batch<A: pulse.App>(mut s: Session<A>, ops: std.json.Value, role: Role, owner: u64, stream: bool) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
+priv fn Session.batch<A: std.Clone + pulse.App>(mut s: Session<A>, ops: std.json.Value, role: Role, owner: u64, stream: bool) -> Outcome needs { Machine, std.sys.Fs, std.sys.Clock } {
     if !ops.is_array() { return refused("invalid", "a batch is a JSON list of operations") }
     let results: Vec<std.json.Value> = []
     let evidence: Vec<str> = []
@@ -682,7 +697,7 @@ priv fn Session.batch<A: pulse.App>(mut s: Session<A>, ops: std.json.Value, role
     Outcome { result: o.finish(), evidence }
 }
 
-priv fn Session.assert_op<A: pulse.App>(mut s: Session<A>, op: std.json.Value) -> Outcome needs { pulse.physics.Engine } {
+priv fn Session.assert_op<A: std.Clone + pulse.App>(mut s: Session<A>, op: std.json.Value) -> Outcome needs { pulse.physics.Engine } {
     let path = field(op, "path").as_str() ?? ""
     if path.is_empty() { return refused("invalid", "an assert needs a path, such as tick or state.game.orbit.yaw") }
     let state = s.state()
@@ -717,7 +732,7 @@ priv fn Session.assert_op<A: pulse.App>(mut s: Session<A>, op: std.json.Value) -
 
 /// Handles one request line and gives the reply line. A request id seen before with the same operation gives the same
 /// reply again without running anything.
-pub fn Session.request<A: pulse.App>(mut s: Session<A>, line: str, owner: u64 = 0) -> str needs { Machine, std.sys.Fs, std.sys.Clock } {
+pub fn Session.request<A: std.Clone + pulse.App>(mut s: Session<A>, line: str, owner: u64 = 0) -> str needs { Machine, std.sys.Fs, std.sys.Clock } {
     let parsed = try std.json.Value.parse(line)
     let .Ok(req) = parsed else { return s.envelope("", "", .Observer, refused("invalid", "the request is not JSON")) }
     let id = field(req, "id").as_str() ?? ""
@@ -745,7 +760,7 @@ pub fn Session.request<A: pulse.App>(mut s: Session<A>, line: str, owner: u64 = 
 }
 
 /// The one shape every reply has.
-priv fn Session.envelope<A: pulse.App>(s: Session<A>, id: str, op: str, role: Role, outcome: Outcome) -> str {
+priv fn Session.envelope<A: std.Clone + pulse.App>(s: Session<A>, id: str, op: str, role: Role, outcome: Outcome) -> str {
     let o = std.json.object()
     o.push("schema_version", u(SCHEMA_VERSION))
     o.push("request_id", text_of(id))
@@ -814,7 +829,7 @@ pub fn host_options(args: [str]) -> Options fails { Invalid } {
 
 /// Serves a session until it is stopped: listens on its socket, ticks while it runs, answers one request per
 /// connection. Gives the exit code of the host process.
-pub fn serve<A: pulse.App>(o: Options) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
+pub fn serve<A: std.Clone + pulse.App>(o: Options) -> u8 needs { Machine, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } {
     if !valid_name(o.name) { return fail_with("'${o.name}' is not a session name") }
     let _dir = try { ensure_session_dir()? } catch { Unreachable { message } => return fail_with(message) }
     let path = socket_path(o.name)
@@ -829,7 +844,7 @@ pub fn serve<A: pulse.App>(o: Options) -> u8 needs { Machine, std.sys.Env, std.s
             .Err(_) => std.sys.Fs.remove(path) ?? (),
         }
     }
-    let scene = try { read_scene(A.asset())? } catch { AssetError { message } => return fail_with(message) }
+    let scene = try { read_scene(pulse.App.asset<A>())? } catch { AssetError { message } => return fail_with(message) }
     let s: Session<A> = Session.new(o, scene)
     // A socket pair's peer is this process: its uid is the one every client must have, and its pid is ours.
     let (me, other) = try { std.sys.Unix.pair()? } catch { std.sys.IoError { .. } => { s.close(); return fail_with("cannot make a socket pair") } }
@@ -859,7 +874,7 @@ priv fn fail_with(message: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn token() -> str needs { std.sys.Random } { std.text.to_hex(std.sys.Random.bytes(16) ?? []) }
 
-priv fn Session.listen<A: pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+priv fn Session.listen<A: std.Clone + pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid: u32) -> u8 needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let poller = try { std.sys.Poll.open()? } catch { std.sys.IoError { .. } => return 6 }
     let registered = try std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
     if registered is .Err(_) { return 6 }
@@ -896,7 +911,7 @@ priv fn Session.listen<A: pulse.App>(mut s: Session<A>, listener: std.os.Fd, uid
 }
 
 /// Takes a new connection. A peer of another user is refused before anything is read.
-priv fn Session.accept<A: pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, listener: std.os.Fd, uid: u32) needs { std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+priv fn Session.accept<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, listener: std.os.Fd, uid: u32) needs { std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let accepted = try std.sys.Unix.accept(listener)
     match move accepted {
         .Ok(conn) => {
@@ -921,7 +936,7 @@ priv fn Session.accept<A: pulse.App>(mut s: Session<A>, mut poller: std.sys.Poll
 
 /// Reads what a connection sent and answers each whole line. A connection that closed, or sent more than 1 MiB without
 /// ending a line, is closed, and the controls it held are let go.
-priv fn Session.serve_ready<A: pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, token: u64) needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+priv fn Session.serve_ready<A: std.Clone + pulse.App>(mut s: Session<A>, mut poller: std.sys.Poller, token: u64) needs { Machine, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll } {
     let found: Option<u64> = .None
     for i in 0..s.conns.len() { if s.conns[i].token == token { found = .Some(i) } }
     let .Some(i) = found else { return }

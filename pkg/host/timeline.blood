@@ -14,7 +14,7 @@ pub const KEEP_TICKS: u64 = 3600
 priv const SHOW_DIFFERENCES: u64 = 20
 
 /// Keeps the digest of this tick and what changed since the last one.
-fn Session.keep_tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
+fn Session.keep_tick<A: std.Clone + pulse.App>(mut s: Session<A>) needs { pulse.physics.Engine } {
     if s.frames.len() >= KEEP_TICKS { return }
     let state = s.state()
     let changes: Vec<std.json.Value> = []
@@ -28,7 +28,7 @@ fn Session.keep_tick<A: pulse.App>(mut s: Session<A>) needs { pulse.physics.Engi
 }
 
 /// What the session did since tick 0, as a recording.
-fn Session.recording<A: pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } {
+fn Session.recording<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value needs { pulse.physics.Engine } {
     let o = std.json.object()
     o.push("format", text_of("pulse.recording"))
     o.push("version", u(RECORDING_VERSION))
@@ -39,7 +39,7 @@ fn Session.recording<A: pulse.App>(s: Session<A>) -> std.json.Value needs { puls
     o.push("width", u(s.o.width.to_u64()))
     o.push("height", u(s.o.height.to_u64()))
     let actions: Vec<std.json.Value> = []
-    for a in A.actions() {
+    for a in pulse.App.actions<A>() {
         let e = std.json.object()
         e.push("name", text_of(a.name))
         e.push("version", u(a.version.to_u64()))
@@ -61,7 +61,7 @@ fn Session.recording<A: pulse.App>(s: Session<A>) -> std.json.Value needs { puls
     o.finish()
 }
 
-fn Session.record_to<A: pulse.App>(s: Session<A>, out: str) -> Outcome needs { pulse.physics.Engine, std.sys.Fs } {
+fn Session.record_to<A: std.Clone + pulse.App>(s: Session<A>, out: str) -> Outcome needs { pulse.physics.Engine, std.sys.Fs } {
     if out.is_empty() { return refused("invalid", "record needs --out FILE") }
     let rec = s.recording()
     let written = try std.sys.Fs.write(out, std.bytes.of_str(rec.encode()))
@@ -77,7 +77,7 @@ fn Session.record_to<A: pulse.App>(s: Session<A>, out: str) -> Outcome needs { p
 }
 
 /// Why this session cannot replay `rec`, or `.None` when it can.
-priv fn Session.refuse_recording<A: pulse.App>(s: Session<A>, rec: std.json.Value) -> Option<Outcome> {
+priv fn Session.refuse_recording<A: std.Clone + pulse.App>(s: Session<A>, rec: std.json.Value) -> Option<Outcome> {
     if field(rec, "format").as_str() != .Some("pulse.recording") { return .Some(refused("invalid", "this is not a pulse recording", "pulse record --session NAME --out FILE makes one")) }
     let version = field(rec, "version").as_u64() ?? 0
     if version != RECORDING_VERSION { return .Some(refused("invalid", "the recording is format version $version; this pulse reads version $RECORDING_VERSION and has no migration from it", "record it again with this pulse")) }
@@ -88,11 +88,18 @@ priv fn Session.refuse_recording<A: pulse.App>(s: Session<A>, rec: std.json.Valu
     if seed.encode() != mine.encode() || field(rec, "width").as_u64() != .Some(s.o.width.to_u64()) || field(rec, "height").as_u64() != .Some(s.o.height.to_u64()) {
         return .Some(refused("conflict", "the recording has seed ${seed.encode()} at ${field(rec, "width").encode()} x ${field(rec, "height").encode()}; this session has seed ${mine.encode()} at ${s.o.width} x ${s.o.height}", "pulse replay FILE without --session starts a session that matches"))
     }
-    let specs = A.actions()
+    let specs = pulse.App.actions<A>()
     let recorded = field(rec, "actions")
     let inputs = field(rec, "inputs")
     for i in 0..inputs.len() {
         let input = item(inputs, i)
+        let edits = field(input, "edit")
+        for j in 0..edits.len() {
+            let name = field(item(edits, j), "name").as_str() ?? ""
+            let known = false
+            for spec in pulse.App.edits<A>() { if spec.name == name { known = true } }
+            if !known { return .Some(refused("unavailable", "the recording makes the edit $name, which ${s.o.game} does not have", "pulse describe edits --session ${s.o.name}")) }
+        }
         let name = field(input, "action").as_str() ?? ""
         if name.is_empty() { continue }
         let tick = field(input, "tick").encode()
@@ -114,7 +121,7 @@ priv fn Session.refuse_recording<A: pulse.App>(s: Session<A>, rec: std.json.Valu
 /// Starts the world again and plays `rec` up to `until` (its end without one), comparing each tick it kept. Stops at
 /// the first difference and stays there, so the session can be inspected at the tick where it starts. `source` is the
 /// file, for the command that repeats it, or "" for a session's own recording.
-fn Session.replay<A: pulse.App>(mut s: Session<A>, rec: std.json.Value, until: Option<u64>, source: str) -> Outcome needs { pulse.physics.Engine } {
+fn Session.replay<A: std.Clone + pulse.App>(mut s: Session<A>, rec: std.json.Value, until: Option<u64>, source: str) -> Outcome needs { pulse.physics.Engine } {
     if s.refuse_recording(rec) is .Some(no) { return no }
     let end = field(field(rec, "end"), "tick").as_u64() ?? 0
     let target = until ?? end
@@ -135,6 +142,7 @@ fn Session.replay<A: pulse.App>(mut s: Session<A>, rec: std.json.Value, until: O
         while next_input < inputs.len() && (field(item(inputs, next_input), "tick").as_u64() ?? 0) <= t {
             let input = item(inputs, next_input)
             next_input += 1
+            if s.remake(input) is .Some(no) { return s.refused_at(t, no, source) }
             let name = field(input, "action").as_str() ?? ""
             if name.is_empty() { continue }
             if s.stage.sim.app.unavailable(name) is .Some(why) {
@@ -159,6 +167,14 @@ fn Session.replay<A: pulse.App>(mut s: Session<A>, rec: std.json.Value, until: O
             before = state
         }
     }
+    // Edits made after the last tick.
+    if target == end {
+        while next_input < inputs.len() {
+            let input = item(inputs, next_input)
+            next_input += 1
+            if s.remake(input) is .Some(no) { return s.refused_at(end + 1, no, source) }
+        }
+    }
     let now = digest(s.state())
     if target == end && now != (field(field(rec, "end"), "digest").as_str() ?? "") {
         let o = std.json.object()
@@ -175,6 +191,21 @@ fn Session.replay<A: pulse.App>(mut s: Session<A>, rec: std.json.Value, until: O
     o.push("compared_ticks", u(compared))
     o.push("inputs", u(s.applied.len()))
     done(o.finish())
+}
+
+/// Makes a recorded edit or undo again. Gives why it cannot; does nothing for an action.
+priv fn Session.remake<A: std.Clone + pulse.App>(mut s: Session<A>, input: std.json.Value) -> Option<Outcome> needs { pulse.physics.Engine } {
+    let made = if !field(input, "edit").is_null() { s.edit(field(input, "edit"), false, .None) } else if field(input, "undo").as_bool() == .Some(true) { s.undo() } else { return .None }
+    if made.status == "ok" { .None } else { .Some(made) }
+}
+
+/// A replay that cannot go on because the game refuses what the recording did at `tick`.
+priv fn Session.refused_at<A>(s: Session<A>, tick: u64, why: Outcome, source: str) -> Outcome {
+    let o = std.json.object()
+    o.push("matched", std.json.Value.Bool { value: false })
+    o.push("diverged_at", u(tick))
+    o.push("repro", text_of(repro(source, tick)))
+    Outcome { status: "failed", result: o.finish(), message: "at tick $tick the game refuses what the recording did: ${why.message}" }
 }
 
 /// The command that plays a recording again up to a tick.

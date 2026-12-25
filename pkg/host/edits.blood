@@ -1,0 +1,131 @@
+/// Edits: values a developer sets in a running game, through the game's own [[pulse.App.edit]]. A list of edits is
+/// applied to a copy of the game and kept only if every one succeeds, so it is all or nothing. A preview shows what
+/// would change without keeping it; `--expect-revision` refuses to commit if the world changed since the preview. An
+/// edit goes into the session's recording, so a replay makes it again; undo takes back the last one, right after it.
+namespace pulse.host
+
+/// How many edits can be taken back.
+pub const KEEP_UNDO: u64 = 16
+
+/// Each edit as `(name, args)` with its arguments checked, or why one is refused.
+priv fn Session.checked_edits<A: std.Clone + pulse.App>(s: Session<A>, changes: std.json.Value) -> Result<Vec<(str, std.json.Value)>, Outcome> {
+    if !changes.is_array() || changes.len() == 0 { return .Err(refused("invalid", "an edit needs a name, or --file with a list of {\"name\", \"args\"}", "pulse describe edits --session ${s.o.name}")) }
+    let specs = pulse.App.edits<A>()
+    let out: Vec<(str, std.json.Value)> = []
+    for i in 0..changes.len() {
+        let c = item(changes, i)
+        let name = field(c, "name").as_str() ?? ""
+        let found: Option<pulse.ActionSpec> = .None
+        let names: Vec<str> = []
+        for spec in specs {
+            names.push(spec.name.clone())
+            if spec.name == name { found = .Some(spec.clone()) }
+        }
+        let .Some(spec) = found else {
+            return .Err(refused("unavailable", "${s.o.game} has no edit '$name'; it has: ${if names.is_empty() { "none" } else { std.text.join(names, ", ") }}", "pulse describe edits --session ${s.o.name}"))
+        }
+        let args = try spec.check(field(c, "args"))
+        match args {
+            .Ok(v) => out.push((name.clone(), v)),
+            .Err(pulse.BadArgs { message }) => return .Err(refused("invalid", message, "example: ${spec.example}")),
+        }
+    }
+    .Ok(out)
+}
+
+/// The edits as JSON, for the recording and the reply.
+priv fn edits_json(edits: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for e in edits {
+        let o = std.json.object()
+        o.push("name", text_of(e.0))
+        o.push("args", e.1)
+        out.push(o.finish())
+    }
+    pulse.list_of(move out)
+}
+
+/// `pulse edit`: checks the edits, applies them to a copy, and keeps the copy unless `preview`. `expect` is the
+/// revision the caller saw.
+fn Session.edit<A: std.Clone + pulse.App>(mut s: Session<A>, changes: std.json.Value, preview: bool, expect: Option<u64>) -> Outcome needs { pulse.physics.Engine } {
+    if expect is .Some(r) && r != s.revision {
+        return refused("conflict", "the session is at revision ${s.revision}, not $r: it changed since then, so the edit was not made", "preview it again, then commit with --expect-revision ${s.revision}")
+    }
+    let edits = match s.checked_edits(changes) { .Ok(e) => e, .Err(no) => return no }
+    let copy = s.stage.sim.app.clone()
+    for e in edits {
+        if copy.edit(e.0, e.1) is .Some(why) { return refused("unavailable", "${e.0} cannot be made now: $why; none of the edits was made") }
+    }
+    let before = s.state()
+    let old = s.stage.sim.app.clone()
+    s.stage.sim.app = copy
+    let after = s.state()
+    let changed: Vec<std.json.Value> = []
+    diff(before, after, "", mut changed, 200)
+    let o = std.json.object()
+    o.push("edits", edits_json(edits))
+    o.push("changes", pulse.list_of(move changed))
+    if preview {
+        s.stage.sim.app = old
+        o.push("preview", std.json.Value.Bool { value: true })
+        o.push("revision", u(s.revision))
+        o.push("digest_before", text_of(digest(before)))
+        o.push("digest_after", text_of(digest(after)))
+        o.push("commit", text_of("pulse edit ... --expect-revision ${s.revision}"))
+        return done(o.finish())
+    }
+    s.revision += 1
+    s.undo.push((s.revision, old))
+    if s.undo.len() > KEEP_UNDO { s.undo.drop_front(1) }
+    let r = std.json.object()
+    // An edit is made between two ticks: a replay makes it before the next one.
+    r.push("tick", u(s.stage.sim.tick + 1))
+    r.push("edit", edits_json(edits))
+    s.applied.push(r.finish())
+    let names: Vec<std.json.Value> = []
+    for e in edits { names.push(text_of(e.0)) }
+    let d = std.json.object()
+    d.push("edits", pulse.list_of(move names))
+    s.log("edit.committed", d.finish())
+    o.push("committed", std.json.Value.Bool { value: true })
+    o.push("revision", u(s.revision))
+    o.push("digest", text_of(digest(after)))
+    done(o.finish())
+}
+
+/// `pulse undo`: puts the game back as it was before the last edit, if nothing happened since.
+fn Session.undo<A: std.Clone + pulse.App>(mut s: Session<A>) -> Outcome needs { pulse.physics.Engine } {
+    if s.undo.is_empty() { return refused("unavailable", "there is no edit to undo") }
+    let (made_at, _) = s.undo[s.undo.len() - 1]
+    if made_at != s.revision {
+        return refused("conflict", "the session changed since the last edit (revision $made_at, now ${s.revision}), so undoing it would lose that too", "pulse restore TICK goes back in time; an edit with the old values takes it back")
+    }
+    let popped: Option<(u64, A)> = try s.undo.pop()
+    let .Some((_, before_edit)) = popped else { return refused("unavailable", "there is no edit to undo") }
+    let before = s.state()
+    s.stage.sim.app = before_edit
+    let after = s.state()
+    s.revision += 1
+    // The world is now as it was right after the edit before, so that one can be taken back next.
+    if !s.undo.is_empty() { s.undo[s.undo.len() - 1].0 = s.revision }
+    let r = std.json.object()
+    r.push("tick", u(s.stage.sim.tick + 1))
+    r.push("undo", std.json.Value.Bool { value: true })
+    s.applied.push(r.finish())
+    s.log("edit.undone", std.json.Value.Null)
+    let changed: Vec<std.json.Value> = []
+    diff(before, after, "", mut changed, 200)
+    let o = std.json.object()
+    o.push("undone", std.json.Value.Bool { value: true })
+    o.push("revision", u(s.revision))
+    o.push("digest", text_of(digest(after)))
+    o.push("changes", pulse.list_of(move changed))
+    done(o.finish())
+}
+
+/// The edits of the game as JSON, like [[Session.describe_actions]].
+fn Session.describe_edits<A: std.Clone + pulse.App>(s: Session<A>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for spec in pulse.App.edits<A>() { out.push(action_entry(spec, .None)) }
+    pulse.list_of(move out)
+}

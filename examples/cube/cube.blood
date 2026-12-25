@@ -49,6 +49,25 @@ impl pulse.App for Cube {
     fn bodies(_a: Cube) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["spin", "orbit"] }
     fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit"]) }
+    fn edits() -> Vec<pulse.ActionSpec> {
+        [pulse.ActionSpec {
+            name: "cube.angle", purpose: "Turn the cube to an angle. It goes on turning from there.",
+            params: [
+                pulse.Param { name: "y", help: "around the Y axis", unit: "degrees", min: .Some(0.0), max: .Some(3600.0) },
+                pulse.Param { name: "x", help: "around the X axis", unit: "degrees", default: .Some(0.0), min: .Some(-3600.0), max: .Some(3600.0) },
+            ],
+            effects: "angle_y and angle_x", example: "{\"y\":90}",
+        }]
+    }
+    fn edit(mut a: Cube, name: str, args: std.json.Value) -> Option<str> {
+        if name != "cube.angle" { return .Some("the cube has no edit $name") }
+        let e = pulse.Action { name: name.clone(), args: args.clone() }
+        a.angle_y = (e.number("y") * 0.017453292519943295).to_f32()
+        a.angle_x = (e.number("x") * 0.017453292519943295).to_f32()
+        // Turns already told stay told: a cube turned back tells them again only once it passes them.
+        a.turns_told = std.num.min(a.turns_told, a.turns())
+        .None
+    }
     fn state(a: Cube) -> std.json.Value {
         let s = std.json.object()
         s.push("angle_y", std.json.Value.from_f64(a.angle_y.to_f64()))

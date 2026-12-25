@@ -71,6 +71,12 @@ pub trait App {
     /// `label`, `enabled`, and for one that acts, the `action` and `args` that choosing it sends, then `children`.
     /// Null for a game without one.
     fn ui(a: Self) -> std.json.Value { std.json.Value.Null }
+    /// The values a developer may set in a running game, described like actions: `pulse edit NAME --args JSON`. None
+    /// by default.
+    fn edits() -> Vec<ActionSpec> { [] }
+    /// Sets one of [[App.edits]], its arguments already checked against its spec. Gives why it cannot, or `.None` when
+    /// it did. The host applies a list of edits to a copy of the game and keeps the copy only if every one succeeds.
+    fn edit(mut a: Self, name: str, args: std.json.Value) -> Option<str> { .Some("this game takes no edits") }
 }
 
 /// What one system reads and writes: names of parts of the state, as the game calls them.
