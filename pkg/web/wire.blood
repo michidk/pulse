@@ -102,3 +102,10 @@ pub fn frame_bytes(frame: pulse.Frame, width: u32, height: u32) -> Vec<u8> {
     }
     out
 }
+
+/// Sound for the page: what [[pulse.Mixer.mix]] gave, each sample an `f32`, left then right for each frame.
+pub fn audio_bytes(samples: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in samples { out.push_u32_le(x.to_bits()) }
+    out
+}

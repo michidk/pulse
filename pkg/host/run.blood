@@ -4,7 +4,7 @@
 /// while paused, `R` goes back to tick 0, and Escape quits. Every other key, the mouse and the wheel go through
 /// [[pulse.Devices]] as `pulse event` does: the arrows turn the camera, `J`, `L`, `I` and `K` the light, `W`, `A`, `S`
 /// and `D` walk, the number keys choose, dragging with the left button turns the camera, a click clicks, the wheel
-/// zooms.
+/// zooms. The sounds the game plays come out of the speakers where the system has ALSA.
 namespace pulse.host
 
 /// What `pulse run GAME` did.
@@ -75,14 +75,15 @@ priv fn run_windowed<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window
 
 /// Computes one tick from what the controls that are down give, then where the pointer is, then the actions of this
 /// frame: the same actions as `pulse press` and `pulse input`, through [[pulse.Input.apply]], and the game's own (a
-/// click on its UI) go along to its systems.
-priv fn run_tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>) needs { std.tasks.Tasks, pulse.physics.Engine } {
+/// click on its UI) go along to its systems. The sounds the tick started go to the mixer.
+priv fn run_tick<A: pulse.App>(mut stage: pulse.physics.Stage<A>, mut controls: pulse.Controls, pointer: Option<pulse.Action>, aspect: f32, mut once: Vec<pulse.Action>, mut mixer: pulse.Mixer) needs { std.tasks.Tasks, pulse.physics.Engine } {
     let input = controls.input()
     input.aspect = aspect
     if pointer is .Some(a) { input.apply(a) }
     let own: Vec<pulse.Action> = []
     for a in std.mem.take(mut once) { if pulse.is_input_action(a.name) { input.apply(a) } else { own.push(a.clone()) } }
     stage.step(input, own)
+    for sound in stage.sim.sounds { mixer.play(sound) }
 }
 
 /// Applies what a device event does to the window's controls: the pointer stays where it was put, and other actions
@@ -118,6 +119,10 @@ priv fn run_show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
     let once: Vec<pulse.Action> = []
     let pad = pulse.platform.Gamepad.open()
     defer { match move pad { .Some(g) => g.close(), .None => () } }
+    let mixer = pulse.Mixer.new(stage.sim.app.clips())
+    // Without a device, the game is silent.
+    let speaker = pulse.platform.Speaker.open(pulse.SAMPLE_RATE)
+    defer { match move speaker { .Some(s) => s.close(), .None => () } }
     // The last number key: a reset keeps that choice.
     let chosen = ""
     let resized = false
@@ -141,7 +146,7 @@ priv fn run_show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
                     // A game that jumps takes Space; P still pauses.
                     .Space => if jumps { if device_event(e, surface.width(), surface.height()) is .Some(d) { let _ = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, d) } } else if pressed { stage.sim.paused = !stage.sim.paused },
                     .Char('P') => if pressed { stage.sim.paused = !stage.sim.paused },
-                    .Char('N') => if pressed { run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once) },
+                    .Char('N') => if pressed { run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once, mut mixer) },
                     .Char('R') => if pressed {
                         stage.reset()
                         if !chosen.is_empty() { let _ = run_feed(mut devices, stage.sim.app, mut controls, mut pointer, mut once, pulse.DeviceEvent.KeyDown { key: chosen.clone() }) }
@@ -166,21 +171,23 @@ priv fn run_show<A: pulse.App>(o: RunOptions, scene: pulse.Scene, mut window: pu
         // Simulation goes in whole ticks. A counted run computes one a frame; otherwise as many as the clock is owed.
         // While paused, the controls that are down wait for the next tick.
         if !stage.sim.paused && o.frames > 0 {
-            run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once)
+            run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once, mut mixer)
         } else if !stage.sim.paused {
             let now = std.sys.Clock.now()
             owed += now - last
             last = now
             let due = std.num.min(owed / tick_ns, MAX_TICKS_PER_FRAME)
             owed = if owed / tick_ns > MAX_TICKS_PER_FRAME { 0 } else { owed - due * tick_ns }
-            for _ in 0..due { run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once) }
+            for _ in 0..due { run_tick(mut stage, mut controls, pointer, aspect_of(surface.width(), surface.height()), mut once, mut mixer) }
         }
+        if speaker is .Some(s) { s.play(mixer.mix(s.room())) }
         if surface.is_empty() {
             result.skipped += 1
             std.sys.Clock.sleep(std.time.millis(10))
             continue
         }
         let frame = stage.sim.app.frame(aspect_of(surface.width(), surface.height()))
+        mixer.listener = frame.camera.view
         renderer.prepare(gpu, frame, surface.width(), surface.height())?
         let picture = try { surface.acquire(gpu)? } catch { why => {
             if why is .Lost {

@@ -20,6 +20,33 @@ priv struct State {
     running: Running
     /// What the last export made.
     out: Vec<u8>
+    /// The sounds that play, which the page takes as samples.
+    mixer: pulse.Mixer
+}
+
+priv fn clips_of(r: Running) -> Vec<pulse.Clip> {
+    match r {
+        .Triangle(t) => t.sim.app.clips(),
+        .Cube(t) => t.sim.app.clips(),
+        .Scene(t) => t.sim.app.clips(),
+        .Particles(t) => t.sim.app.clips(),
+        .Crates(t) => t.sim.app.clips(),
+        .Blocks(t) => t.sim.app.clips(),
+        .Failed(_) => [],
+    }
+}
+
+/// One tick, whose sounds start playing.
+priv fn step_heard<A: pulse.App>(mut t: pulse.physics.Stage<A>, input: pulse.Input, mut mixer: pulse.Mixer) needs { pulse.physics.Engine, std.tasks.Tasks } {
+    t.step(input)
+    for sound in t.sim.sounds { mixer.play(sound) }
+}
+
+/// The frame's bytes, and the sounds are heard from its camera.
+priv fn frame_heard<A: pulse.App>(t: pulse.physics.Stage<A>, aspect: f32, width: u32, height: u32, mut mixer: pulse.Mixer) -> Vec<u8> {
+    let frame = t.sim.app.frame(aspect)
+    mixer.listener = frame.camera.view
+    pulse.web.frame_bytes(frame, width, height)
 }
 
 priv fn start(demo: u32, scene: pulse.Scene) -> Running needs { pulse.physics.Engine } {
@@ -42,7 +69,8 @@ pub fn pulse_web_open(demo: u32, asset: [u8]) -> u64 {
         let running = if asset.is_empty() { start(demo, pulse.Scene {}) } else {
             try { start(demo, pulse.gltf.load(asset)?) } catch { pulse.gltf.Error { message, .. } => .Failed(message) }
         }
-        std.hot.box_new<State>(State { running, out: [] })
+        let mixer = pulse.Mixer.new(clips_of(running))
+        std.hot.box_new<State>(State { running, out: [], mixer })
     } }
 }
 
@@ -136,12 +164,12 @@ pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, lig
             click: if click == 1 || click == 2 { .Some(click.to_u8()) } else { .None },
         }
         s.running = match move s.running {
-            .Triangle(t) => { t.step(input); .Triangle(t) },
-            .Cube(t) => { t.step(input); .Cube(t) },
-            .Scene(t) => { t.step(input); .Scene(t) },
-            .Particles(t) => { t.step(input); .Particles(t) },
-            .Crates(t) => { t.step(input); .Crates(t) },
-            .Blocks(t) => { t.step(input); .Blocks(t) },
+            .Triangle(t) => { step_heard(mut t, input, mut s.mixer); .Triangle(t) },
+            .Cube(t) => { step_heard(mut t, input, mut s.mixer); .Cube(t) },
+            .Scene(t) => { step_heard(mut t, input, mut s.mixer); .Scene(t) },
+            .Particles(t) => { step_heard(mut t, input, mut s.mixer); .Particles(t) },
+            .Crates(t) => { step_heard(mut t, input, mut s.mixer); .Crates(t) },
+            .Blocks(t) => { step_heard(mut t, input, mut s.mixer); .Blocks(t) },
             other => other,
         }
     } }
@@ -188,13 +216,22 @@ pub fn pulse_web_frame(handle: u64, width: u32, height: u32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     s.out = match s.running {
-        .Triangle(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
-        .Cube(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
-        .Scene(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
-        .Particles(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
-        .Crates(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
-        .Blocks(t) => pulse.web.frame_bytes(t.sim.app.frame(aspect), width, height),
+        .Triangle(t) => frame_heard(t, aspect, width, height, mut s.mixer),
+        .Cube(t) => frame_heard(t, aspect, width, height, mut s.mixer),
+        .Scene(t) => frame_heard(t, aspect, width, height, mut s.mixer),
+        .Particles(t) => frame_heard(t, aspect, width, height, mut s.mixer),
+        .Crates(t) => frame_heard(t, aspect, width, height, mut s.mixer),
+        .Blocks(t) => frame_heard(t, aspect, width, height, mut s.mixer),
         .Failed(_) => [],
     }
+    s.out.len().to_u32()
+}
+
+/// The next `frames` of sound, two channels at 48 000 a second ([[pulse.SAMPLE_RATE]]). See [[pulse.web.audio_bytes]].
+@export("pulse_web_audio")
+pub fn pulse_web_audio(handle: u64, frames: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.out = pulse.web.audio_bytes(s.mixer.mix(frames.to_u64()))
     s.out.len().to_u32()
 }

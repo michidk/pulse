@@ -50,3 +50,8 @@ test "a frame with post processing carries its bloom pictures and steps after th
     let last = b.len() - 4 - 4 * 4 - pulse.POST_SIZE
     assert u32_at(b, last) == 2 && u32_at(b, last + 4) == pulse.POST_HDR && u32_at(b, last + 8) == 1 && u32_at(b, last + 12) == pulse.POST_TARGET
 }
+
+test "sound goes to the page as its samples, four bytes each" {
+    let b = audio_bytes([0.5, -1.0])
+    assert b.len() == 8 && std.f32.from_bits(u32_at(b, 0)) == 0.5 && std.f32.from_bits(u32_at(b, 4)) == -1.0
+}

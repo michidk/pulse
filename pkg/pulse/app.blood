@@ -51,6 +51,11 @@ pub trait App {
     fn meshes(a: Self) -> Vec<Mesh>
     /// The textures it draws with, which never change. A [[TextureId]] is a place in this list.
     fn textures(a: Self) -> Vec<Texture>
+    /// The clips its sounds play, which never change: [[Sound.clip]] is a place in this list. None by default.
+    fn clips(a: Self) -> Vec<Clip> { [] }
+    /// The sounds that start at the tick just computed. A game that plays some keeps them in its state until this call,
+    /// which [[Sim.step]] makes after every tick and keeps in [[Sim.sounds]].
+    fn take_sounds(mut a: Self) -> Vec<Sound> { [] }
     /// Its rigid bodies as they are at tick 0. The host hands them to the physics engine, steps it once a tick before
     /// the systems run, and passes on where they are as [[Step.poses]]. Empty for an application without physics.
     fn bodies(a: Self) -> Vec<Body>
@@ -151,6 +156,8 @@ pub struct Sim<A> {
     /// The fields of [[App.state]] being traced to the system that last wrote them. Empty, it costs one test per tick;
     /// otherwise the state is read after every system.
     pub watched: Vec<Write> = []
+    /// The sounds that started at the last tick ([[App.take_sounds]]), for the host to play.
+    pub sounds: Vec<Sound> = []
 }
 
 /// A field of [[App.state]] traced by [[Sim.watched]]: its dot path, its value, and the system and tick that last
@@ -223,6 +230,7 @@ pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}, poses: Vec<math.
     let step = Step { tick: s.tick, input, poses: poses.clone(), actions: actions.clone() }
     if !s.timed && s.watched.is_empty() {
         for name in A.systems() { run_system(mut s.app, name, step) }
+        s.sounds = A.take_sounds(mut s.app)
         return
     }
     s.spent.clear()
@@ -236,6 +244,7 @@ pub fn Sim.step<A: App>(mut s: Sim<A>, input: Input = Input {}, poses: Vec<math.
         }
         if !s.watched.is_empty() { s.note(name) }
     }
+    s.sounds = A.take_sounds(mut s.app)
 }
 
 /// Computes one tick unless paused.
@@ -247,6 +256,7 @@ pub fn Sim.advance<A: App>(mut s: Sim<A>, input: Input = Input {}) needs { std.t
 pub fn Sim.reset<A: App>(mut s: Sim<A>) {
     s.app = start<A>(s.scene, s.seed)
     s.tick = 0
+    s.sounds.clear()
     let state = s.app.state()
     for w in mut s.watched {
         w.value = value_at(state, w.path)

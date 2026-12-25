@@ -8,6 +8,7 @@
 /// its instances until it or a neighbour changes; chunks behind the camera are left out. New chunks grow in parallel
 /// ([[pulse.App.split]]), one part each; what was dug and built goes out as events. The pigs are entities with a [[Pig]]
 /// component. The ring in the middle of the view and the outline of the aimed block are gizmos ([[pulse.Gizmos]]).
+/// Digging, building and the pigs make sounds where they happen.
 namespace blocks
 
 pub const SHADER: str = "examples/blocks/blocks.wgsl"
@@ -161,6 +162,8 @@ pub struct World {
     /// The pigs are its entities.
     pub entities: pulse.World = pulse.World {}
     pub pigs: pulse.Components<Pig> = pulse.Components.new()
+    /// The sounds that started at this tick, until the host takes them.
+    pub sounds: Vec<pulse.Sound> = []
 }
 
 /// The key of a chunk in [[World.chunks]].
@@ -476,6 +479,7 @@ priv fn World.spawn_pigs(mut w: World) {
 priv fn pigs(mut w: World, step: pulse.Step) {
     // Out of the world while they move, so each can look at the world it moves in.
     let herd: pulse.Components<Pig> = std.mem.replace(mut w.pigs, pulse.Components.new())
+    let oinks: Vec<pulse.Sound> = []
     let me = w
     herd.each_mut { (e: pulse.Entity, mut p: Pig) -> () =>
         let i = e.index.to_i64()
@@ -494,9 +498,13 @@ priv fn pigs(mut w: World, step: pulse.Step) {
         // A pig in a chunk that has not grown waits for it.
         if !me.loaded(Cell { x: std.f32.floor(p.x).to_i64(), y: 0, z: std.f32.floor(p.z).to_i64() }) { return }
         if step.tick >= p.until {
+            // Not at their first choice, when they would all grunt at once.
+            let grunts = p.until > 0 && hash(i, t, me.seed + 8) < 0.3
             p.walking = hash(i, t, me.seed + 5) < 0.6
             p.heading = hash(i, t, me.seed + 6) * 6.2831855
             p.until = step.tick + 60 + (hash(i, t, me.seed + 7) * 180.0).to_u64()
+            // Each pig has a voice of its own.
+            if grunts { oinks.push(pulse.Sound { clip: OINK_SOUND, speed: 0.8 + hash(i, 0, me.seed + 9) * 0.4, at: .Some(feet.add(math.Vec3.new(0.0, 0.6, 0.0))) }) }
         }
         let speed = if p.walking { PIG_SPEED * step.dt } else { 0.0 }
         let at = feet
@@ -510,6 +518,7 @@ priv fn pigs(mut w: World, step: pulse.Step) {
         p.z = at.z
     }
     w.pigs = herd
+    for o in oinks { w.sounds.push(o) }
 }
 
 /// A pig as cubes of the block shader: a body, a head and a snout ahead of it, and four legs.
@@ -534,6 +543,7 @@ pub fn World.dig(mut w: World, c: Cell, tick: u64) {
     if !w.loaded(c) || kind == Block.Air { return }
     w.put(c, Block.Air)
     w.broken.send(tick, Change { x: c.x, y: c.y, z: c.z, kind: kind.name() })
+    w.sounds.push(pulse.Sound { clip: DIG_SOUND, speed: 0.9 + hash(c.x, c.z, c.y.to_u64()) * 0.2, at: .Some(middle_of(c)) })
 }
 
 /// Puts a block into an empty cell, and tells. Sand drops onto what is under it.
@@ -543,7 +553,10 @@ pub fn World.build(mut w: World, c: Cell, kind: Block, tick: u64) {
     if kind == Block.Sand { while at.y > 0 && w.at(Cell { x: at.x, y: at.y - 1, z: at.z }) == Block.Air { at.y -= 1 } }
     w.put(at, kind)
     w.placed.send(tick, Change { x: at.x, y: at.y, z: at.z, kind: kind.name() })
+    w.sounds.push(pulse.Sound { clip: PLACE_SOUND, at: .Some(middle_of(at)) })
 }
+
+priv fn middle_of(c: Cell) -> math.Vec3 { math.Vec3.new(c.x.to_f32() + 0.5, c.y.to_f32() + 0.5, c.z.to_f32() + 0.5) }
 
 priv fn cell_of(a: pulse.Action) -> Cell { Cell { x: a.integer("x"), y: a.integer("y"), z: a.integer("z") } }
 
@@ -626,17 +639,19 @@ impl pulse.App for World {
     fn seeded(_scene: pulse.Scene, seed: u64) -> World { World.seeded(seed) }
     fn meshes(_w: World) -> Vec<pulse.Mesh> { [] }
     fn textures(_w: World) -> Vec<pulse.Texture> { [] }
+    fn clips(_w: World) -> Vec<pulse.Clip> { clips() }
+    fn take_sounds(mut w: World) -> Vec<pulse.Sound> { std.mem.take(mut w.sounds) }
     fn bodies(_w: World) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["look", "walk", "pigs", "load", "grow", "aim", "act", "draw"] }
     fn access() -> Vec<pulse.SystemAccess> {
         [
             pulse.SystemAccess { system: "look", writes: ["player"] },
             pulse.SystemAccess { system: "walk", reads: ["chunks"], writes: ["player"] },
-            pulse.SystemAccess { system: "pigs", reads: ["chunks", "player"], writes: ["pigs"] },
+            pulse.SystemAccess { system: "pigs", reads: ["chunks", "player"], writes: ["pigs", "sounds"] },
             pulse.SystemAccess { system: "load", reads: ["player"], writes: ["chunks", "wanted"] },
             pulse.SystemAccess { system: "grow", reads: ["wanted"], writes: ["chunks"] },
             pulse.SystemAccess { system: "aim", reads: ["player", "chunks"], writes: ["aim"] },
-            pulse.SystemAccess { system: "act", reads: ["player"], writes: ["aim", "chunks", "held", "placed", "broken"] },
+            pulse.SystemAccess { system: "act", reads: ["player"], writes: ["aim", "chunks", "held", "placed", "broken", "sounds"] },
             pulse.SystemAccess { system: "draw", reads: ["chunks"], writes: ["chunks"] },
         ]
     }

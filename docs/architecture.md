@@ -188,6 +188,23 @@ coordinates (cut at the near plane on the CPU), half its width and its color, an
 of it, square to the line in pixels by the aspect in `Sprites.camera_right.w`. A frame names that shader
 `pulse:gizmo`; the desktop renderer and the page compile the embedded source for it instead of reading a file.
 
+## Sound
+
+Sound follows the ticks, as Bevy's `AudioPlayer` follows its entities. A game gives its clips once (`App.clips`, mono
+samples at `pulse.SAMPLE_RATE`), like its meshes, and keeps the `pulse.Sound`s a tick starts (a clip, a volume, a
+speed, and a place in the world or none) in its state; `Sim.step` takes them after every tick (`App.take_sounds`)
+into `Sim.sounds`, so a run without a speaker never piles them up. A replay starts the same sounds at the same ticks.
+
+`pulse.Mixer` is plain Blood and the same on the desktop and the page. The host gives it each tick's sounds and the
+view of the camera it last drew, and takes stereo samples as fast as the output plays them. A sound in the world is
+at full volume within `HEARD_AT` units, falls off as one over the distance beyond, and is shared between the ears by
+the side it is on, with equal power. At most `MAX_VOICES` play at once.
+
+`pulse run` plays through ALSA (`pulse.platform.Speaker`), which PulseAudio and PipeWire take too. `libasound.so.2` is
+opened at run time, as bgpu opens X11, so a program without it or without a device starts silent; so does the dev
+container, and Windows and macOS for now. The page asks `pulse_web_audio` for samples each frame and queues them about
+0.1 s ahead in WebAudio, once the person has pressed a key or clicked, as browsers require.
+
 ## Post processing
 
 A frame may finish its picture with `pulse.Post`, in the order Bevy uses: the draws go to an HDR picture

@@ -32,7 +32,7 @@ const INFO = {
   },
   blocks: {
     title: 'Blocks', tag: 'Voxels, first person',
-    summary: 'An endless world of blocks, 160 blocks out, that grows chunk by chunk as you walk, new chunks in parallel, with pigs wandering about. Every block with an open face is one instance of a single draw; the ring and the outline are gizmos.',
+    summary: 'An endless world of blocks, 160 blocks out, that grows chunk by chunk as you walk, new chunks in parallel, with pigs wandering about. Every block with an open face is one instance of a single draw; the ring and the outline are gizmos. Digging, building and the pigs make sounds, mixed in Blood and heard from where they are.',
     keys: 'Click to take the mouse (<kbd>Esc</kbd> gives it back) · mouse or arrows to look · <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk · <kbd>Space</kbd> to jump · <kbd>3</kbd> to fly or land · click to dig · right click to build · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · <kbd>P</kbd> to pause',
     walks: true,
   },
@@ -44,6 +44,10 @@ const ORBIT_PER_TICK = 0.03
 const DRAG_RADIANS_PER_PIXEL = 0.008
 // How far the view turns for a pixel of mouse movement while a first-person example holds the mouse.
 const LOOK_RADIANS_PER_PIXEL = 0.0025
+// Sound as Blood mixes it (`pulse.SAMPLE_RATE`), and how far ahead of what plays it is queued, in seconds.
+const SAMPLE_RATE = 48000
+const SOUND_AHEAD = 0.1
+const sound = { ctx: null, next: 0 }
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('canvas')
@@ -195,12 +199,46 @@ function measure(now, cpu, draws, tick) {
   g.fillRect(0, h - (1000 / 60 / GRAPH_MS) * h, w, 1)
 }
 
+// A browser plays sound only once the person has done something on the page.
+function unlockSound() {
+  if (!sound.ctx) {
+    try { sound.ctx = new AudioContext({ sampleRate: SAMPLE_RATE }) } catch { return }
+  }
+  if (sound.ctx.state === 'suspended') sound.ctx.resume()
+}
+
+// Queues what Blood mixed. Without sound, it still takes as much as played, so sounds end on time.
+function playSound(demo, elapsedMs) {
+  const ctx = sound.ctx
+  if (!ctx || ctx.state !== 'running') {
+    const frames = Math.min(Math.round(elapsedMs * SAMPLE_RATE / 1000), SAMPLE_RATE)
+    if (frames > 0) demo.audio(frames)
+    return
+  }
+  if (sound.next < ctx.currentTime) sound.next = ctx.currentTime + 0.02
+  const frames = Math.floor((ctx.currentTime + SOUND_AHEAD - sound.next) * SAMPLE_RATE)
+  if (frames <= 0) return
+  const samples = demo.audio(frames)
+  const buffer = ctx.createBuffer(2, frames, SAMPLE_RATE)
+  const [left, right] = [buffer.getChannelData(0), buffer.getChannelData(1)]
+  for (let i = 0; i < frames; i++) {
+    left[i] = samples[i * 2]
+    right[i] = samples[i * 2 + 1]
+  }
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+  source.connect(ctx.destination)
+  source.start(sound.next)
+  sound.next += frames / SAMPLE_RATE
+}
+
 function frame(now) {
   requestAnimationFrame(frame)
   const demo = state.demo
   if (!demo || state.failed) { state.last = now; return }
   try {
     const began = performance.now()
+    const elapsed = now - (state.last || now)
     // Whole ticks of 1/60 s, as many as the clock is owed, so the speed does not follow the display's rate.
     state.owed = Math.min(state.owed + now - (state.last || now), TICK_MS * MAX_TICKS_PER_FRAME)
     state.last = now
@@ -213,6 +251,7 @@ function frame(now) {
     resize()
     const picture = demo.frame(canvas.width, canvas.height)
     state.renderer.draw(picture)
+    playSound(demo, elapsed)
     measure(now, performance.now() - began, picture.draws.length, demo.tick())
   } catch (err) {
     fail(err)
@@ -221,6 +260,7 @@ function frame(now) {
 
 function wireInput() {
   window.addEventListener('keydown', (e) => {
+    unlockSound()
     if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const demo = state.demo
@@ -254,6 +294,7 @@ function wireInput() {
   // pulse run, and every press is a click.
   const looking = () => document.pointerLockElement === canvas
   canvas.addEventListener('pointerdown', (e) => {
+    unlockSound()
     if (looking()) {
       if (e.button === 0 || e.button === 2) state.click = e.button === 0 ? 1 : 2
       return

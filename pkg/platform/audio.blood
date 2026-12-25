@@ -1,0 +1,70 @@
+/// Sound out of the speakers, through ALSA, which PulseAudio and PipeWire systems take too. The library is loaded at run
+/// time, so a program starts without it, and is silent.
+namespace pulse.platform
+
+/// What playing sound needs. The functions without a name are found at run time.
+pub extern service Alsa {
+    @target(os: "linux") fn dlopen(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn pcm_open(f: u64, @ptr mut pcm: [u64], @ptr name: [u8], stream: i32, mode: i32) -> i32
+    @indirect fn pcm_set_params(f: u64, pcm: u64, format: i32, access: i32, channels: u32, rate: u32, resample: i32, latency_us: u32) -> i32
+    @indirect fn pcm_avail(f: u64, pcm: u64) -> i64
+    @indirect fn pcm_write(f: u64, pcm: u64, @ptr samples: [i16], frames: u64) -> i64
+    @indirect fn pcm_recover(f: u64, pcm: u64, err: i32, silent: i32) -> i32
+    @indirect fn pcm_close(f: u64, pcm: u64) -> i32
+}
+
+priv const FORMAT_S16_LE: i32 = 2
+priv const ACCESS_RW_INTERLEAVED: i32 = 3
+priv const NONBLOCK: i32 = 1
+/// How much sound waits in the device, in microseconds: how late a sound can come.
+priv const LATENCY_US: u32 = 50000
+
+/// An open output of two channels. Close it with [[Speaker.close]].
+pub linear struct Speaker { priv pcm: u64, priv avail_fn: u64, priv write_fn: u64, priv recover_fn: u64, priv close_fn: u64 }
+
+/// The system's output, at `rate` samples a second, or `.None` without ALSA or a device.
+// shortcut: only Linux plays sound; Windows (waveOut) and macOS (AudioQueue, which calls back) are silent until a game
+// there needs it.
+pub fn Speaker.open(rate: u32, device: str = "default") -> Option<Speaker> needs { Alsa } {
+    if std.os.target() is std.os.Os.Linux {
+        let library = Alsa.dlopen(c"libasound.so.2", 2)
+        if library == 0 { return .None }
+        let name = std.bytes.of_str(device)
+        name.push(0)
+        let pcm: [u64; 1] = [0]
+        if Alsa.pcm_open(Alsa.dlsym(library, c"snd_pcm_open"), mut pcm, name, 0, NONBLOCK) < 0 { return .None }
+        let s = Speaker {
+            pcm: pcm[0], avail_fn: Alsa.dlsym(library, c"snd_pcm_avail_update"), write_fn: Alsa.dlsym(library, c"snd_pcm_writei"),
+            recover_fn: Alsa.dlsym(library, c"snd_pcm_recover"), close_fn: Alsa.dlsym(library, c"snd_pcm_close"),
+        }
+        if Alsa.pcm_set_params(Alsa.dlsym(library, c"snd_pcm_set_params"), s.pcm, FORMAT_S16_LE, ACCESS_RW_INTERLEAVED, 2, rate, 1, LATENCY_US) < 0 {
+            s.close()
+            return .None
+        }
+        return .Some(s)
+    }
+    .None
+}
+
+/// How many frames, a sample for each channel, it takes now without waiting. After a gap it starts again.
+pub fn Speaker.room(s: Speaker) -> u64 needs { Alsa } {
+    let n = Alsa.pcm_avail(s.avail_fn, s.pcm)
+    if n >= 0 { return n.to_u64() }
+    if Alsa.pcm_recover(s.recover_fn, s.pcm, n.to_i32(), 1) < 0 { return 0 }
+    let again = Alsa.pcm_avail(s.avail_fn, s.pcm)
+    if again > 0 { again.to_u64() } else { 0 }
+}
+
+/// Plays samples of both channels, left then right for each, from -1 to 1. What does not fit is lost.
+pub fn Speaker.play(s: Speaker, samples: [f32]) needs { Alsa } {
+    if samples.len() < 2 { return }
+    let pcm: Vec<i16> = [(std.f32.clamp(x, -1.0, 1.0) * 32767.0).to_i32().to_i16() for x in samples]
+    let wrote = Alsa.pcm_write(s.write_fn, s.pcm, pcm, samples.len() / 2)
+    if wrote < 0 { let _ = Alsa.pcm_recover(s.recover_fn, s.pcm, wrote.to_i32(), 1) }
+}
+
+pub fn Speaker.close(move s: Speaker) needs { Alsa } {
+    let Speaker { pcm, close_fn, .. } = move s
+    let _ = Alsa.pcm_close(close_fn, pcm)
+}

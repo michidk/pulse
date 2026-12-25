@@ -1,4 +1,4 @@
-/// `pulse.platform`: the optional window and its input, on X11 or Wayland.
+/// `pulse.platform`: the optional window and its input, on X11 or Wayland, and sound through ALSA.
 Package {
     name: "pulse.platform"
     version: "0.1.0"
@@ -8,5 +8,5 @@ Package {
         Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env, .Fs]
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "@indirect"] }
 }

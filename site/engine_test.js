@@ -53,3 +53,16 @@ test('the crates fall and are knocked over through the Rapier module, the same w
 test('a file that is not GLB is refused with the reader\'s message', () => {
   expect(() => new Demo(engine, DEMOS.indexOf('scene'), new TextEncoder().encode('not a model'))).toThrow(/not a GLB file/)
 })
+
+test('digging in blocks makes a sound that the page takes as samples, and then silence', () => {
+  const demo = new Demo(engine, DEMOS.indexOf('blocks'))
+  const loudest = (s) => s.reduce((m, x) => Math.max(m, Math.abs(x)), 0)
+  demo.frame(800, 600)
+  expect(loudest(demo.audio(4800))).toBe(0)
+  demo.step({ click: 1 })
+  const sound = demo.audio(9600)
+  expect(sound.length).toBe(19200)
+  expect(loudest(sound)).toBeGreaterThan(0.05)
+  expect(loudest(demo.audio(4800))).toBe(0)
+  demo.close()
+})

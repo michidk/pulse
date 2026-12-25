@@ -1,0 +1,92 @@
+namespace pulse
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "a sound in no place is mixed into both ears at its volume, and stops at the end of its clip" {
+    let m = Mixer.new([Clip { samples: [0.5, 0.5, 0.5, 0.5] }])
+    m.play(Sound { clip: 0, volume: 0.5 })
+    m.play(Sound { clip: 0 })
+    let out = m.mix(3)
+    assert out.len() == 6 && near(out[0], 0.75) && near(out[1], 0.75) && m.playing() == 2
+    let rest = m.mix(3)
+    assert near(rest[0], 0.75) && rest[2] == 0.0 && rest[5] == 0.0 && m.playing() == 0
+}
+
+test "loud sounds are clipped, and a clip that is not there is not played" {
+    let m = Mixer.new([Clip { samples: [0.9, 0.9] }])
+    m.play(Sound { clip: 0 })
+    m.play(Sound { clip: 0 })
+    m.play(Sound { clip: 7 })
+    assert m.playing() == 2 && m.mix(1)[0] == 1.0
+}
+
+test "a sound to the right is louder in the right ear, and quieter far away" {
+    let m = Mixer.new([Clip { samples: [1.0] }])
+    // The camera at the origin looks along -Z, so +X is to its right.
+    m.listener = math.Mat4.look_at_rh(math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, -1.0), math.Vec3.Y)
+    let (l, r) = m.gains(Sound { clip: 0, at: .Some(math.Vec3.new(2.0, 0.0, 0.0)) })
+    assert near(l, 0.0) && near(r, 1.0)
+    let (fl, fr) = m.gains(Sound { clip: 0, at: .Some(math.Vec3.new(0.0, 0.0, -2.0 * HEARD_AT)) })
+    assert near(fl, fr) && near(fl * fl + fr * fr, 0.25)
+    let (ol, orr) = m.gains(Sound { clip: 0, at: .Some(math.Vec3.new(-1.0, 0.0, 0.0)) })
+    assert ol > 0.99 && orr < 0.01
+}
+
+test "a faster sound is higher and shorter, read between samples" {
+    let m = Mixer.new([Clip { samples: [0.0, 1.0, 0.0, -1.0] }])
+    m.play(Sound { clip: 0, speed: 0.5 })
+    let slow = m.mix(3)
+    assert near(slow[0], 0.0) && near(slow[2], 0.5) && near(slow[4], 1.0)
+    let f = Mixer.new([Clip { samples: [0.0, 1.0, 0.0, -1.0] }])
+    f.play(Sound { clip: 0, speed: 2.0 })
+    let fast = f.mix(4)
+    assert near(fast[2], 0.0) && fast[4] == 0.0 && f.playing() == 0
+}
+
+test "no more than so many sounds play at once" {
+    let m = Mixer.new([Clip { samples: [0.0, 0.0] }])
+    for _ in 0..MAX_VOICES + 5 { m.play(Sound { clip: 0 }) }
+    assert m.playing() == MAX_VOICES
+}
+
+/// Plays a sound at every third tick.
+@derive(Copy) priv struct Beeper { ticks: u64, queued: u64 }
+
+impl App for Beeper {
+    fn asset() -> str { "" }
+    fn new(_scene: Scene) -> Beeper { Beeper { ticks: 0, queued: 0 } }
+    fn meshes(_a: Beeper) -> Vec<Mesh> { [] }
+    fn textures(_a: Beeper) -> Vec<Texture> { [] }
+    fn bodies(_a: Beeper) -> Vec<Body> { [] }
+    fn systems() -> Vec<str> { ["beep"] }
+    fn update(mut a: Beeper, _system: str, _step: Step) {
+        a.ticks += 1
+        if a.ticks % 3 == 0 { a.queued += 1 }
+    }
+    fn frame(_a: Beeper, _aspect: f32) -> Frame { Frame {} }
+    fn clips(_a: Beeper) -> Vec<Clip> { [Clip { samples: [1.0] }] }
+    fn take_sounds(mut a: Beeper) -> Vec<Sound> {
+        let out: Vec<Sound> = [Sound { clip: 0 } for _ in 0..a.queued]
+        a.queued = 0
+        out
+    }
+}
+
+test "after each tick, the sim holds the sounds that started at it, timed or not" {
+    provide { std.tasks.PoolTasks } {
+        let s: Sim<Beeper> = Sim.new()
+        s.step()
+        s.step()
+        assert s.sounds.is_empty()
+        s.step()
+        assert s.sounds.len() == 1
+        s.timed = true
+        s.step()
+        assert s.sounds.is_empty() && s.app.queued == 0
+        s.step()
+        s.step()
+        assert s.sounds.len() == 1
+        s.reset()
+        assert s.sounds.is_empty()
+    }
+}

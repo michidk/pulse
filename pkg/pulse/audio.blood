@@ -1,0 +1,108 @@
+/// Sound: the clips a game makes once, the sounds that start at a tick, and the mixer that turns them into samples.
+/// The host keeps a [[Mixer]] for the game and takes samples from it as fast as the output plays them.
+namespace pulse
+
+/// Samples a second, of clips and of what [[Mixer.mix]] gives.
+pub const SAMPLE_RATE: u32 = 48000
+
+/// At most this many sounds play at once; past it, a new one is not played.
+pub const MAX_VOICES: u64 = 32
+
+/// How far away, in world units, a sound placed in the world is heard at its full volume. Twice as far, it is at half.
+pub const HEARD_AT: f32 = 4.0
+
+/// A sound as samples from -1 to 1, one channel, at [[SAMPLE_RATE]].
+pub struct Clip { pub samples: Vec<f32> = [] }
+
+/// A clip that starts at the tick that made it.
+@derive(Copy) pub struct Sound {
+    /// Its place in [[App.clips]].
+    pub clip: u64
+    pub volume: f32 = 1.0
+    /// How fast it plays: 2 is an octave higher and half as long.
+    pub speed: f32 = 1.0
+    /// Where it is in the world, which makes it quieter far away and puts it on its side; `.None` for one heard the
+    /// same in both ears, as a sound of the interface.
+    pub at: Option<math.Vec3> = .None
+}
+
+@derive(Copy) priv struct Voice {
+    clip: u64
+    /// Where it is in the clip, in samples.
+    at: f32
+    speed: f32
+    left: f32
+    right: f32
+}
+
+/// Mixes the sounds that play into two channels.
+pub struct Mixer {
+    pub clips: Vec<Clip>
+    /// Takes the world to the ears: the view of the camera last drawn.
+    pub listener: math.Mat4 = math.Mat4.IDENTITY
+    /// Of everything.
+    pub volume: f32 = 1.0
+    priv voices: Vec<Voice>
+}
+
+pub fn Mixer.new(move clips: Vec<Clip>) -> Mixer { Mixer { clips, voices: [] } }
+
+/// How many sounds are playing.
+pub fn Mixer.playing(m: Mixer) -> u64 { m.voices.len() }
+
+/// Starts a sound, placed from where [[Mixer.listener]] is now. A clip that is not there is not played.
+// shortcut: a sound keeps the side and the distance it started with, which suits short ones; follow the listener when
+// games play long sounds that move.
+pub fn Mixer.play(mut m: Mixer, s: Sound) {
+    if s.clip >= m.clips.len() || s.speed <= 0.0 || s.volume <= 0.0 || m.voices.len() >= MAX_VOICES { return }
+    let (left, right) = m.gains(s)
+    m.voices.push(Voice { clip: s.clip, at: 0.0, speed: s.speed, left, right })
+}
+
+/// How loud a sound is in the left ear and in the right: its volume, less with distance past [[HEARD_AT]], shared
+/// between the ears by the side it is on, with the same power wherever it is.
+pub fn Mixer.gains(m: Mixer, s: Sound) -> (f32, f32) {
+    let .Some(p) = s.at else { return (s.volume, s.volume) }
+    let ear = m.listener.transform_point3(p)
+    let far = ear.length()
+    if far <= HEARD_AT {
+        let side = if far > 0.0 { ear.x / far } else { 0.0 }
+        return pan(s.volume, side)
+    }
+    pan(s.volume * HEARD_AT / far, ear.x / far)
+}
+
+/// `side` from -1, all to the left, to 1.
+priv fn pan(loud: f32, side: f32) -> (f32, f32) {
+    let angle = (std.f32.clamp(side, -1.0, 1.0) + 1.0) * std.f32.PI * 0.25
+    (loud * std.f32.cos(angle), loud * std.f32.sin(angle))
+}
+
+/// The next `frames` samples of both channels, left then right for each, from -1 to 1. A sound that has ended stops.
+pub fn Mixer.mix(mut m: Mixer, frames: u64) -> Vec<f32> {
+    let out = Vec.filled(frames * 2, 0.0f32)
+    let kept: Vec<Voice> = []
+    for v in std.mem.take(mut m.voices) {
+        let samples = m.clips[v.clip].samples
+        let n = samples.len()
+        let at = v.at
+        for i in 0..frames {
+            let k = at.to_u64()
+            if k >= n { break }
+            // Between two samples, the line between them.
+            let next = if k + 1 < n { samples[k + 1] } else { 0.0 }
+            let x = (samples[k] + (next - samples[k]) * (at - k.to_f32())) * m.volume
+            out[i * 2] += x * v.left
+            out[i * 2 + 1] += x * v.right
+            at += v.speed
+        }
+        if at.to_u64() < n {
+            let w = v
+            w.at = at
+            kept.push(w)
+        }
+    }
+    m.voices = kept
+    for x in mut out { x = std.f32.clamp(x, -1.0, 1.0) }
+    out
+}

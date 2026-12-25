@@ -143,3 +143,33 @@ test "3 flies through a wall and up with Space, and 3 again lands on the ground"
         assert s.app.player.grounded && !s.app.blocked(s.app.player.at)
     }
 }
+
+priv fn heard(s: pulse.Sim<World>, clip: u64, at: math.Vec3) -> bool {
+    for x in s.sounds { if x.clip == clip && x.at is .Some(p) && p.sub(at).length() < 0.01 { return true } }
+    false
+}
+
+test "digging and building sound where they happen, the pigs grunt now and then, and every clip is in range" {
+    provide { std.tasks.PoolTasks } {
+        let s = sim()
+        let .Some(aim) = s.app.aim else { assert false; return }
+        s.step(pulse.Input { click: .Some(1) })
+        assert heard(s, DIG_SOUND, middle_of(aim.block))
+        let .Some(next) = s.app.aim else { assert false; return }
+        s.step(pulse.Input { click: .Some(2) })
+        assert heard(s, PLACE_SOUND, middle_of(next.before))
+        let oinks: u64 = 0
+        for _ in 0..300 {
+            s.step()
+            for x in s.sounds { if x.clip == OINK_SOUND { oinks += 1 } }
+        }
+        assert oinks > 0 && oinks < 300 && s.app.sounds.is_empty()
+        let all = s.app.clips()
+        assert all.len() == 3
+        for c in all {
+            let loudest: f32 = 0.0
+            for x in c.samples { loudest = std.f32.max(loudest, std.f32.abs(x)) }
+            assert c.samples.len() > 1000 && loudest > 0.2 && loudest <= 1.0
+        }
+    }
+}

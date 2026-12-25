@@ -1,8 +1,8 @@
 /// `pulse.platform`: the optional window and its input. Everything that is tested also runs without one.
 namespace pulse.platform
 
-/// What opening a window needs. The native host at the root of a program provides it beside `pulse.gpu.Driver`.
-pub bundle System = { bgpu_window.System }
+/// What opening a window and playing sound need. The native host at the root of a program provides it beside `pulse.gpu.Driver`.
+pub bundle System = { bgpu_window.System, Alsa }
 
 /// There is no window: no display, or the system refused.
 @derive(Eq) pub struct Error { pub message: str }

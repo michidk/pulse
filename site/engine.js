@@ -105,6 +105,11 @@ export class Demo {
   /// What to draw on a picture of `width` by `height` pixels.
   frame(width, height) { return parseFrame(this.read(this.e.pulse_web_frame(this.handle, width, height) >>> 0)) }
   tick() { return Number(this.e.pulse_web_tick(this.handle)) }
+  /// The next `frames` of sound, two channels at 48 kHz, left then right for each frame.
+  audio(frames) {
+    const b = this.read(this.e.pulse_web_audio(this.handle, frames) >>> 0)
+    return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4)
+  }
   reset() { this.e.pulse_web_reset(this.handle) }
 
   /// One tick. `input`: `orbit` and `light` as [x, y] radians, `choice` 1 to 9, `pointer` as [x, y] from 0 to 1,
