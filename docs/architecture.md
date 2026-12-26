@@ -166,6 +166,16 @@ linear light; the target encodes the result again. Every texture repeats and is 
 mipmaps. Normals go to the world by the inverse transpose, so uneven scale keeps them square to the surface.
 `pulse verify` computes the same sum on the CPU for four points of a textured sign and compares it to the pixels.
 
+A material whose shader is `pulse:pbr` is drawn by the engine's lit shader (`pulse.PBR_SHADER`), as Bevy's standard
+material is: `metallic` and `roughness` on the material, highlights after Cook and Torrance (GGX, the
+height-correlated Smith term, Schlick's Fresnel), up to four `Frame.point_lights` that fade out at their `range`, and
+light from everywhere that is the ambient color from above and lit ground from below, reflected by Karis's fit. A
+white surface facing a light of color 1 gives back 1, as in the simple shaders. When `Light.shadow` is set, the
+renderer first draws a 2048 x 2048 shadow map of the opaque meshes seen from the far light, over the box it names
+(`pulse.SHADOW_SHADER`, depth packed into two channels of the same RGBA16F canvas post processing draws on), and the lit shader reads it with 3 x 3 samples for soft edges. Point lights cast no shadows and the lit
+shader takes no texture yet. `examples/lighting` shows it all; its checks measure the pillar's shadow, the highlight
+of smooth gold and the color of each lamp, each beside a picture without it.
+
 ## Instances and blending
 
 A draw may carry `pulse.Instances`: 32 bytes for each square (middle, size, color). The renderer copies them into one

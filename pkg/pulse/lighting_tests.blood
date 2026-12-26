@@ -1,0 +1,40 @@
+namespace pulse
+
+priv fn f32_at(b: [u8], o: u64) -> f32 { std.f32.from_bits(b[o].to_u32() | (b[o + 1].to_u32() << 8) | (b[o + 2].to_u32() << 16) | (b[o + 3].to_u32() << 24)) }
+
+priv fn close(a: math.Vec3, b: math.Vec3) -> bool { a.distance(b) < 0.0001 }
+
+test "the shadow map covers the box around its middle, nearest the light at depth 0" {
+    let l = Light { direction: math.Vec3.new(0.0, -1.0, 0.0), shadow: .Some(Shadow { center: math.Vec3.new(1.0, 0.0, 0.0), reach: 4.0 }) }
+    let m = l.shadow_from_world()
+    let middle = m.mul_vec4(math.Vec4.new(1.0, 0.0, 0.0, 1.0))
+    assert close(math.Vec3.new(middle.x, middle.y, middle.z), math.Vec3.new(0.0, 0.0, 0.5))
+    // Straight up is toward the light: nearer, the top of the box at 0 and the bottom at 1.
+    assert std.f32.abs(m.mul_vec4(math.Vec4.new(1.0, 4.0, 0.0, 1.0)).z) < 0.0001
+    assert std.f32.abs(m.mul_vec4(math.Vec4.new(1.0, -4.0, 0.0, 1.0)).z - 1.0) < 0.0001
+    // The edge of the box is the edge of the map.
+    let side = m.mul_vec4(math.Vec4.new(5.0, 0.0, 0.0, 1.0))
+    assert std.f32.abs(std.f32.abs(side.x) + std.f32.abs(side.y) - 1.0) < 0.0001
+    assert Light {}.shadow_from_world() == math.Mat4.IDENTITY
+}
+
+test "only lit frames with shadows have casters, and only opaque meshes cast" {
+    let lit = Material { shader: PBR_SHADER_PATH }
+    let mesh = Draw { material: lit.clone(), mesh: .Some(MeshId { index: 0 }) }
+    let sky = Draw { material: Material { shader: "sky.wgsl", depth: false }, mesh: .Some(MeshId { index: 1 }) }
+    let shadowed = Light { shadow: .Some(Shadow {}) }
+    assert Frame { light: shadowed, draws: [mesh.clone(), sky.clone(), mesh.clone()] }.shadow_casters() == [0u64, 2]
+    assert Frame { draws: [mesh.clone()] }.shadow_casters().is_empty() && Frame { draws: [mesh.clone()] }.lit()
+    assert Frame { light: shadowed, draws: [sky.clone()] }.shadow_casters().is_empty()
+}
+
+test "the uniform carries the camera, the material, the shadow matrix and the first four point lights" {
+    let camera = Camera.perspective(math.Vec3.new(1.0, 2.0, 3.0), math.Vec3.ZERO, 1.0, 1.0)
+    assert close(camera.position(), math.Vec3.new(1.0, 2.0, 3.0))
+    let lights: Vec<PointLight> = [PointLight { position: math.Vec3.new(i.to_f32(), 0.0, 0.0), range: 5.0 } for i in 0..6]
+    let d = Draw { material: Material { shader: PBR_SHADER_PATH, metallic: 1.0, roughness: 0.25 } }
+    let b = object_bytes(math.Mat4.IDENTITY, d, Frame { camera, point_lights: lights })
+    assert b.len() == OBJECT_SIZE && std.f32.abs(f32_at(b, 256) - 1.0) < 0.0001 && std.f32.abs(f32_at(b, 260) - 2.0) < 0.0001 && f32_at(b, 272) == 1.0 && f32_at(b, 276) == 0.25
+    // The fourth light is at x = 3 with range 5; there is no fifth.
+    assert f32_at(b, 352 + 96) == 3.0 && f32_at(b, 352 + 108) == 5.0 && b.len() == 352 + 128
+}

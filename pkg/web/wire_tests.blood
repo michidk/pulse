@@ -9,8 +9,9 @@ test "a frame starts with its magic, its draw count and its clear color, and pad
     // The path takes 4 + 8 bytes, then the flags.
     assert u32_at(b, 24) == 6 && u32_at(b, 36) == CULL_BACK | (2 << BLEND_SHIFT)
     assert u32_at(b, 40) == NONE && u32_at(b, 44) == NONE && u32_at(b, 48) == 3 && u32_at(b, 52) == 0
-    // No uniform and no instances: two empty runs; then no bloom pictures and no steps of post processing.
-    assert u32_at(b, 56) == 0 && u32_at(b, 60) == 0 && u32_at(b, 64) == 0 && u32_at(b, 68) == 0 && b.len() == 72
+    // No uniform and no instances: two empty runs; then no bloom pictures, no steps of post processing, no shadow map
+    // and no casters.
+    assert u32_at(b, 56) == 0 && u32_at(b, 60) == 0 && u32_at(b, 64) == 0 && u32_at(b, 68) == 0 && u32_at(b, 72) == 0 && u32_at(b, 76) == 0 && b.len() == 80
 }
 
 test "a mesh draw carries the uniform the desktop renderer writes" {
@@ -18,7 +19,7 @@ test "a mesh draw carries the uniform the desktop renderer writes" {
     let frame = pulse.Frame { draws: [d.clone()] }
     let b = frame_bytes(frame, 4, 4)
     assert u32_at(b, 40) == 1 && u32_at(b, 44) == 2 && u32_at(b, 56) == pulse.OBJECT_SIZE.to_u32()
-    assert b[60..60 + pulse.OBJECT_SIZE] == pulse.object_bytes(frame.camera.clip_from_world(), d, frame.light)
+    assert b[60..60 + pulse.OBJECT_SIZE] == pulse.object_bytes(frame.camera.clip_from_world(), d, frame)
 }
 
 test "assets hold each mesh's vertices and indices, and each texture's pixels" {
@@ -34,7 +35,7 @@ test "assets hold each mesh's vertices and indices, and each texture's pixels" {
 test "a batch of no instances is left out" {
     let none = pulse.Draw { material: pulse.Material { shader: "p.wgsl" }, vertices: 6, instances: .Some(pulse.Instances.sized(0)) }
     let b = frame_bytes(pulse.Frame { draws: [none] }, 4, 4)
-    assert u32_at(b, 4) == 0 && b.len() == 32
+    assert u32_at(b, 4) == 0 && b.len() == 40
 }
 
 test "a frame with post processing carries its bloom pictures and steps after the draws" {
@@ -47,11 +48,30 @@ test "a frame with post processing carries its bloom pictures and steps after th
     // The first step goes down from the HDR picture to the first bloom picture.
     assert u32_at(b, 48) == 0 && u32_at(b, 52) == pulse.POST_HDR && u32_at(b, 60) == 1 && u32_at(b, 64) == pulse.POST_SIZE.to_u32()
     assert b[68..68 + pulse.POST_SIZE] == plan.steps[0].uniform
-    let last = b.len() - 4 - 4 * 4 - pulse.POST_SIZE
+    // The finish is the last step; the shadow map's size and count of casters follow it.
+    let last = b.len() - 8 - 4 - 4 * 4 - pulse.POST_SIZE
     assert u32_at(b, last) == 2 && u32_at(b, last + 4) == pulse.POST_HDR && u32_at(b, last + 8) == 1 && u32_at(b, last + 12) == pulse.POST_TARGET
 }
 
 test "sound goes to the page as its samples, four bytes each" {
     let b = audio_bytes([0.5, -1.0])
     assert b.len() == 8 && std.f32.from_bits(u32_at(b, 0)) == 0.5 && std.f32.from_bits(u32_at(b, 4)) == -1.0
+}
+
+test "a lit frame with shadows carries the shadow map's size and each caster seen from the light" {
+    let lit = pulse.Material { shader: pulse.PBR_SHADER_PATH }
+    let sun = pulse.Light { direction: math.Vec3.new(0.0, -1.0, 0.0), shadow: .Some(pulse.Shadow { reach: 4.0 }) }
+    let ground = pulse.Draw { material: lit.clone(), mesh: .Some(pulse.MeshId { index: 0 }) }
+    let glass = pulse.Draw { material: pulse.Material { shader: "s.wgsl", blend: .Alpha }, mesh: .Some(pulse.MeshId { index: 1 }) }
+    let frame = pulse.Frame { light: sun, draws: [ground.clone(), glass.clone()] }
+    assert frame.lit() && frame.shadow_casters() == [0u64]
+    let b = frame_bytes(frame, 4, 4)
+    // The shadow map comes last: its size, one caster, its mesh and flags, and a uniform seen from above.
+    let tail = b.len() - 4 - pulse.OBJECT_SIZE - 16
+    assert u32_at(b, tail) == pulse.SHADOW_SIZE && u32_at(b, tail + 4) == 1 && u32_at(b, tail + 8) == 0 && u32_at(b, tail + 16) == pulse.OBJECT_SIZE.to_u32()
+    assert b[tail + 20..b.len()] == pulse.object_bytes(sun.shadow_from_world(), ground, frame)
+    // Without shadows a lit frame still gets a map, with nothing on it; an unlit one gets none.
+    let unshadowed = pulse.Frame { draws: [ground.clone()] }
+    let ub = frame_bytes(unshadowed, 4, 4)
+    assert u32_at(ub, ub.len() - 8) == pulse.SHADOW_SIZE && u32_at(ub, ub.len() - 4) == 0
 }

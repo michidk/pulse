@@ -52,6 +52,9 @@ export class Renderer {
     this.fetchText = fetchText
     this.prelude = engine.prelude
     this.gizmoShader = engine.gizmoShader
+    this.pbrShader = engine.pbrShader
+    this.shadowShader = engine.shadowShader
+    this.shadow = null
     this.postShader = engine.postShader
     this.postModule = null
     this.post = null
@@ -96,11 +99,18 @@ export class Renderer {
   async prepare(frame) {
     for (const d of frame.draws) {
       if (this.shaders.has(d.shader)) continue
-      const code = (d.shader === 'pulse:gizmo' ? this.gizmoShader : await this.fetchText(d.shader)) + this.prelude
+      const own = { 'pulse:gizmo': this.gizmoShader, 'pulse:pbr': this.pbrShader }[d.shader]
+      const code = (own ?? await this.fetchText(d.shader)) + this.prelude
       const module = this.device.createShaderModule({ label: d.shader, code })
       const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
       if (errors.length) throw Error(errors.map((m) => `${d.shader}:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
       this.shaders.set(d.shader, module)
+    }
+    if (frame.shadow.size && !this.shaders.has('pulse:shadow')) {
+      const module = this.device.createShaderModule({ label: 'pulse:shadow', code: this.shadowShader + this.prelude })
+      const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
+      if (errors.length) throw Error(errors.map((m) => `shadow map:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
+      this.shaders.set('pulse:shadow', module)
     }
     if (frame.post.steps.length && !this.postModule) {
       const module = this.device.createShaderModule({ label: 'pulse post processing', code: this.postShader })
@@ -143,6 +153,8 @@ export class Renderer {
         const entries = [{ binding: 0, resource: { buffer: s.uniform } }]
         if (d.texture !== NONE) {
           entries.push({ binding: 1, resource: this.textures[d.texture].view }, { binding: 2, resource: this.sampler })
+        } else if (d.shader === 'pulse:pbr') {
+          entries.push({ binding: 1, resource: this.shadow.view })
         }
         s.group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
       }
@@ -200,10 +212,47 @@ export class Renderer {
     return this.post
   }
 
+  /// As pkg/render does it: the shadow map, cleared to depth 1, with each caster seen from the far light. Made once.
+  drawShadow(encoder, shadow) {
+    if (!this.shadow) {
+      const texture = (format, usage) => this.device.createTexture({ size: [shadow.size, shadow.size], format, usage })
+      const map = texture(HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)
+      this.shadow = { map, view: map.createView(), depth: texture('depth32float', GPUTextureUsage.RENDER_ATTACHMENT), slots: [] }
+      const module = this.shaders.get('pulse:shadow')
+      this.shadow.pipeline = this.device.createRenderPipeline({
+        label: 'pulse shadows', layout: 'auto',
+        vertex: { module, entryPoint: 'vs_main', buffers: [VERTEX] },
+        fragment: { module, entryPoint: 'fs_main', targets: [{ format: HDR }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      })
+    }
+    const s = this.shadow
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: s.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 1, g: 0, b: 0, a: 1 } }],
+      depthStencilAttachment: { view: s.depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
+    })
+    pass.setPipeline(s.pipeline)
+    shadow.casters.forEach((c, i) => {
+      if (!s.slots[i]) {
+        const uniform = this.device.createBuffer({ size: c.uniform.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+        s.slots[i] = { uniform, group: this.device.createBindGroup({ layout: s.pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] }) }
+      }
+      this.device.queue.writeBuffer(s.slots[i].uniform, 0, c.uniform)
+      const m = this.meshes[c.mesh]
+      pass.setBindGroup(0, s.slots[i].group)
+      pass.setVertexBuffer(0, m.vertices)
+      pass.setIndexBuffer(m.indices, 'uint32')
+      pass.drawIndexed(m.count)
+    })
+    pass.end()
+  }
+
   draw(frame) {
     const { width, height } = this.canvas
     const target = this.context.getCurrentTexture().createView({ format: this.format })
     const encoder = this.device.createCommandEncoder()
+    if (frame.shadow.size) this.drawShadow(encoder, frame.shadow)
     const [r, g, b, a] = frame.clear
     const clearValue = { r, g, b, a }
     if (!frame.post.steps.length) {

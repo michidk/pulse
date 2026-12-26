@@ -22,11 +22,11 @@ priv fn layout(m: bnaga.Module, name: str) -> (u32, Vec<u32>) {
 
 test "the prelude's structs lie where object_bytes, sprite_bytes and post_plan write" {
     let .Ok(m) = compiled("prelude", "") else { return assert false }
-    // Three matrices, then four vectors; one matrix, then two vectors.
-    assert layout(m, "Object") == (pulse.OBJECT_SIZE.to_u32(), [0, 64, 128, 192, 208, 224, 240])
+    // Three matrices, six vectors, a matrix and the point lights; one matrix, then two vectors.
+    assert layout(m, "Object") == (pulse.OBJECT_SIZE.to_u32(), [0, 64, 128, 192, 208, 224, 240, 256, 272, 288, 352])
     assert layout(m, "Sprites") == (pulse.SPRITES_SIZE.to_u32(), [0, 64, 80])
     let d = pulse.Draw { material: pulse.Material { shader: "s.wgsl" } }
-    assert pulse.object_bytes(math.Mat4.IDENTITY, d, pulse.Light {}).len() == pulse.OBJECT_SIZE
+    assert pulse.object_bytes(math.Mat4.IDENTITY, d, pulse.Frame { point_lights: [pulse.PointLight { position: math.Vec3.ONE }] }).len() == pulse.OBJECT_SIZE
     assert pulse.sprite_bytes(pulse.Camera {}).len() == pulse.SPRITES_SIZE
     // The texel, then six numbers of four bytes.
     assert layout(m, "PostPass") == (pulse.POST_SIZE.to_u32(), [0, 8, 12, 16, 20, 24, 28])
@@ -39,6 +39,16 @@ test "the shader of post processing compiles, with a fragment function for each 
     let .Ok(m) = got else { return assert false }
     let names: Vec<str> = [e.name.clone() for e in m.entry_points]
     for want in ["vs_main", pulse.PostEntry.Down.function(), pulse.PostEntry.Up.function(), pulse.PostEntry.Finish.function()] { assert names.contains(want) }
+}
+
+test "the lit shader and the shader of the shadow map compile, with both stages" {
+    for (path, wgsl) in [(pulse.PBR_SHADER_PATH, pulse.PBR_SHADER), ("pulse:shadow", pulse.SHADOW_SHADER)] {
+        let got = compiled(path, wgsl)
+        if got is .Err(why) { return assert why == "" }
+        let .Ok(m) = got else { return assert false }
+        let names: Vec<str> = [e.name.clone() for e in m.entry_points]
+        assert names.contains("vs_main") && names.contains("fs_main")
+    }
 }
 
 test "the shader of gizmos compiles, with both stages" {

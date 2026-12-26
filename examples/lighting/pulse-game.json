@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "lighting",
+  "purpose": "Balls of plastic and of gold, from smooth to rough, lit physically: a low sun with soft shadows, three colored lamps that circle them, and the sky, in HDR with bloom.",
+  "command": [
+    "../../build/examples/lighting"
+  ],
+  "root": "../..",
+  "actions": [
+    "camera.orbit",
+    "camera.zoom",
+    "light.turn"
+  ],
+  "events": []
+}

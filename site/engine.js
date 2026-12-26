@@ -6,7 +6,7 @@
 
 const decoder = new TextDecoder()
 
-export const DEMOS = ['triangle', 'cube', 'scene', 'particles', 'crates', 'blocks']
+export const DEMOS = ['triangle', 'cube', 'scene', 'particles', 'crates', 'blocks', 'lighting']
 /// The GLB file an example reads, if it reads one.
 export const ASSETS = { scene: 'assets/demo.glb' }
 
@@ -56,10 +56,11 @@ export async function loadEngine(fetchBytes) {
     } finally { pulse.blood_free(ptr, n) }
   }
   // What goes after the text of every shader file, as on the desktop (`pulse.shader_source`), the shader of post
-  // processing (`pulse.POST_SHADER`) and the one of gizmos (`pulse.GIZMO_SHADER`, which a frame names `pulse:gizmo`).
+  // processing (`pulse.POST_SHADER`), the one of gizmos (`pulse.GIZMO_SHADER`, which a frame names `pulse:gizmo`),
+  // the lit shader (`pulse.PBR_SHADER`, named `pulse:pbr`) and the one of the shadow map (`pulse.SHADOW_SHADER`).
   return {
     pulse, physics, prelude: text(pulse.pulse_web_prelude), postShader: text(pulse.pulse_web_post_shader),
-    gizmoShader: text(pulse.pulse_web_gizmo_shader),
+    gizmoShader: text(pulse.pulse_web_gizmo_shader), pbrShader: text(pulse.pulse_web_pbr_shader), shadowShader: text(pulse.pulse_web_shadow_shader),
   }
 }
 
@@ -174,5 +175,9 @@ export function parseFrame(bytes) {
   for (let n = r.u32(); n > 0; n--) levels.push([r.u32(), r.u32()])
   const steps = []
   for (let n = r.u32(); n > 0; n--) steps.push({ entry: POST_ENTRY[r.u32()], source: r.u32(), second: r.u32(), dest: r.u32(), uniform: r.run() })
-  return { clear, draws, post: { levels, steps } }
+  // The far light's shadow map: its size (0 when no draw is lit) and the meshes that cast, seen from the light.
+  const size = r.u32()
+  const casters = []
+  for (let n = r.u32(); n > 0; n--) casters.push({ mesh: r.u32(), flags: r.u32(), uniform: r.run() })
+  return { clear, draws, post: { levels, steps }, shadow: { size, casters } }
 }

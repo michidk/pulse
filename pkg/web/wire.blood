@@ -57,7 +57,9 @@ pub fn flags_of(m: pulse.Material) -> u32 {
 /// instances, nothing for neither. Last, the post processing of a picture of `width` by `height` pixels, as
 /// [[pulse.post_plan]] makes it: the count of bloom pictures and each one's width and height, then the count of
 /// steps and for each its function (0 down, 1 up, 2 finish), source, second source, destination and uniform. No
-/// steps means the draws go straight to the target.
+/// steps means the draws go straight to the target. Then the shadow map: its size, 0 when no draw is lit
+/// ([[pulse.Frame.lit]]), and the count of casters and for each its mesh, flags and uniform, which is
+/// [[pulse.object_bytes]] seen from the far light.
 pub fn frame_bytes(frame: pulse.Frame, width: u32, height: u32) -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_u32_le(FRAME_MAGIC)
@@ -83,7 +85,7 @@ pub fn frame_bytes(frame: pulse.Frame, width: u32, height: u32) -> Vec<u8> {
             run(mut out, batch.bytes)
         } else {
             out.push_u32_le(0)
-            let uniform: Vec<u8> = if d.mesh.is_some() { pulse.object_bytes(clip_from_world, d, frame.light) } else { [] }
+            let uniform: Vec<u8> = if d.mesh.is_some() { pulse.object_bytes(clip_from_world, d, frame) } else { [] }
             run(mut out, uniform)
             run(mut out, [])
         }
@@ -99,6 +101,16 @@ pub fn frame_bytes(frame: pulse.Frame, width: u32, height: u32) -> Vec<u8> {
         out.push_u32_le(match s.entry { .Down => 0, .Up => 1, .Finish => 2 })
         for n in [s.source, s.second, s.dest] { out.push_u32_le(n) }
         run(mut out, s.uniform)
+    }
+    out.push_u32_le(if frame.lit() { pulse.SHADOW_SIZE } else { 0 })
+    let casters = frame.shadow_casters()
+    out.push_u32_le(casters.len().to_u32())
+    let light_from_world = frame.light.shadow_from_world()
+    for at in casters {
+        let d = frame.draws[at]
+        out.push_u32_le(if d.mesh is .Some(m) { m.index } else { NONE })
+        out.push_u32_le(flags_of(d.material))
+        run(mut out, pulse.object_bytes(light_from_world, d, frame))
     }
     out
 }

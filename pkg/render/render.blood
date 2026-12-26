@@ -31,6 +31,9 @@ pub struct Renderer {
     priv post: Option<PostKit>
     /// What [[Renderer.record]] draws in place of the frame's draws when the frame was post processed.
     priv finish: Option<(pulse.gpu.Pipeline, pulse.gpu.Uniform)>
+    /// The far light's shadow map, made for the first lit frame, and one uniform for each caster.
+    priv shadow: Option<pulse.gpu.Canvas>
+    priv casters: Vec<pulse.gpu.Uniform>
 }
 
 /// The HDR picture, the bloom pictures and one uniform for each step of a `pulse.PostPlan`.
@@ -44,7 +47,7 @@ priv struct PostKit {
 
 /// A renderer for targets of one format.
 pub fn Renderer.new(format: pulse.gpu.Format) -> Renderer {
-    Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], instances: [], plan: [], post: .None, finish: .None }
+    Renderer { format, pipelines: Map.new(), uniforms: Map.new(), meshes: [], textures: [], instances: [], plan: [], post: .None, finish: .None, shadow: .None, casters: [] }
 }
 
 /// Puts the meshes of an application on the GPU. A `pulse.MeshId` is a place in this list.
@@ -65,6 +68,7 @@ priv fn blend_of(b: pulse.Blend) -> pulse.gpu.Blend { match b { .Opaque => .Opaq
 pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame, width: u32, height: u32) needs { pulse.gpu.Host, std.sys.Fs } fails { pulse.gpu.Error } {
     r.plan.clear()
     r.finish = .None
+    if frame.lit() { r.run_shadow(gpu, frame)? }
     let post = pulse.post_plan(frame.post, width, height)
     let format = if post.steps.is_empty() { r.format } else { pulse.gpu.Format.RGBA16_FLOAT }
     let used: Map<str, u64> = Map.new()
@@ -81,7 +85,7 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame,
             .Some(found)
         } else { .None }
         if !r.pipelines.contains(key) {
-            let wgsl = if m.shader == pulse.GIZMO_SHADER_PATH { pulse.GIZMO_SHADER } else { try { std.sys.Fs.read_text(m.shader)? } catch {
+            let wgsl = if m.shader == pulse.GIZMO_SHADER_PATH { pulse.GIZMO_SHADER } else if m.shader == pulse.PBR_SHADER_PATH { pulse.PBR_SHADER } else { try { std.sys.Fs.read_text(m.shader)? } catch {
                 std.sys.IoError { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: cannot read the shader; run pulse from the root of the repository" },
                 std.Malformed { .. } => fail pulse.gpu.Error { kind: .Shader, message: "${m.shader}: the shader is not UTF-8" },
             } }
@@ -116,20 +120,51 @@ pub fn Renderer.prepare(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame,
             continue
         }
         let .Some(mesh) = r.meshes.get_cloned(id.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names mesh ${id.index}, and only ${r.meshes.len()} were uploaded" } }
+        let lit = m.shader == pulse.PBR_SHADER_PATH
+        if lit && m.texture.is_some() { fail pulse.gpu.Error { kind: .Validation, message: "${pulse.PBR_SHADER_PATH} takes no texture" } }
         // A uniform is bound together with its texture, so each texture of a pipeline has its own pool.
         let pool_key = if m.texture is .Some(t) { "$key|${t.index}" } else { key.clone() }
         let slot = used.lookup(pool_key) ?? 0
         used.insert(pool_key.clone(), slot + 1)
         let pool = r.uniforms.get(pool_key) catch { NotFound { .. } => [] }
         if slot >= pool.len() {
-            pool.push(gpu.create_uniform(pipeline, pulse.OBJECT_SIZE, texture))
+            pool.push(gpu.create_uniform(pipeline, pulse.OBJECT_SIZE, texture, if lit { r.shadow } else { .None }))
             r.uniforms.insert(pool_key.clone(), pool.clone())
         }
-        gpu.write_uniform(pool[slot], pulse.object_bytes(clip_from_world, d, frame.light))
+        gpu.write_uniform(pool[slot], pulse.object_bytes(clip_from_world, d, frame))
         r.plan.push(Planned { pipeline, uniform: .Some(pool[slot]), mesh: .Some(mesh), vertices: 0, instances: .None, count: 0 })
     }
     if !post.steps.is_empty() { r.run_post(gpu, clear_of(frame), post, width, height)? }
     gpu.check()?
+}
+
+/// Draws the far light's shadow map for a lit frame: cleared to depth 1, then each caster seen from the light.
+priv fn Renderer.run_shadow(mut r: Renderer, gpu: pulse.gpu.Gpu, frame: pulse.Frame) needs { pulse.gpu.Host } fails { pulse.gpu.Error } {
+    if r.shadow.is_none() { r.shadow = .Some(gpu.create_canvas(pulse.SHADOW_SIZE, pulse.SHADOW_SIZE, true)) }
+    let .Some(canvas) = r.shadow else { return }
+    let casters = frame.shadow_casters()
+    let meshes: Vec<pulse.gpu.MeshBuffers> = []
+    for at in casters {
+        let .Some(id) = frame.draws[at].mesh else { continue }
+        let .Some(mesh) = r.meshes.get_cloned(id.index.to_u64()) else { fail pulse.gpu.Error { kind: .Validation, message: "a draw names mesh ${id.index}, and only ${r.meshes.len()} were uploaded" } }
+        meshes.push(mesh)
+    }
+    let key = "shadow"
+    if !r.pipelines.contains(key) {
+        let options = pulse.gpu.PipelineOptions { vertex: vertex_layout(), cull_back: false }
+        r.pipelines.insert(key.clone(), gpu.create_pipeline("pulse shadows", pulse.shader_source(pulse.SHADOW_SHADER), pulse.gpu.Format.RGBA16_FLOAT, options)?)
+    }
+    let pipeline = r.pipelines.get(key) catch { NotFound { .. } => fail pulse.gpu.Error { kind: .Internal, message: "the shadow pipeline was not kept" } }
+    while r.casters.len() < casters.len() { r.casters.push(gpu.create_uniform(pipeline, pulse.OBJECT_SIZE)) }
+    let light_from_world = frame.light.shadow_from_world()
+    for i in 0..casters.len() { gpu.write_uniform(r.casters[i], pulse.object_bytes(light_from_world, frame.draws[casters[i]], frame)) }
+    let pass = gpu.begin_canvas(canvas, .Some([1.0, 0.0, 0.0, 1.0]))
+    pass.bind(pipeline)
+    for i in 0..meshes.len() {
+        pass.bind_uniform(r.casters[i])
+        pass.draw_mesh(meshes[i])
+    }
+    pass.submit(gpu)
 }
 
 /// The canvas a post processing step names: `pulse.POST_HDR` or a bloom picture.

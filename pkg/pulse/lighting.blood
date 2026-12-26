@@ -1,0 +1,206 @@
+/// Physically based lighting, in the manner of Bevy's `StandardMaterial`: a lit shader built into the engine
+/// ([[PBR_SHADER_PATH]]) that takes a material's metal and roughness, the far light with its shadows, up to
+/// [[MAX_POINT_LIGHTS]] point lights, and the light from everywhere. Light is in linear light and may be brighter than
+/// 1; a frame that uses it usually tone maps ([[Post]]).
+namespace pulse
+
+/// What a material names to be drawn by Pulse's lit shader, [[PBR_SHADER]]. It takes no texture.
+pub const PBR_SHADER_PATH: str = "pulse:pbr"
+
+/// At most this many of [[Frame.point_lights]] light a frame; the rest are left out.
+pub const MAX_POINT_LIGHTS: u64 = 4
+
+/// The width and height of the far light's shadow map, in texels.
+pub const SHADOW_SIZE: u32 = 2048
+
+/// A light at a point that shines all around, like a bulb.
+@derive(Copy, Eq) pub struct PointLight {
+    pub position: math.Vec3
+    /// In linear light, times how strong it is: one unit away, it lights a surface that faces it as a far light of
+    /// this color would. It falls off with the square of the distance.
+    pub color: math.Vec3 = math.Vec3.ONE
+    /// Beyond this distance it gives nothing; it fades out smoothly before.
+    pub range: f32 = 10.0
+}
+
+/// The part of the world in which the far light casts shadows: a box around `center` that reaches `reach` each way.
+/// Things outside it neither cast nor receive them.
+@derive(Copy, Eq) pub struct Shadow {
+    pub center: math.Vec3 = math.Vec3.ZERO
+    pub reach: f32 = 10.0
+}
+
+/// Takes the world to the shadow map of the far light: x and y from -1 to 1 across the box of its [[Shadow]], depth
+/// from 0, nearest the light, to 1. The identity without shadows.
+pub fn Light.shadow_from_world(l: Light) -> math.Mat4 {
+    let .Some(s) = l.shadow else { return math.Mat4.IDENTITY }
+    let up = if std.f32.abs(l.direction.y) > 0.99 { math.Vec3.Z } else { math.Vec3.Y }
+    let eye = s.center.sub(l.direction.scale(s.reach * 2.0))
+    math.Mat4.orthographic_rh_zo(0.0 - s.reach, s.reach, 0.0 - s.reach, s.reach, s.reach, s.reach * 3.0).mul(math.Mat4.look_at_rh(eye, s.center, up))
+}
+
+/// Where the camera is in the world.
+pub fn Camera.position(c: Camera) -> math.Vec3 {
+    let .Some(world) = c.view.try_inverse() else { return math.Vec3.ZERO }
+    math.Vec3.new(world.w_axis.x, world.w_axis.y, world.w_axis.z)
+}
+
+/// Whether a draw of the frame uses the lit shader, which reads the shadow map: the renderer then draws one first.
+pub fn Frame.lit(f: Frame) -> bool { f.draws.any { d => d.material.shader == PBR_SHADER_PATH } }
+
+/// The places in [[Frame.draws]] of what casts shadows: the opaque, depth tested meshes, when the far light has
+/// shadows and some draw is lit.
+pub fn Frame.shadow_casters(f: Frame) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if f.light.shadow.is_none() || !f.lit() { return out }
+    for i in 0..f.draws.len() {
+        let d = f.draws[i]
+        if d.mesh.is_some() && d.instances.is_none() && d.material.depth && d.material.blend is .Opaque { out.push(i) }
+    }
+    out
+}
+
+/// The shader that draws the shadow map: each texel holds the depth of the nearest caster, as two parts, the depth
+/// rounded down to 1/1024 and what is left times 1024, because the map is a 16-bit float picture. A map with nothing
+/// in it is cleared to depth 1, which shadows nothing.
+pub const SHADOW_SHADER: str = """
+// Pulse's shadow map: pulse.SHADOW_SHADER. clip_from_local takes a mesh to the far light's view.
+@group(0) @binding(0) var<uniform> object: Object;
+
+@vertex
+fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) color: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return object.clip_from_local * vec4(position, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let scaled = at.z * 1024.0;
+    return vec4(floor(scaled) / 1024.0, fract(scaled), 0.0, 1.0);
+}
+"""
+
+/// Pulse's lit shader. Its highlights follow Cook and Torrance with the terms Filament uses: GGX for how the
+/// microfacets face, the height-correlated Smith term for how they hide each other, Schlick's Fresnel. The far light
+/// is softened at the edges of its shadows by 3 x 3 texels; point lights fade out by the window of Karis. The light
+/// from everywhere is the ambient color from above and, from below, ground of albedo 0.3 lit by the far light and the
+/// sky; its reflection follows Karis's fit for mobile. The
+/// light a white surface facing a light of color 1 gives back is 1, as in the other shaders.
+pub const PBR_SHADER: str = """
+// Pulse's lit shader: pulse.PBR_SHADER, drawn for the material shader "pulse:pbr".
+@group(0) @binding(0) var<uniform> object: Object;
+@group(0) @binding(1) var shadow_map: texture_2d<f32>;
+
+const PI: f32 = 3.14159265;
+
+struct Surface {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
+}
+
+@vertex
+fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) color: vec3<f32>) -> Surface {
+    var s: Surface;
+    s.position = object.clip_from_local * vec4(position, 1.0);
+    s.world = (object.world_from_local * vec4(position, 1.0)).xyz;
+    s.normal = (object.normal_from_local * vec4(normal, 0.0)).xyz;
+    s.color = color;
+    return s;
+}
+
+// How many microfacets face halfway between the light and the eye.
+fn facing(n_h: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let d = n_h * n_h * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
+// How much of that the facets hide from each other, over 4 n.l n.v.
+fn hidden(n_v: f32, n_l: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let v = n_l * sqrt(n_v * n_v * (1.0 - a2) + a2);
+    let l = n_v * sqrt(n_l * n_l * (1.0 - a2) + a2);
+    return 0.5 / (v + l);
+}
+
+// How much is reflected rather than let in, by the angle.
+fn fresnel(f0: vec3<f32>, v_h: f32) -> vec3<f32> {
+    return f0 + (vec3(1.0) - f0) * pow(1.0 - v_h, 5.0);
+}
+
+// What a surface sends to the eye `v` of light `radiance` that comes from `l`.
+fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>, diffuse: vec3<f32>, f0: vec3<f32>, a: f32) -> vec3<f32> {
+    let n_l = dot(n, l);
+    if n_l <= 0.0 {
+        return vec3(0.0);
+    }
+    let h = normalize(l + v);
+    let n_v = max(dot(n, v), 0.0001);
+    let f = fresnel(f0, max(dot(v, h), 0.0));
+    let specular = facing(max(dot(n, h), 0.0), a) * hidden(n_v, n_l, a) * f;
+    return ((vec3(1.0) - f) * diffuse + PI * specular) * radiance * n_l;
+}
+
+// How much of the far light reaches a point: 1 in the light, 0 in shadow, between at the edges.
+fn sunlit(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(shadow_map));
+    // One texel of the map in the world, from the scale of the matrix; the point moves that far off the surface
+    // and a little more, so the surface does not shadow itself.
+    let row = vec3(object.shadow_from_world[0][0], object.shadow_from_world[1][0], object.shadow_from_world[2][0]);
+    let texel = 2.0 / (length(row) * f32(size.x));
+    let p = object.shadow_from_world * vec4(world + n * texel * 1.5, 1.0);
+    let uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 || p.z >= 1.0 {
+        return 1.0;
+    }
+    let middle = vec2<i32>(uv * vec2<f32>(size));
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y += 1) {
+        for (var x = -1; x <= 1; x += 1) {
+            let at = clamp(middle + vec2(x, y), vec2(0), size - vec2(1));
+            let stored = textureLoad(shadow_map, at, 0).rg;
+            lit += select(0.0, 1.0, p.z - 0.0005 <= stored.r + stored.g / 1024.0);
+        }
+    }
+    return lit / 9.0;
+}
+
+// The light from everywhere, from the direction `d`: the sky above, and below, ground of albedo 0.3 in the far
+// light and the sky.
+fn sky(d: vec3<f32>) -> vec3<f32> {
+    let ground = 0.3 * (object.light_color.rgb * max(object.to_light.y, 0.0) + object.ambient.rgb);
+    return mix(ground, object.ambient.rgb, smoothstep(-0.15, 0.15, d.y));
+}
+
+// How much of the light from everywhere a surface reflects, by Karis's fit.
+fn reflected(f0: vec3<f32>, roughness: f32, n_v: f32) -> vec3<f32> {
+    let r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;
+    let ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + vec3(ab.y);
+}
+
+@fragment
+fn fs_main(s: Surface) -> @location(0) vec4<f32> {
+    let n = normalize(s.normal);
+    let v = normalize(object.camera_position.xyz - s.world);
+    let base = object.base_color.rgb * s.color;
+    let metallic = clamp(object.surface.x, 0.0, 1.0);
+    // Smoother than this, the highlight of a point light is smaller than a pixel.
+    let roughness = clamp(object.surface.y, 0.045, 1.0);
+    let a = roughness * roughness;
+    let diffuse = base * (1.0 - metallic);
+    let f0 = mix(vec3(0.04), base, metallic);
+    var color = shade(n, v, object.to_light.xyz, object.light_color.rgb * sunlit(s.world, n), diffuse, f0, a);
+    for (var i = 0; i < 4; i += 1) {
+        let place = object.point_lights[i * 2];
+        let to = place.xyz - s.world;
+        let d2 = max(dot(to, to), 0.0001);
+        let fade = clamp(1.0 - pow(d2 / max(place.w * place.w, 0.0001), 2.0), 0.0, 1.0);
+        color += shade(n, v, to * inverseSqrt(d2), object.point_lights[i * 2 + 1].rgb * fade * fade / d2, diffuse, f0, a);
+    }
+    color += sky(n) * diffuse + sky(reflect(-v, n)) * reflected(f0, roughness, max(dot(n, v), 0.0));
+    return vec4(color, object.base_color.a);
+}
+"""

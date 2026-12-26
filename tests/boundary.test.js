@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 const root = join(import.meta.dir, "..");
 
 /** Each example is its own program, whose host package is its root, as harbor.host is harbor's. */
-const EXAMPLES = ["triangle", "cube", "scene", "particles", "crates", "blocks", "inventory"];
+const EXAMPLES = ["triangle", "cube", "scene", "particles", "crates", "blocks", "inventory", "lighting"];
 const EXAMPLE_HOSTS = EXAMPLES.map((e) => `${e}.host`);
 /** The packages that hold the unsafe code: bgpu and Vulkan, the window, Rapier, browser imports, and program roots. */
 const FFI = ["pulse.gpu", "pulse.platform", "pulse.physics", "pulse.wasm", "pulse.cli", "harbor.host", ...EXAMPLE_HOSTS];

@@ -260,19 +260,21 @@ pub fn Gpu.create_instances(g: Gpu, capacity: u64) -> InstanceBuffer needs { Hos
 pub fn Gpu.write_instances(g: Gpu, b: InstanceBuffer, bytes: [u8]) needs { Host } { g.device.write_buffer(b.buffer, 0, bytes) }
 
 /// A block of numbers a shader reads as the uniform at group 0, binding 0. With a texture, the shader also reads it
-/// at binding 1 and its sampler at binding 2.
+/// at binding 1 and its sampler at binding 2; with a canvas instead, it reads the canvas at binding 1 by `textureLoad`.
 @derive(Copy) pub struct Uniform {
     priv buffer: bgpu.Buffer
     priv group: bgpu.BindGroup
 }
 
 /// A uniform of `size` bytes for one pipeline.
-pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64, texture: Option<Texture> = .None) -> Uniform needs { Host } {
+pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64, texture: Option<Texture> = .None, canvas: Option<Canvas> = .None) -> Uniform needs { Host } {
     let buffer = g.device.create_buffer(label: "pulse uniform", size: size, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
     let entries: Vec<bgpu.BindGroupEntry> = [.{ binding: 0, resource: buffer.as_entire_binding() }]
     if texture is .Some(t) {
         entries.push(.{ binding: 1, resource: .TextureView(t.view) })
         entries.push(.{ binding: 2, resource: .Sampler(t.sampler) })
+    } else if canvas is .Some(c) {
+        entries.push(.{ binding: 1, resource: .TextureView(c.view) })
     }
     let group = g.device.create_bind_group(layout: g.device.get_bind_group_layout(pipeline.raw, 0), entries: entries)
     Uniform { buffer, group }

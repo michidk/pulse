@@ -1,0 +1,111 @@
+/// The acceptance checks of the lighting example, on pixels read back from the GPU: the pillar's shadow, the
+/// highlight of smooth gold, and the color each lamp throws on the floor, each beside a picture without it.
+/// `pulse verify lighting` runs them through this binary.
+namespace lighting.host
+
+priv const W: u32 = 800
+priv const H: u32 = 600
+
+/// How bright a pixel is: the sum of its sRGB values.
+priv fn brightness(c: [u8; 4]) -> u32 { c[0].to_u32() + c[1].to_u32() + c[2].to_u32() }
+
+/// The pixel where the camera of `frame` sees `point`, if it is in the picture.
+priv fn seen(shot: pulse.host.Shot, frame: pulse.Frame, point: math.Vec3) -> Option<[u8; 4]> {
+    let .Some(p) = frame.camera.project(point, shot.width, shot.height) else { return .None }
+    if p.x < 0.0 || p.y < 0.0 || p.x >= shot.width.to_f32() || p.y >= shot.height.to_f32() { return .None }
+    .Some(shot.at(p.x.to_u64().to_u32(), p.y.to_u64().to_u32()))
+}
+
+/// The brightest pixel of a ball, within 0.8 of its radius from its middle in the picture.
+priv fn brightest(shot: pulse.host.Shot, frame: pulse.Frame, middle: math.Vec3) -> u32 {
+    let .Some(c) = frame.camera.project(middle, shot.width, shot.height) else { return 0 }
+    let v = frame.camera.view
+    let right = math.Vec3.new(v.x_axis.x, v.y_axis.x, v.z_axis.x)
+    let .Some(edge) = frame.camera.project(middle.add(right.scale(lighting.RADIUS)), shot.width, shot.height) else { return 0 }
+    let r = edge.sub(c).length() * 0.8
+    let best: u32 = 0
+    for dy in 0..(2.0 * r).to_u64() {
+        for dx in 0..(2.0 * r).to_u64() {
+            let (x, y) = (c.x - r + dx.to_f32(), c.y - r + dy.to_f32())
+            if (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y) > r * r || x < 0.0 || y < 0.0 || x >= W.to_f32() || y >= H.to_f32() { continue }
+            best = std.num.max(best, brightness(shot.at(x.to_u64().to_u32(), y.to_u64().to_u32())))
+        }
+    }
+    best
+}
+
+/// Two places on the floor: one in the shadow of the pillar's upper part, which falls clear of the balls, and one
+/// beside that shadow, toward the back, in the sun.
+priv fn floor_pair(frame: pulse.Frame) -> (math.Vec3, math.Vec3) {
+    let d = frame.light.direction
+    let middle = math.Vec3.new(lighting.PILLAR.x, 2.0, lighting.PILLAR.z)
+    let shaded = middle.add(d.scale(middle.y / (0.0 - d.y)))
+    let across = math.Vec3.new(0.0 - d.z, 0.0, d.x).normalize_or_zero()
+    (shaded, shaded.add(across.scale(if across.z > 0.0 { -1.0 } else { 1.0 })))
+}
+
+/// How much darker the shadow is than the sun beside it, and what is wrong if a place is not in the picture.
+priv fn shadow_ratio(shot: pulse.host.Shot, frame: pulse.Frame) -> Result<f32, str> {
+    let (shaded, sunny) = floor_pair(frame)
+    let .Some(dark) = seen(shot, frame, shaded) else { return .Err("the pillar's shadow is outside the picture") }
+    let .Some(bright) = seen(shot, frame, sunny) else { return .Err("the floor beside the shadow is outside the picture") }
+    .Ok(brightness(bright).to_f32() / std.num.max(brightness(dark), 1).to_f32())
+}
+
+/// The place in a frame's draws of gold ball `i`: after the floor and the pillar, the balls go plastic, gold.
+priv fn gold_draw(i: u64) -> u64 { 2 + 2 * i + 1 }
+
+/// What is wrong with the light of each lamp on the floor under it, between a picture with the lamps and one
+/// without: each must brighten the floor, least in the channel its own color has least of.
+priv fn lamp_faults(lamps: [pulse.PointLight], shot: pulse.host.Shot, frame: pulse.Frame, unlamped: pulse.host.Shot, dark: pulse.Frame) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for i in 0..lamps.len() {
+        let l = lamps[i]
+        let under = math.Vec3.new(l.position.x, 0.0, l.position.z)
+        let (.Some(on), .Some(off)) = (seen(shot, frame, under), seen(unlamped, dark, under)) else {
+            wrong.push("the floor under lamp $i is outside the picture")
+            continue
+        }
+        let gain: Vec<i64> = [on[k].to_i64() - off[k].to_i64() for k in 0..3]
+        let want = if l.color.x <= l.color.y && l.color.x <= l.color.z { 0u64 } else if l.color.y <= l.color.z { 1 } else { 2 }
+        let least = if gain[0] <= gain[1] && gain[0] <= gain[2] { 0u64 } else if gain[1] <= gain[2] { 1 } else { 2 }
+        if gain[0] + gain[1] + gain[2] < 30 || least != want { wrong.push("lamp $i adds (${gain[0]}, ${gain[1]}, ${gain[2]}) to the floor under it, least not in channel $want") }
+    }
+    wrong
+}
+
+fn verify_lighting(dir: str, mut v: pulse.host.Verify) needs { pulse.host.Machine, std.sys.Fs } {
+    let app: lighting.Studio = pulse.App.new(pulse.Scene {})
+    let frame = app.frame(pulse.host.aspect_of(W, H))
+    // The shadow and the highlights are of the sun alone: the lamps fill the shadow, and one close to a ball
+    // brightens even rough gold to white.
+    let dark = frame.clone()
+    dark.point_lights.clear()
+    let unshadowed = dark.clone()
+    unshadowed.light.shadow = .None
+    let dull = dark.clone()
+    dull.draws[gold_draw(0)].material.roughness = 1.0
+    let shots = try { pulse.host.shoot_all(app.meshes(), [], [frame.clone(), unshadowed.clone(), dull.clone(), dark.clone()], W, H)? } catch { pulse.gpu.Error { message, .. } => return v.add("lighting.shadow", false, message) }
+    let (shot, flat, matte, unlamped) = (shots[0].clone(), shots[1].clone(), shots[2].clone(), shots[3].clone())
+    let evidence = pulse.host.save(shot, "$dir/lighting.png")
+
+    match shadow_ratio(unlamped, dark) {
+        .Ok(r) => v.add("lighting.shadow", r > 1.6, "without the lamps, the floor in the pillar's shadow is ${r}x darker than the floor in the sun beside it (more than 1.6)", evidence),
+        .Err(why) => v.add("lighting.shadow", false, why),
+    }
+    match shadow_ratio(flat, unshadowed) {
+        .Ok(r) => v.add("lighting.shadow_negative_control", r < 1.15, "with the shadow map left out, the same two places differ by ${r}x (less than 1.15)", pulse.host.save(flat, "$dir/lighting-unshadowed.png")),
+        .Err(why) => v.add("lighting.shadow_negative_control", false, why),
+    }
+
+    let smooth = brightest(unlamped, dark, lighting.ball_at(1, 0))
+    let rough = brightest(unlamped, dark, lighting.ball_at(1, lighting.BALLS - 1))
+    v.add("lighting.highlight", smooth > rough + 60, "the brightest pixel of the smoothest gold ball sums to $smooth, of the roughest $rough (more than 60 less)")
+    let made_rough = brightest(matte, dull, lighting.ball_at(1, 0))
+    v.add("lighting.highlight_negative_control", made_rough + 60 < smooth, "with the smooth ball made rough, its brightest pixel sums to $made_rough, not more than ${smooth - 60}", pulse.host.save(matte, "$dir/lighting-rough.png"))
+
+    let lamps = app.lamps()
+    let wrong = lamp_faults(lamps, shot, frame, unlamped, dark)
+    v.add("lighting.lamps", wrong.is_empty(), if wrong.is_empty() { "the floor under each of the ${lamps.len()} lamps is brighter than without them, least in the channel the lamp has least of" } else { std.text.join(wrong, "; ") }, pulse.host.save(unlamped, "$dir/lighting-unlamped.png"))
+    v.add("lighting.lamps_negative_control", !lamp_faults(lamps, unlamped, dark, unlamped, dark).is_empty(), "two pictures without the lamps show no lamp light, so the measure does not pass on its own")
+}

@@ -1,0 +1,124 @@
+/// Balls of red plastic and of gold on a stone floor, from mirror smooth on the left to rough on the right, lit
+/// physically by Pulse's lit shader ([[pulse.PBR_SHADER_PATH]]): a low evening sun whose shadows have soft edges, three
+/// colored lamps that circle the balls, and the light of the sky, brighter from above. The picture is drawn in HDR
+/// and finished with bloom and the ACES curve. The arrows turn the camera, the wheel zooms, and J, L, I and K turn the
+/// sun.
+namespace lighting
+
+pub const LAMP_SHADER: str = "examples/lighting/lamp.wgsl"
+/// The sky, in linear light: behind the floor, and as the light that comes from everywhere, so the smooth balls
+/// reflect the sky that is seen. Then the sun, about six times as strong, as outdoors.
+pub const SKY: pulse.Color = pulse.Color { r: 0.11, g: 0.21, b: 0.48 }
+pub const AMBIENT: math.Vec3 = math.Vec3 { x: 0.11, y: 0.21, z: 0.48 }
+pub const SUN: math.Vec3 = math.Vec3 { x: 2.3, y: 1.8, z: 1.25 }
+
+/// The meshes, by their places in [[pulse.App.meshes]]: a box from -1 to 1 and a ball of radius 1.
+pub const BOX: u32 = 0
+pub const BALL: u32 = 1
+
+/// How many balls are in each row, from roughness 0 to 1, and how far apart.
+pub const BALLS: u64 = 5
+pub const SPACING: f32 = 1.25
+pub const RADIUS: f32 = 0.5
+/// The colors of the rows: red plastic in front, gold behind.
+pub const PLASTIC: math.Vec3 = math.Vec3 { x: 0.75, y: 0.06, z: 0.05 }
+pub const GOLD: math.Vec3 = math.Vec3 { x: 1.0, y: 0.71, z: 0.29 }
+
+/// A white pillar to the left, behind the balls, whose long shadow falls across the floor behind them: where it stands, and half
+/// its size.
+pub const PILLAR: math.Vec3 = math.Vec3 { x: -5.0, y: 1.5, z: -2.0 }
+pub const PILLAR_HALF: math.Vec3 = math.Vec3 { x: 0.35, y: 1.5, z: 0.35 }
+
+/// The lamps go around the middle at this distance and height, a full turn in 12 seconds.
+pub const LAMP_ORBIT: f32 = 3.4
+pub const LAMP_HEIGHT: f32 = 1.3
+pub const LAMP_TURN: f32 = 0.008726646
+/// What each lamp gives, in linear light times its strength.
+pub const LAMP_COLORS: [math.Vec3; 3] = [math.Vec3 { x: 4.0, y: 1.9, z: 0.5 }, math.Vec3 { x: 0.4, y: 2.2, z: 3.6 }, math.Vec3 { x: 3.2, y: 0.5, z: 2.6 }]
+
+pub struct Studio {
+    pub orbit: pulse.Orbit
+    /// How far the sun is turned around the Y axis, and how high it stands, in radians.
+    pub sun: math.Vec2
+    /// How far the lamps have gone around.
+    pub turn: f32
+}
+
+/// Where ball `i` of a row is: row 0 the plastic in front, row 1 the gold behind.
+pub fn ball_at(row: u64, i: u64) -> math.Vec3 { math.Vec3.new((i.to_f32() - 2.0) * SPACING, RADIUS, if row == 0 { 0.6 } else { -0.8 }) }
+
+/// How rough ball `i` of a row is.
+pub fn roughness_of(i: u64) -> f32 { i.to_f32() / (BALLS - 1).to_f32() }
+
+/// The way the sunlight travels, for a sun turned by `sun.x` and standing `sun.y` high.
+pub fn sun_direction(sun: math.Vec2) -> math.Vec3 {
+    let flat = std.f32.cos(sun.y)
+    math.Vec3.new(0.0 - flat * std.f32.sin(sun.x), 0.0 - std.f32.sin(sun.y), 0.0 - flat * std.f32.cos(sun.x))
+}
+
+/// The lamps as they are now.
+pub fn Studio.lamps(s: Studio) -> Vec<pulse.PointLight> {
+    let out: Vec<pulse.PointLight> = []
+    for i in 0..LAMP_COLORS.len() {
+        let a = s.turn + i.to_f32() * 2.0943952
+        out.push(pulse.PointLight { position: math.Vec3.new(LAMP_ORBIT * std.f32.sin(a), LAMP_HEIGHT, LAMP_ORBIT * std.f32.cos(a)), color: LAMP_COLORS[i], range: 8.0 })
+    }
+    out
+}
+
+priv fn lit(color: math.Vec3, metallic: f32, roughness: f32) -> pulse.Material {
+    pulse.Material { shader: pulse.PBR_SHADER_PATH, base_color: color.extend(1.0), metallic, roughness }
+}
+
+priv fn placed(at: math.Vec3, size: math.Vec3) -> math.Mat4 { math.Mat4.from_translation(at).mul(math.Mat4.from_scale(size)) }
+
+priv fn orbit(mut s: Studio, step: pulse.Step) { s.orbit.follow(step.input) }
+
+priv fn sun(mut s: Studio, step: pulse.Step) {
+    s.sun.x += step.input.light.x
+    s.sun.y = std.f32.clamp(s.sun.y + step.input.light.y, 0.15, 1.5)
+}
+
+priv fn lamps(mut s: Studio) { s.turn += LAMP_TURN }
+
+impl pulse.App for Studio {
+    fn asset() -> str { "" }
+    fn new(_scene: pulse.Scene) -> Studio {
+        Studio { orbit: pulse.Orbit { target: math.Vec3.new(0.0, 0.6, -0.3), yaw: 0.35, pitch: 0.42, distance: 8.5 }, sun: math.Vec2.new(-0.9, 0.45), turn: 1.0471976 }
+    }
+    fn meshes(_s: Studio) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, [math.Vec3.ONE; 6]), pulse.Mesh.sphere(1.0, math.Vec3.ONE, 48)] }
+    fn textures(_s: Studio) -> Vec<pulse.Texture> { [] }
+    fn bodies(_s: Studio) -> Vec<pulse.Body> { [] }
+    fn systems() -> Vec<str> { ["orbit", "sun", "lamps"] }
+    fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit", "camera.zoom", "light.turn"]) }
+    fn update(mut s: Studio, system: str, step: pulse.Step) {
+        match system {
+            "orbit" => orbit(mut s, step),
+            "sun" => sun(mut s, step),
+            "lamps" => lamps(mut s),
+            _ => (),
+        }
+    }
+    fn frame(s: Studio, aspect: f32) -> pulse.Frame {
+        let o = s.orbit
+        let f = pulse.Frame {
+            clear: SKY, camera: pulse.Camera.perspective(o.eye(), o.target, o.fov_y, aspect, 0.1, 200.0),
+            light: pulse.Light { direction: sun_direction(s.sun), color: SUN, ambient: AMBIENT, shadow: .Some(pulse.Shadow { center: math.Vec3.new(-0.5, 1.0, -0.5), reach: 6.0 }) },
+            point_lights: s.lamps(),
+            post: pulse.Post { bloom: .Some(pulse.Bloom { intensity: 0.06 }), tonemapping: .AcesFitted },
+        }
+        let floor = pulse.MeshId { index: BOX }
+        let ball = pulse.MeshId { index: BALL }
+        f.draws.push(pulse.Draw { material: lit(math.Vec3.new(0.26, 0.24, 0.22), 0.0, 0.85), mesh: .Some(floor), transform: placed(math.Vec3.new(0.0, -0.1, 0.0), math.Vec3.new(60.0, 0.1, 60.0)) })
+        f.draws.push(pulse.Draw { material: lit(math.Vec3.new(0.7, 0.7, 0.68), 0.0, 0.6), mesh: .Some(floor), transform: placed(PILLAR, PILLAR_HALF) })
+        for i in 0..BALLS {
+            f.draws.push(pulse.Draw { material: lit(PLASTIC, 0.0, roughness_of(i)), mesh: .Some(ball), transform: placed(ball_at(0, i), math.Vec3.ONE.scale(RADIUS)) })
+            f.draws.push(pulse.Draw { material: lit(GOLD, 1.0, roughness_of(i)), mesh: .Some(ball), transform: placed(ball_at(1, i), math.Vec3.ONE.scale(RADIUS)) })
+        }
+        for l in f.point_lights {
+            let bulb = pulse.Material { shader: LAMP_SHADER, base_color: l.color.scale(2.0).extend(1.0) }
+            f.draws.push(pulse.Draw { material: bulb, mesh: .Some(ball), transform: placed(l.position, math.Vec3.ONE.scale(0.08)) })
+        }
+        f
+    }
+}

@@ -36,6 +36,11 @@ const INFO = {
     keys: 'Click to take the mouse (<kbd>Esc</kbd> gives it back) · mouse or arrows to look · <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk · <kbd>Space</kbd> to jump · <kbd>3</kbd> to fly or land · click to dig · right click to build · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · <kbd>P</kbd> to pause',
     walks: true,
   },
+  lighting: {
+    title: 'Lighting', tag: 'PBR, shadows, lamps',
+    summary: 'Pulse\'s lit shader: metallic and rough surfaces after Cook and Torrance, a low sun whose shadow map gives soft-edged shadows, three colored lamps that circle the balls, and light from the sky. Roughness rises from left to right, plastic in front and gold behind; the picture is drawn in HDR and finished with bloom and the ACES curve.',
+    keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> to turn the sun`,
+  },
 }
 
 const TICK_MS = 1000 / 60

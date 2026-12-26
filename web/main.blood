@@ -12,6 +12,7 @@ priv enum Running {
     Particles(pulse.physics.Stage<particles.Show>),
     Crates(pulse.physics.Stage<crates.Pile>),
     Blocks(pulse.physics.Stage<blocks.World>),
+    Lighting(pulse.physics.Stage<lighting.Studio>),
     /// Why the example did not start.
     Failed(str),
 }
@@ -32,6 +33,7 @@ priv fn clips_of(r: Running) -> Vec<pulse.Clip> {
         .Particles(t) => t.sim.app.clips(),
         .Crates(t) => t.sim.app.clips(),
         .Blocks(t) => t.sim.app.clips(),
+        .Lighting(t) => t.sim.app.clips(),
         .Failed(_) => [],
     }
 }
@@ -57,12 +59,14 @@ priv fn start(demo: u32, scene: pulse.Scene) -> Running needs { pulse.physics.En
         3 => .Particles(pulse.physics.Stage.new(scene)),
         4 => .Crates(pulse.physics.Stage.new(scene)),
         5 => .Blocks(pulse.physics.Stage.new(scene)),
+        6 => .Lighting(pulse.physics.Stage.new(scene)),
         _ => .Failed("there is no example $demo"),
     }
 }
 
-/// Starts example `demo`: 0 triangle, 1 cube, 2 scene, 3 particles, 4 crates, 5 blocks. `asset` is the GLB file of an example
-/// that reads one (the page fetches it), else empty. Returns a handle; [[pulse_web_error]] says whether it started.
+/// Starts example `demo`: 0 triangle, 1 cube, 2 scene, 3 particles, 4 crates, 5 blocks, 6 lighting. `asset` is the
+/// GLB file of an example that reads one (the page fetches it), else empty. Returns a handle; [[pulse_web_error]] says
+/// whether it started.
 @export("pulse_web_open")
 pub fn pulse_web_open(demo: u32, asset: [u8]) -> u64 {
     provide { std.Unsafe } { provide { pulse.physics.Engine } {
@@ -85,6 +89,7 @@ pub fn pulse_web_close(handle: u64) {
             .Particles(t) => t.close(),
             .Crates(t) => t.close(),
             .Blocks(t) => t.close(),
+            .Lighting(t) => t.close(),
             .Failed(_) => (),
         }
     } }
@@ -122,6 +127,14 @@ pub fn pulse_web_post_shader(mut out: [u8]) -> u32 { copy_out(pulse.shader_sourc
 @export("pulse_web_gizmo_shader")
 pub fn pulse_web_gizmo_shader(mut out: [u8]) -> u32 { copy_out(pulse.GIZMO_SHADER, mut out) }
 
+/// The lit shader (the path `pulse:pbr`), without the prelude.
+@export("pulse_web_pbr_shader")
+pub fn pulse_web_pbr_shader(mut out: [u8]) -> u32 { copy_out(pulse.PBR_SHADER, mut out) }
+
+/// The shader of the shadow map, without the prelude.
+@export("pulse_web_shadow_shader")
+pub fn pulse_web_shadow_shader(mut out: [u8]) -> u32 { copy_out(pulse.SHADOW_SHADER, mut out) }
+
 /// Copies as much of `text` as fits into `out` and returns its whole length.
 priv fn copy_out(text: str, mut out: [u8]) -> u32 {
     let bytes = std.bytes.of_str(text)
@@ -141,6 +154,7 @@ pub fn pulse_web_assets(handle: u64) -> u32 {
         .Particles(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
         .Crates(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
         .Blocks(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
+        .Lighting(t) => pulse.web.assets_bytes(t.sim.app.meshes(), t.sim.app.textures()),
         .Failed(_) => [],
     }
     s.out.len().to_u32()
@@ -170,6 +184,7 @@ pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, lig
             .Particles(t) => { step_heard(mut t, input, mut s.mixer); .Particles(t) },
             .Crates(t) => { step_heard(mut t, input, mut s.mixer); .Crates(t) },
             .Blocks(t) => { step_heard(mut t, input, mut s.mixer); .Blocks(t) },
+            .Lighting(t) => { step_heard(mut t, input, mut s.mixer); .Lighting(t) },
             other => other,
         }
     } }
@@ -188,6 +203,7 @@ pub fn pulse_web_reset(handle: u64) {
             .Particles(t) => { t.reset(); .Particles(t) },
             .Crates(t) => { t.reset(); .Crates(t) },
             .Blocks(t) => { t.reset(); .Blocks(t) },
+            .Lighting(t) => { t.reset(); .Lighting(t) },
             other => other,
         }
     } }
@@ -205,6 +221,7 @@ pub fn pulse_web_tick(handle: u64) -> u64 {
         .Particles(t) => t.sim.tick,
         .Crates(t) => t.sim.tick,
         .Blocks(t) => t.sim.tick,
+        .Lighting(t) => t.sim.tick,
         .Failed(_) => 0,
     }
 }
@@ -222,6 +239,7 @@ pub fn pulse_web_frame(handle: u64, width: u32, height: u32) -> u32 {
         .Particles(t) => frame_heard(t, aspect, width, height, mut s.mixer),
         .Crates(t) => frame_heard(t, aspect, width, height, mut s.mixer),
         .Blocks(t) => frame_heard(t, aspect, width, height, mut s.mixer),
+        .Lighting(t) => frame_heard(t, aspect, width, height, mut s.mixer),
         .Failed(_) => [],
     }
     s.out.len().to_u32()

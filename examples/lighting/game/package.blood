@@ -1,0 +1,9 @@
+/// The lighting example: balls of plastic and of gold on a floor, lit physically by a low sun that casts shadows,
+/// three lamps that circle them and the sky.
+Package {
+    name: "lighting"
+    version: "0.1.0"
+    src: "."
+    deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
+    caps: []
+}

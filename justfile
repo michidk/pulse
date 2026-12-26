@@ -5,7 +5,7 @@
 bl := justfile_directory() / "tools/bl"
 pulse := "build/pulse"
 # Each example is its own binary in build/examples, which `pulse` finds through the example's pulse-game.json.
-examples := "triangle cube scene particles crates blocks inventory"
+examples := "triangle cube scene particles crates blocks inventory lighting"
 
 # List the recipes.
 default:
@@ -92,6 +92,7 @@ screenshots: build examples
     {{bl}} {{pulse}} capture particles --tick 240 --out docs/screenshots/particles.png
     {{bl}} {{pulse}} capture crates --tick 45 --out docs/screenshots/crates.png
     {{bl}} {{pulse}} capture blocks --out docs/screenshots/blocks.png
+    {{bl}} {{pulse}} capture lighting --out docs/screenshots/lighting.png
 
 # Build the web page into build/site: both WebAssembly modules, the page, shaders and assets.
 web:

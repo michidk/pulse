@@ -33,8 +33,7 @@ namespace pulse
 @derive(Eq) pub struct Material {
     /// The WGSL file, from the root of the repository, with a vertex stage `vs_main` and a fragment stage `fs_main`.
     /// A shader for a mesh takes the fields of [[Vertex]] at locations 0 to 3 and reads the uniform at group 0,
-    /// binding 0. It may declare only the first fields of it. In order: `clip_from_local`, `world_from_local` and
-    /// `normal_from_local` (`mat4x4<f32>`), then `base_color`, `to_light`, `light_color` and `ambient` (`vec4<f32>`).
+    /// binding 0, the struct `Object` of [[SHADER_PRELUDE]]. [[PBR_SHADER_PATH]] names Pulse's own lit shader.
     pub shader: str
     /// Multiplies the color of the texture. In linear light.
     pub base_color: math.Vec4 = math.Vec4.ONE
@@ -48,6 +47,10 @@ namespace pulse
     pub mirrored: bool = false
     /// A draw that is not opaque is still hidden by what is nearer when `depth` is set, but hides nothing itself.
     pub blend: Blend = .Opaque
+    /// For the lit shader: 0 for stone, wood or plastic, 1 for a metal, whose reflections take its base color.
+    pub metallic: f32 = 0.0
+    /// For the lit shader: from 0, a mirror, to 1, chalk.
+    pub roughness: f32 = 0.5
 }
 
 /// Many small squares that face the camera, drawn in one call.
@@ -111,6 +114,8 @@ pub struct Draw {
     /// In linear light.
     pub color: math.Vec3 = math.Vec3.ONE
     pub ambient: math.Vec3 = math.Vec3.ZERO
+    /// Where the far light casts shadows on what the lit shader draws. None by default.
+    pub shadow: Option<Shadow> = .None
 }
 
 /// Everything one frame shows.
@@ -119,6 +124,8 @@ pub struct Frame {
     pub clear: Color = Color {}
     pub camera: Camera = Camera {}
     pub light: Light = Light {}
+    /// Lights at points, for the lit shader: the first [[MAX_POINT_LIGHTS]].
+    pub point_lights: Vec<PointLight> = []
     /// Drawn in this order. With depth on, the order does not change the picture.
     pub draws: Vec<Draw> = []
     /// How the picture is finished after the draws: none by default.
@@ -127,20 +134,28 @@ pub struct Frame {
     pub gizmos: Gizmos = Gizmos {}
 }
 
-/// How many bytes the uniform of a mesh takes: three matrices and four vectors.
-pub const OBJECT_SIZE: u64 = 256
+/// How many bytes the uniform of a mesh takes: see `Object` in [[SHADER_PRELUDE]].
+pub const OBJECT_SIZE: u64 = 480
 
-/// What a shader for a mesh reads as its uniform: `clip_from_local`, `world_from_local`, `normal_from_local`, then
-/// `base_color`, `to_light`, `light_color` and `ambient`. Normals go to the world by the inverse transpose, so they
-/// stay square to a surface that was scaled unevenly.
-pub fn object_bytes(clip_from_world: math.Mat4, d: Draw, light: Light) -> Vec<u8> {
+priv fn push_mat4(mut out: Vec<u8>, m: math.Mat4) {
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) } }
+}
+
+/// What a shader for a mesh reads as its uniform, `Object` in [[SHADER_PRELUDE]], for a draw of frame `f` seen
+/// through `clip_from_world`. Normals go to the world by the inverse transpose, so they stay square to a surface that
+/// was scaled unevenly.
+pub fn object_bytes(clip_from_world: math.Mat4, d: Draw, f: Frame) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(OBJECT_SIZE)
     let normal_from_local = if d.transform.try_inverse() is .Some(i) { i.transpose() } else { d.transform }
-    for m in [clip_from_world.mul(d.transform), d.transform, normal_from_local] {
-        for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for f in [c.x, c.y, c.z, c.w] { out.push_u32_le(f.to_bits()) } }
-    }
-    for v in [d.material.base_color, light.direction.neg().extend(0.0), light.color.extend(0.0), light.ambient.extend(0.0)] {
-        for f in [v.x, v.y, v.z, v.w] { out.push_u32_le(f.to_bits()) }
+    for m in [clip_from_world.mul(d.transform), d.transform, normal_from_local] { push_mat4(mut out, m) }
+    let l = f.light
+    let m = d.material
+    let vectors = [d.material.base_color, l.direction.neg().extend(0.0), l.color.extend(0.0), l.ambient.extend(0.0), f.camera.position().extend(1.0), math.Vec4.new(m.metallic, m.roughness, 0.0, 0.0)]
+    for v in vectors { for x in [v.x, v.y, v.z, v.w] { out.push_u32_le(x.to_bits()) } }
+    push_mat4(mut out, l.shadow_from_world())
+    for i in 0..MAX_POINT_LIGHTS {
+        let (place, color) = if i < f.point_lights.len() { (f.point_lights[i].position.extend(f.point_lights[i].range), f.point_lights[i].color.extend(0.0)) } else { (math.Vec4.ZERO, math.Vec4.ZERO) }
+        for v in [place, color] { for x in [v.x, v.y, v.z, v.w] { out.push_u32_le(x.to_bits()) } }
     }
     out
 }
@@ -178,6 +193,15 @@ struct Object {
     to_light: vec4<f32>,
     light_color: vec4<f32>,
     ambient: vec4<f32>,
+    // Where the camera is, in the world.
+    camera_position: vec4<f32>,
+    // The material's metallic, then its roughness.
+    surface: vec4<f32>,
+    // Takes the world to the far light's shadow map (pulse.Light.shadow_from_world); the identity without shadows.
+    shadow_from_world: mat4x4<f32>,
+    // pulse.MAX_POINT_LIGHTS point lights, two vectors each: the position and the range, then the color times the
+    // strength. A light that is not there has range 0 and gives nothing.
+    point_lights: array<vec4<f32>, 8>,
 }
 struct Sprites {
     clip_from_world: mat4x4<f32>,
