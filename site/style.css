@@ -97,15 +97,35 @@ kbd {
 .choices:empty { display: none; }
 .choices:not(:empty)::after { content: ""; width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 
-/* Phones keep the examples on the left, as a narrow rail of thumbnails. */
+/* Phones stack everything: a slim header, the picture across the whole width, the examples as a strip that scrolls
+   sideways, then what the example is. The page scrolls instead of squeezing the picture. */
 @media (max-width: 760px) {
-  body { grid-template-columns: 84px 1fr; }
-  .side { padding: 12px 6px; }
-  .side header { justify-content: center; padding: 0; margin-bottom: 12px; }
-  .brand span, .source, .tagline, .list small { display: none; }
-  .list a { grid-template-columns: 1fr; gap: 3px; padding: 4px; text-align: center; }
+  body { display: flex; flex-direction: column; height: auto; min-height: 100dvh; }
+  .side, .stage { display: contents; }
+  .side header { order: 0; padding: 10px 14px; background: var(--side); border-bottom: 1px solid var(--line); }
+  .tagline { display: none; }
+  .view { order: 1; height: 62dvh; min-height: 280px; max-height: 135vw; }
+  .side nav { order: 2; background: var(--side); border-bottom: 1px solid var(--line); }
+  .list {
+    grid-auto-flow: column; grid-auto-columns: 96px; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain;
+    padding: 8px 14px; scroll-padding-inline: 14px; scroll-snap-type: x proximity; scrollbar-width: none;
+  }
+  .list::-webkit-scrollbar { display: none; }
+  .list a { grid-template-columns: 1fr; gap: 4px; padding: 4px; text-align: center; scroll-snap-align: start; }
+  .list a[aria-current="page"] { box-shadow: inset 0 -2px var(--accent); }
   .list img { width: 100%; height: auto; aspect-ratio: 4 / 3; }
   .list a > span { min-width: 0; }
-  .list b { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .info { padding: 12px 14px 16px; }
+  .list b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list small { display: none; }
+  .info { order: 3; flex: 1; border-top: 0; padding: 14px 14px 24px; gap: 14px; }
+  .about { flex-basis: 100%; }
+  .buttons { width: 100%; }
+  .buttons button { flex: 1; min-height: 42px; }
+  .stats { top: 8px; left: 8px; padding: 6px 8px; font-size: 11px; }
+  .graph { width: 96px; height: 22px; }
+}
+
+/* Touch screens have no keys to press. */
+@media (hover: none) and (pointer: coarse) {
+  .about .keys { display: none; }
 }

@@ -99,8 +99,12 @@ async function select(name) {
   if (document.pointerLockElement) document.exitPointerLock()
   history.replaceState(null, '', `#${name}`)
   for (const a of document.querySelectorAll('.list a')) {
-    if (a.dataset.demo === name) a.setAttribute('aria-current', 'page')
-    else a.removeAttribute('aria-current')
+    if (a.dataset.demo !== name) a.removeAttribute('aria-current')
+    else {
+      a.setAttribute('aria-current', 'page')
+      // On a phone the examples are a strip that scrolls sideways: keep the chosen one in view.
+      a.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
   }
   notice.querySelector('.fallback')?.setAttribute('src', `screenshots/${name}.png`)
   const info = INFO[name]
