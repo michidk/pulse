@@ -57,10 +57,12 @@ export async function loadEngine(fetchBytes) {
   }
   // What goes after the text of every shader file, as on the desktop (`pulse.shader_source`), the shader of post
   // processing (`pulse.POST_SHADER`), the one of gizmos (`pulse.GIZMO_SHADER`, which a frame names `pulse:gizmo`),
-  // the lit shader (`pulse.PBR_SHADER`, named `pulse:pbr`) and the one of the shadow map (`pulse.SHADOW_SHADER`).
+  // the lit shader (`pulse.PBR_SHADER`, named `pulse:pbr`) and those of the shadow maps (`pulse.SHADOW_SHADER` and
+  // `pulse.POINT_SHADOW_SHADER`).
   return {
     pulse, physics, prelude: text(pulse.pulse_web_prelude), postShader: text(pulse.pulse_web_post_shader),
     gizmoShader: text(pulse.pulse_web_gizmo_shader), pbrShader: text(pulse.pulse_web_pbr_shader), shadowShader: text(pulse.pulse_web_shadow_shader),
+    pointShadowShader: text(pulse.pulse_web_point_shadow_shader),
   }
 }
 
@@ -175,9 +177,13 @@ export function parseFrame(bytes) {
   for (let n = r.u32(); n > 0; n--) levels.push([r.u32(), r.u32()])
   const steps = []
   for (let n = r.u32(); n > 0; n--) steps.push({ entry: POST_ENTRY[r.u32()], source: r.u32(), second: r.u32(), dest: r.u32(), uniform: r.run() })
-  // The far light's shadow map: its size (0 when no draw is lit) and the meshes that cast, seen from the light.
+  // The shadow maps: the far light's size and the size of a face of the point lights' map (both 0 when no draw is
+  // lit), whether the far light and a point light cast, and the meshes that cast, seen from the far light.
   const size = r.u32()
+  const face = r.u32()
+  const casting = r.u32()
+  const [sun, points] = [(casting & 1) !== 0, (casting & 2) !== 0]
   const casters = []
   for (let n = r.u32(); n > 0; n--) casters.push({ mesh: r.u32(), flags: r.u32(), uniform: r.run() })
-  return { clear, draws, post: { levels, steps }, shadow: { size, casters } }
+  return { clear, draws, post: { levels, steps }, shadow: { size, face, sun, points, casters } }
 }

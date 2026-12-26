@@ -54,6 +54,7 @@ export class Renderer {
     this.gizmoShader = engine.gizmoShader
     this.pbrShader = engine.pbrShader
     this.shadowShader = engine.shadowShader
+    this.pointShadowShader = engine.pointShadowShader
     this.shadow = null
     this.postShader = engine.postShader
     this.postModule = null
@@ -70,6 +71,10 @@ export class Renderer {
     this.meshes = []
     this.textures = []
     this.depth = null
+    // What the lit shader reads for a material without a texture, as on the desktop: one white pixel.
+    const white = device.createTexture({ size: [1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+    device.queue.writeTexture({ texture: white }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1])
+    this.white = white.createView()
   }
 
   /// Puts the meshes and textures of an example on the GPU, in place of those before.
@@ -106,11 +111,12 @@ export class Renderer {
       if (errors.length) throw Error(errors.map((m) => `${d.shader}:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
       this.shaders.set(d.shader, module)
     }
-    if (frame.shadow.size && !this.shaders.has('pulse:shadow')) {
-      const module = this.device.createShaderModule({ label: 'pulse:shadow', code: this.shadowShader + this.prelude })
+    for (const [name, code, wanted] of [['pulse:shadow', this.shadowShader, frame.shadow.size], ['pulse:point_shadow', this.pointShadowShader, frame.shadow.points]]) {
+      if (!wanted || this.shaders.has(name)) continue
+      const module = this.device.createShaderModule({ label: name, code: code + this.prelude })
       const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
-      if (errors.length) throw Error(errors.map((m) => `shadow map:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
-      this.shaders.set('pulse:shadow', module)
+      if (errors.length) throw Error(errors.map((m) => `${name}:${m.lineNum}:${m.linePos}: ${m.message}`).join('\n'))
+      this.shaders.set(name, module)
     }
     if (frame.post.steps.length && !this.postModule) {
       const module = this.device.createShaderModule({ label: 'pulse post processing', code: this.postShader })
@@ -151,11 +157,11 @@ export class Renderer {
       if (d.uniform.length) {
         s.uniform = this.device.createBuffer({ size: d.uniform.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
         const entries = [{ binding: 0, resource: { buffer: s.uniform } }]
-        if (d.texture !== NONE) {
-          entries.push({ binding: 1, resource: this.textures[d.texture].view }, { binding: 2, resource: this.sampler })
-        } else if (d.shader === 'pulse:pbr') {
-          entries.push({ binding: 1, resource: this.shadow.view })
+        // The lit shader always reads a texture, white without one, then the two shadow maps.
+        if (d.texture !== NONE || d.shader === 'pulse:pbr') {
+          entries.push({ binding: 1, resource: d.texture !== NONE ? this.textures[d.texture].view : this.white }, { binding: 2, resource: this.sampler })
         }
+        if (d.shader === 'pulse:pbr') entries.push({ binding: 3, resource: this.shadow.view }, { binding: 4, resource: this.shadow.points.view })
         s.group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
       }
       this.slots.set(key, s)
@@ -212,40 +218,50 @@ export class Renderer {
     return this.post
   }
 
-  /// As pkg/render does it: the shadow map, cleared to depth 1, with each caster seen from the far light. Made once.
+  /// As pkg/render does it: the shadow maps, made once and each cleared to depth 1. The far light's has each caster
+  /// seen from the light when it casts shadows; the point lights', when one casts, has each caster drawn 24 times.
   drawShadow(encoder, shadow) {
     if (!this.shadow) {
-      const texture = (format, usage) => this.device.createTexture({ size: [shadow.size, shadow.size], format, usage })
-      const map = texture(HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)
-      this.shadow = { map, view: map.createView(), depth: texture('depth32float', GPUTextureUsage.RENDER_ATTACHMENT), slots: [] }
-      const module = this.shaders.get('pulse:shadow')
-      this.shadow.pipeline = this.device.createRenderPipeline({
-        label: 'pulse shadows', layout: 'auto',
-        vertex: { module, entryPoint: 'vs_main', buffers: [VERTEX] },
-        fragment: { module, entryPoint: 'fs_main', targets: [{ format: HDR }] },
-        primitive: { topology: 'triangle-list', cullMode: 'none' },
-        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-      })
-    }
-    const s = this.shadow
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: s.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 1, g: 0, b: 0, a: 1 } }],
-      depthStencilAttachment: { view: s.depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
-    })
-    pass.setPipeline(s.pipeline)
-    shadow.casters.forEach((c, i) => {
-      if (!s.slots[i]) {
-        const uniform = this.device.createBuffer({ size: c.uniform.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-        s.slots[i] = { uniform, group: this.device.createBindGroup({ layout: s.pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] }) }
+      const map = (width, height) => {
+        const texture = (format, usage) => this.device.createTexture({ size: [width, height], format, usage })
+        const color = texture(HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)
+        return { view: color.createView(), depth: texture('depth32float', GPUTextureUsage.RENDER_ATTACHMENT).createView(), slots: [] }
       }
-      this.device.queue.writeBuffer(s.slots[i].uniform, 0, c.uniform)
-      const m = this.meshes[c.mesh]
-      pass.setBindGroup(0, s.slots[i].group)
-      pass.setVertexBuffer(0, m.vertices)
-      pass.setIndexBuffer(m.indices, 'uint32')
-      pass.drawIndexed(m.count)
+      this.shadow = map(shadow.size, shadow.size)
+      this.shadow.points = map(shadow.face * 6, shadow.face * 4)
+    }
+    const pipeline = (name) => this.device.createRenderPipeline({
+      label: name, layout: 'auto',
+      vertex: { module: this.shaders.get(name), entryPoint: 'vs_main', buffers: [VERTEX] },
+      fragment: { module: this.shaders.get(name), entryPoint: 'fs_main', targets: [{ format: HDR }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
     })
-    pass.end()
+    const run = (m, name, casts, instances) => {
+      m.pipeline ??= pipeline(name)
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: m.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 1, g: 0, b: 0, a: 1 } }],
+        depthStencilAttachment: { view: m.depth, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
+      })
+      pass.setPipeline(m.pipeline)
+      if (casts) {
+        shadow.casters.forEach((c, i) => {
+          if (!m.slots[i]) {
+            const uniform = this.device.createBuffer({ size: c.uniform.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+            m.slots[i] = { uniform, group: this.device.createBindGroup({ layout: m.pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] }) }
+          }
+          this.device.queue.writeBuffer(m.slots[i].uniform, 0, c.uniform)
+          const mesh = this.meshes[c.mesh]
+          pass.setBindGroup(0, m.slots[i].group)
+          pass.setVertexBuffer(0, mesh.vertices)
+          pass.setIndexBuffer(mesh.indices, 'uint32')
+          pass.drawIndexed(mesh.count, instances)
+        })
+      }
+      pass.end()
+    }
+    run(this.shadow, 'pulse:shadow', shadow.sun, 1)
+    if (shadow.points) run(this.shadow.points, 'pulse:point_shadow', true, 24)
   }
 
   draw(frame) {

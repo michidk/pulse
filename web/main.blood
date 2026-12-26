@@ -135,6 +135,10 @@ pub fn pulse_web_pbr_shader(mut out: [u8]) -> u32 { copy_out(pulse.PBR_SHADER, m
 @export("pulse_web_shadow_shader")
 pub fn pulse_web_shadow_shader(mut out: [u8]) -> u32 { copy_out(pulse.SHADOW_SHADER, mut out) }
 
+/// The shader of the point lights' shadow map, without the prelude.
+@export("pulse_web_point_shadow_shader")
+pub fn pulse_web_point_shadow_shader(mut out: [u8]) -> u32 { copy_out(pulse.POINT_SHADOW_SHADER, mut out) }
+
 /// Copies as much of `text` as fits into `out` and returns its whole length.
 priv fn copy_out(text: str, mut out: [u8]) -> u32 {
     let bytes = std.bytes.of_str(text)

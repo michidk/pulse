@@ -38,7 +38,7 @@ const INFO = {
   },
   lighting: {
     title: 'Lighting', tag: 'PBR, shadows, lamps',
-    summary: 'Pulse\'s lit shader: metallic and rough surfaces after Cook and Torrance, a low sun whose shadow map gives soft-edged shadows, three colored lamps that circle the balls, and light from the sky. Roughness rises from left to right, plastic in front and gold behind; the picture is drawn in HDR and finished with bloom and the ACES curve.',
+    summary: 'Pulse\'s lit shader: metallic and rough surfaces after Cook and Torrance, a low sun whose shadow map gives soft-edged shadows, three colored lamps that circle the balls and cast their own shadows, a checkered crate whose texture the lit shader reads, and light from the sky. Roughness rises from left to right, plastic in front and gold behind; the picture is drawn in HDR and finished with bloom and the ACES curve.',
     keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> to turn the sun`,
   },
 }

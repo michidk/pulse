@@ -1,5 +1,6 @@
 /// The acceptance checks of the lighting example, on pixels read back from the GPU: the pillar's shadow, the
-/// highlight of smooth gold, and the color each lamp throws on the floor, each beside a picture without it.
+/// highlight of smooth gold, the color each lamp throws on the floor, the shadow a lamp casts and the crate's
+/// texture, each beside a picture without it.
 /// `pulse verify lighting` runs them through this binary.
 namespace lighting.host
 
@@ -55,6 +56,42 @@ priv fn shadow_ratio(shot: pulse.host.Shot, frame: pulse.Frame) -> Result<f32, s
 /// The place in a frame's draws of gold ball `i`: after the floor and the pillar, the balls go plastic, gold.
 priv fn gold_draw(i: u64) -> u64 { 2 + 2 * i + 1 }
 
+/// The place of the crate in a frame's draws: after the balls.
+priv fn crate_draw() -> u64 { 2 + 2 * lighting.BALLS }
+
+/// A frame lit by nothing but lamp 1, behind the balls, ten times as strong, with or without its shadows.
+priv fn by_lamp(frame: pulse.Frame, lamp: pulse.PointLight, shadows: bool) -> pulse.Frame {
+    let out = frame.clone()
+    out.light.color = math.Vec3.ZERO
+    out.light.ambient = math.Vec3.ZERO
+    out.point_lights = [pulse.PointLight { position: lamp.position, color: lamp.color.scale(10.0), range: lamp.range, shadows }]
+    out
+}
+
+/// Where the middle of gold ball 1's shadow falls on the floor in the light of `lamp`: toward the camera, between the
+/// first two plastic balls.
+priv fn lamp_shade(lamp: pulse.PointLight) -> math.Vec3 {
+    let c = lighting.ball_at(1, 1)
+    let p = lamp.position.add(c.sub(lamp.position).scale(lamp.position.y / (lamp.position.y - c.y)))
+    math.Vec3.new(p.x, 0.0, p.z)
+}
+
+/// A place on the floor that lamp 1 lights from as far away, in no shadow, in view.
+priv const LAMP_LIT: math.Vec3 = math.Vec3 { x: 3.8, y: 0.0, z: -1.0 }
+
+/// How much the brightness of two places of a picture differs, or -1 if one is outside it.
+priv fn contrast(s: pulse.host.Shot, f: pulse.Frame, a: math.Vec3, b: math.Vec3) -> i64 {
+    let (.Some(x), .Some(y)) = (seen(s, f, a), seen(s, f, b)) else { return -1 }
+    let d = brightness(x).to_i64() - brightness(y).to_i64()
+    if d < 0 { 0 - d } else { d }
+}
+
+/// How much brighter a place is without the lamp's shadows than with them.
+priv fn shade_ratio(with: pulse.host.Shot, without: pulse.host.Shot, frame: pulse.Frame, place: math.Vec3) -> Result<(f32, u32), str> {
+    let (.Some(dark), .Some(bright)) = (seen(with, frame, place), seen(without, frame, place)) else { return .Err("a place of the lamp's shadow is outside the picture") }
+    .Ok((brightness(bright).to_f32() / std.num.max(brightness(dark), 1).to_f32(), brightness(bright)))
+}
+
 /// What is wrong with the light of each lamp on the floor under it, between a picture with the lamps and one
 /// without: each must brighten the floor, least in the channel its own color has least of.
 priv fn lamp_faults(lamps: [pulse.PointLight], shot: pulse.host.Shot, frame: pulse.Frame, unlamped: pulse.host.Shot, dark: pulse.Frame) -> Vec<str> {
@@ -85,8 +122,14 @@ fn verify_lighting(dir: str, mut v: pulse.host.Verify) needs { pulse.host.Machin
     unshadowed.light.shadow = .None
     let dull = dark.clone()
     dull.draws[gold_draw(0)].material.roughness = 1.0
-    let shots = try { pulse.host.shoot_all(app.meshes(), [], [frame.clone(), unshadowed.clone(), dull.clone(), dark.clone()], W, H)? } catch { pulse.gpu.Error { message, .. } => return v.add("lighting.shadow", false, message) }
+    let plain = dark.clone()
+    plain.draws[crate_draw()].material.texture = .None
+    let lamp = app.lamps()[1]
+    let (night, open) = (by_lamp(frame, lamp, true), by_lamp(frame, lamp, false))
+    let frames = [frame.clone(), unshadowed.clone(), dull.clone(), dark.clone(), plain.clone(), night.clone(), open.clone()]
+    let shots = try { pulse.host.shoot_all(app.meshes(), app.textures(), frames, W, H)? } catch { pulse.gpu.Error { message, .. } => return v.add("lighting.shadow", false, message) }
     let (shot, flat, matte, unlamped) = (shots[0].clone(), shots[1].clone(), shots[2].clone(), shots[3].clone())
+    let (untextured, shaded, unshaded) = (shots[4].clone(), shots[5].clone(), shots[6].clone())
     let evidence = pulse.host.save(shot, "$dir/lighting.png")
 
     match shadow_ratio(unlamped, dark) {
@@ -108,4 +151,21 @@ fn verify_lighting(dir: str, mut v: pulse.host.Verify) needs { pulse.host.Machin
     let wrong = lamp_faults(lamps, shot, frame, unlamped, dark)
     v.add("lighting.lamps", wrong.is_empty(), if wrong.is_empty() { "the floor under each of the ${lamps.len()} lamps is brighter than without them, least in the channel the lamp has least of" } else { std.text.join(wrong, "; ") }, pulse.host.save(unlamped, "$dir/lighting-unlamped.png"))
     v.add("lighting.lamps_negative_control", !lamp_faults(lamps, unlamped, dark, unlamped, dark).is_empty(), "two pictures without the lamps show no lamp light, so the measure does not pass on its own")
+
+    match shade_ratio(shaded, unshaded, night, lamp_shade(lamp)) {
+        .Ok((r, lit)) => v.add("lighting.lamp_shadow", r > 2.0 && lit >= 30, "in lamp 1's light alone, gold ball 1's shadow on the floor is ${r}x darker than without the lamp's shadows (more than 2), and $lit without them (30 or more)", pulse.host.save(shaded, "$dir/lighting-lamp.png")),
+        .Err(why) => v.add("lighting.lamp_shadow", false, why),
+    }
+    match shade_ratio(shaded, unshaded, night, LAMP_LIT) {
+        .Ok((r, lit)) => v.add("lighting.lamp_shadow_negative_control", r < 1.15 && lit >= 30, "a place the lamp lights in no shadow changes by ${r}x (less than 1.15), at $lit", pulse.host.save(unshaded, "$dir/lighting-lamp-unshadowed.png")),
+        .Err(why) => v.add("lighting.lamp_shadow_negative_control", false, why),
+    }
+
+    // Two neighboring squares of the crate's front, one light and one dark, in the sun alone.
+    let h = lighting.CRATE_HALF
+    let (one, two) = (lighting.CRATE.add(math.Vec3.new(-0.75 * h, -0.75 * h, h)), lighting.CRATE.add(math.Vec3.new(-0.25 * h, -0.75 * h, h)))
+    let textured = contrast(unlamped, dark, one, two)
+    v.add("lighting.texture", textured > 60, "two neighboring squares of the crate's checkered front differ by $textured in brightness (more than 60)")
+    let untextured_contrast = contrast(untextured, plain, one, two)
+    v.add("lighting.texture_negative_control", untextured_contrast >= 0 && untextured_contrast < 15, "without its texture, the same two places differ by $untextured_contrast (less than 15)", pulse.host.save(untextured, "$dir/lighting-untextured.png"))
 }

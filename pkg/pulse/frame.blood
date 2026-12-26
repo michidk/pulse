@@ -51,6 +51,9 @@ namespace pulse
     pub metallic: f32 = 0.0
     /// For the lit shader: from 0, a mirror, to 1, chalk.
     pub roughness: f32 = 0.5
+    /// Whether an opaque mesh of it casts shadows. Leave it out for what stands in for a light, such as a lamp's bulb,
+    /// which would otherwise shut its own light in.
+    pub cast_shadows: bool = true
 }
 
 /// Many small squares that face the camera, drawn in one call.
@@ -154,7 +157,7 @@ pub fn object_bytes(clip_from_world: math.Mat4, d: Draw, f: Frame) -> Vec<u8> {
     for v in vectors { for x in [v.x, v.y, v.z, v.w] { out.push_u32_le(x.to_bits()) } }
     push_mat4(mut out, l.shadow_from_world())
     for i in 0..MAX_POINT_LIGHTS {
-        let (place, color) = if i < f.point_lights.len() { (f.point_lights[i].position.extend(f.point_lights[i].range), f.point_lights[i].color.extend(0.0)) } else { (math.Vec4.ZERO, math.Vec4.ZERO) }
+        let (place, color) = if i < f.point_lights.len() { (f.point_lights[i].position.extend(f.point_lights[i].range), f.point_lights[i].color.extend(if f.point_lights[i].shadows { 1.0 } else { 0.0 })) } else { (math.Vec4.ZERO, math.Vec4.ZERO) }
         for v in [place, color] { for x in [v.x, v.y, v.z, v.w] { out.push_u32_le(x.to_bits()) } }
     }
     out
@@ -200,7 +203,7 @@ struct Object {
     // Takes the world to the far light's shadow map (pulse.Light.shadow_from_world); the identity without shadows.
     shadow_from_world: mat4x4<f32>,
     // pulse.MAX_POINT_LIGHTS point lights, two vectors each: the position and the range, then the color times the
-    // strength. A light that is not there has range 0 and gives nothing.
+    // strength, with w 1 if it casts shadows. A light that is not there has range 0 and gives nothing.
     point_lights: array<vec4<f32>, 8>,
 }
 struct Sprites {

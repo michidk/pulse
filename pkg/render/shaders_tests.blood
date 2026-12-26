@@ -42,7 +42,7 @@ test "the shader of post processing compiles, with a fragment function for each 
 }
 
 test "the lit shader and the shader of the shadow map compile, with both stages" {
-    for (path, wgsl) in [(pulse.PBR_SHADER_PATH, pulse.PBR_SHADER), ("pulse:shadow", pulse.SHADOW_SHADER)] {
+    for (path, wgsl) in [(pulse.PBR_SHADER_PATH, pulse.PBR_SHADER), ("pulse:shadow", pulse.SHADOW_SHADER), ("pulse:point_shadow", pulse.POINT_SHADOW_SHADER)] {
         let got = compiled(path, wgsl)
         if got is .Err(why) { return assert why == "" }
         let .Ok(m) = got else { return assert false }

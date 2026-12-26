@@ -266,16 +266,16 @@ pub fn Gpu.write_instances(g: Gpu, b: InstanceBuffer, bytes: [u8]) needs { Host 
     priv group: bgpu.BindGroup
 }
 
-/// A uniform of `size` bytes for one pipeline.
-pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64, texture: Option<Texture> = .None, canvas: Option<Canvas> = .None) -> Uniform needs { Host } {
+/// A uniform of `size` bytes for one pipeline, at binding 0: then the texture and its sampler at bindings 1 and 2, if
+/// there is one, and the canvases at the bindings after.
+pub fn Gpu.create_uniform(g: Gpu, pipeline: Pipeline, size: u64, texture: Option<Texture> = .None, canvases: Vec<Canvas> = []) -> Uniform needs { Host } {
     let buffer = g.device.create_buffer(label: "pulse uniform", size: size, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
     let entries: Vec<bgpu.BindGroupEntry> = [.{ binding: 0, resource: buffer.as_entire_binding() }]
     if texture is .Some(t) {
         entries.push(.{ binding: 1, resource: .TextureView(t.view) })
         entries.push(.{ binding: 2, resource: .Sampler(t.sampler) })
-    } else if canvas is .Some(c) {
-        entries.push(.{ binding: 1, resource: .TextureView(c.view) })
     }
+    for c in canvases { entries.push(.{ binding: entries.len().to_u32(), resource: .TextureView(c.view) }) }
     let group = g.device.create_bind_group(layout: g.device.get_bind_group_layout(pipeline.raw, 0), entries: entries)
     Uniform { buffer, group }
 }
@@ -337,11 +337,11 @@ pub fn Pass.draw(mut p: Pass, vertices: u32) {
 /// What the shader reads as its uniform, for the draws that follow.
 pub fn Pass.bind_uniform(mut p: Pass, u: Uniform) { p.pass.set_bind_group(0, u.group) }
 
-/// Draws every triangle of a mesh.
-pub fn Pass.draw_mesh(mut p: Pass, m: MeshBuffers) {
+/// Draws every triangle of a mesh, `instances` times: the shader tells them apart by `instance_index`.
+pub fn Pass.draw_mesh(mut p: Pass, m: MeshBuffers, instances: u32 = 1) {
     p.pass.set_vertex_buffer(0, m.vertices)
     p.pass.set_index_buffer(m.indices, .Uint32)
-    p.pass.draw_indexed(0..m.index_count.to_u64())
+    p.pass.draw_indexed(0..m.index_count.to_u64(), 0, 0..instances.to_u64())
     p.draws += 1
 }
 

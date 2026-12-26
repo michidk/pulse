@@ -167,14 +167,18 @@ mipmaps. Normals go to the world by the inverse transpose, so uneven scale keeps
 `pulse verify` computes the same sum on the CPU for four points of a textured sign and compares it to the pixels.
 
 A material whose shader is `pulse:pbr` is drawn by the engine's lit shader (`pulse.PBR_SHADER`), as Bevy's standard
-material is: `metallic` and `roughness` on the material, highlights after Cook and Torrance (GGX, the
-height-correlated Smith term, Schlick's Fresnel), up to four `Frame.point_lights` that fade out at their `range`, and
-light from everywhere that is the ambient color from above and lit ground from below, reflected by Karis's fit. A
-white surface facing a light of color 1 gives back 1, as in the simple shaders. When `Light.shadow` is set, the
-renderer first draws a 2048 x 2048 shadow map of the opaque meshes seen from the far light, over the box it names
-(`pulse.SHADOW_SHADER`, depth packed into two channels of the same RGBA16F canvas post processing draws on), and the lit shader reads it with 3 x 3 samples for soft edges. Point lights cast no shadows and the lit
-shader takes no texture yet. `examples/lighting` shows it all; its checks measure the pillar's shadow, the highlight
-of smooth gold and the color of each lamp, each beside a picture without it.
+material is: `metallic` and `roughness` on the material, its texture (if any) times the base color, highlights after
+Cook and Torrance (GGX, the height-correlated Smith term, Schlick's Fresnel), up to four `Frame.point_lights` that fade
+out at their `range`, and light from everywhere that is the ambient color from above and lit ground from below,
+reflected by Karis's fit. A white surface facing a light of color 1 gives back 1, as in the simple shaders. When
+`Light.shadow` is set, the renderer first draws a 2048 x 2048 shadow map of the opaque meshes seen from the far light,
+over the box it names (`pulse.SHADOW_SHADER`); a point light with `shadows` gets six 512 x 512 faces, one tile each
+in a map of 6 x 4 tiles (`pulse.POINT_SHADOW_SHADER`): each caster is drawn once with 24 instances, and each instance
+keeps to its tile. Both maps pack depth into two channels of the same RGBA16F canvas post processing draws on, and
+the lit shader reads them with 3 x 3 samples for soft edges. A material with `cast_shadows` off, such as a lamp's
+bulb, casts none. Normal, emissive and occlusion maps, spot lights and reflections of an environment map are not
+there yet. `examples/lighting` shows it all; its checks measure the pillar's shadow, the highlight of smooth gold,
+the color of each lamp, a lamp's shadow and the crate's texture, each beside a picture without it.
 
 ## Instances and blending
 

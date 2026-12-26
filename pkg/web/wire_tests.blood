@@ -9,9 +9,10 @@ test "a frame starts with its magic, its draw count and its clear color, and pad
     // The path takes 4 + 8 bytes, then the flags.
     assert u32_at(b, 24) == 6 && u32_at(b, 36) == CULL_BACK | (2 << BLEND_SHIFT)
     assert u32_at(b, 40) == NONE && u32_at(b, 44) == NONE && u32_at(b, 48) == 3 && u32_at(b, 52) == 0
-    // No uniform and no instances: two empty runs; then no bloom pictures, no steps of post processing, no shadow map
-    // and no casters.
-    assert u32_at(b, 56) == 0 && u32_at(b, 60) == 0 && u32_at(b, 64) == 0 && u32_at(b, 68) == 0 && u32_at(b, 72) == 0 && u32_at(b, 76) == 0 && b.len() == 80
+    // No uniform and no instances: two empty runs; then no bloom pictures, no steps of post processing, no shadow maps,
+    // nothing that casts and no casters.
+    assert u32_at(b, 56) == 0 && u32_at(b, 60) == 0 && u32_at(b, 64) == 0 && u32_at(b, 68) == 0 && u32_at(b, 72) == 0 && u32_at(b, 76) == 0
+    assert u32_at(b, 80) == 0 && u32_at(b, 84) == 0 && b.len() == 88
 }
 
 test "a mesh draw carries the uniform the desktop renderer writes" {
@@ -35,7 +36,7 @@ test "assets hold each mesh's vertices and indices, and each texture's pixels" {
 test "a batch of no instances is left out" {
     let none = pulse.Draw { material: pulse.Material { shader: "p.wgsl" }, vertices: 6, instances: .Some(pulse.Instances.sized(0)) }
     let b = frame_bytes(pulse.Frame { draws: [none] }, 4, 4)
-    assert u32_at(b, 4) == 0 && b.len() == 40
+    assert u32_at(b, 4) == 0 && b.len() == 48
 }
 
 test "a frame with post processing carries its bloom pictures and steps after the draws" {
@@ -48,8 +49,8 @@ test "a frame with post processing carries its bloom pictures and steps after th
     // The first step goes down from the HDR picture to the first bloom picture.
     assert u32_at(b, 48) == 0 && u32_at(b, 52) == pulse.POST_HDR && u32_at(b, 60) == 1 && u32_at(b, 64) == pulse.POST_SIZE.to_u32()
     assert b[68..68 + pulse.POST_SIZE] == plan.steps[0].uniform
-    // The finish is the last step; the shadow map's size and count of casters follow it.
-    let last = b.len() - 8 - 4 - 4 * 4 - pulse.POST_SIZE
+    // The finish is the last step; the shadow maps' sizes, what casts and the count of casters follow it.
+    let last = b.len() - 16 - 4 - 4 * 4 - pulse.POST_SIZE
     assert u32_at(b, last) == 2 && u32_at(b, last + 4) == pulse.POST_HDR && u32_at(b, last + 8) == 1 && u32_at(b, last + 12) == pulse.POST_TARGET
 }
 
@@ -66,12 +67,21 @@ test "a lit frame with shadows carries the shadow map's size and each caster see
     let frame = pulse.Frame { light: sun, draws: [ground.clone(), glass.clone()] }
     assert frame.lit() && frame.shadow_casters() == [0u64]
     let b = frame_bytes(frame, 4, 4)
-    // The shadow map comes last: its size, one caster, its mesh and flags, and a uniform seen from above.
-    let tail = b.len() - 4 - pulse.OBJECT_SIZE - 16
-    assert u32_at(b, tail) == pulse.SHADOW_SIZE && u32_at(b, tail + 4) == 1 && u32_at(b, tail + 8) == 0 && u32_at(b, tail + 16) == pulse.OBJECT_SIZE.to_u32()
-    assert b[tail + 20..b.len()] == pulse.object_bytes(sun.shadow_from_world(), ground, frame)
-    // Without shadows a lit frame still gets a map, with nothing on it; an unlit one gets none.
+    // The shadow maps come last: their sizes, the far light casting, one caster, its mesh and flags, and a uniform seen
+    // from above.
+    let tail = b.len() - 4 - pulse.OBJECT_SIZE - 24
+    assert u32_at(b, tail) == pulse.SHADOW_SIZE && u32_at(b, tail + 4) == pulse.POINT_SHADOW_SIZE && u32_at(b, tail + 8) == 1
+    assert u32_at(b, tail + 12) == 1 && u32_at(b, tail + 16) == 0 && u32_at(b, tail + 24) == pulse.OBJECT_SIZE.to_u32()
+    assert b[tail + 28..b.len()] == pulse.object_bytes(sun.shadow_from_world(), ground, frame)
+    // Without shadows a lit frame still gets the maps, with nothing on them.
     let unshadowed = pulse.Frame { draws: [ground.clone()] }
     let ub = frame_bytes(unshadowed, 4, 4)
-    assert u32_at(ub, ub.len() - 8) == pulse.SHADOW_SIZE && u32_at(ub, ub.len() - 4) == 0
+    assert u32_at(ub, ub.len() - 16) == pulse.SHADOW_SIZE && u32_at(ub, ub.len() - 8) == 0 && u32_at(ub, ub.len() - 4) == 0
+    // A point light with shadows casts alone, and its flag reaches the uniform.
+    let lamp = pulse.PointLight { position: math.Vec3.new(0.0, 2.0, 0.0), shadows: true }
+    let lamped = pulse.Frame { draws: [ground.clone()], point_lights: [lamp] }
+    let lb = frame_bytes(lamped, 4, 4)
+    let lamp_tail = lb.len() - 4 - pulse.OBJECT_SIZE - 24
+    assert lamped.point_shadows() && u32_at(lb, lamp_tail + 8) == 2 && u32_at(lb, lamp_tail + 12) == 1
+    assert std.f32.from_bits(u32_at(pulse.object_bytes(math.Mat4.IDENTITY, ground, lamped), 352 + 28)) == 1.0
 }

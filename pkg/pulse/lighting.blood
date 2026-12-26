@@ -1,10 +1,11 @@
 /// Physically based lighting, in the manner of Bevy's `StandardMaterial`: a lit shader built into the engine
 /// ([[PBR_SHADER_PATH]]) that takes a material's metal and roughness, the far light with its shadows, up to
-/// [[MAX_POINT_LIGHTS]] point lights, and the light from everywhere. Light is in linear light and may be brighter than
+/// [[MAX_POINT_LIGHTS]] point lights with their shadows, the material's texture, and the light from everywhere. Light is in linear light and may be brighter than
 /// 1; a frame that uses it usually tone maps ([[Post]]).
 namespace pulse
 
-/// What a material names to be drawn by Pulse's lit shader, [[PBR_SHADER]]. It takes no texture.
+/// What a material names to be drawn by Pulse's lit shader, [[PBR_SHADER]]. Its texture, if any, multiplies the base
+/// color.
 pub const PBR_SHADER_PATH: str = "pulse:pbr"
 
 /// At most this many of [[Frame.point_lights]] light a frame; the rest are left out.
@@ -12,6 +13,10 @@ pub const MAX_POINT_LIGHTS: u64 = 4
 
 /// The width and height of the far light's shadow map, in texels.
 pub const SHADOW_SIZE: u32 = 2048
+
+/// The width and height of one face of a point light's shadow map, in texels. The six faces of each of the
+/// [[MAX_POINT_LIGHTS]] lights are tiles of one map, a row for each light.
+pub const POINT_SHADOW_SIZE: u32 = 512
 
 /// A light at a point that shines all around, like a bulb.
 @derive(Copy, Eq) pub struct PointLight {
@@ -21,6 +26,8 @@ pub const SHADOW_SIZE: u32 = 2048
     pub color: math.Vec3 = math.Vec3.ONE
     /// Beyond this distance it gives nothing; it fades out smoothly before.
     pub range: f32 = 10.0
+    /// Whether opaque meshes cast shadows in its light, as far as its `range`. Each such light draws them six times.
+    pub shadows: bool = false
 }
 
 /// The part of the world in which the far light casts shadows: a box around `center` that reaches `reach` each way.
@@ -48,14 +55,22 @@ pub fn Camera.position(c: Camera) -> math.Vec3 {
 /// Whether a draw of the frame uses the lit shader, which reads the shadow map: the renderer then draws one first.
 pub fn Frame.lit(f: Frame) -> bool { f.draws.any { d => d.material.shader == PBR_SHADER_PATH } }
 
-/// The places in [[Frame.draws]] of what casts shadows: the opaque, depth tested meshes, when the far light has
-/// shadows and some draw is lit.
+/// Whether a lit frame has a point light with shadows among its first [[MAX_POINT_LIGHTS]]: the renderer then draws
+/// their shadow map too.
+pub fn Frame.point_shadows(f: Frame) -> bool {
+    if !f.lit() { return false }
+    for i in 0..std.num.min(f.point_lights.len(), MAX_POINT_LIGHTS) { if f.point_lights[i].shadows { return true } }
+    false
+}
+
+/// The places in [[Frame.draws]] of what casts shadows: the opaque, depth tested meshes whose material casts, when some
+/// draw is lit and the far light or a point light has shadows.
 pub fn Frame.shadow_casters(f: Frame) -> Vec<u64> {
     let out: Vec<u64> = []
-    if f.light.shadow.is_none() || !f.lit() { return out }
+    if !f.lit() || (f.light.shadow.is_none() && !f.point_shadows()) { return out }
     for i in 0..f.draws.len() {
         let d = f.draws[i]
-        if d.mesh.is_some() && d.instances.is_none() && d.material.depth && d.material.blend is .Opaque { out.push(i) }
+        if d.mesh.is_some() && d.instances.is_none() && d.material.depth && d.material.cast_shadows && d.material.blend is .Opaque { out.push(i) }
     }
     out
 }
@@ -88,7 +103,11 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
 pub const PBR_SHADER: str = """
 // Pulse's lit shader: pulse.PBR_SHADER, drawn for the material shader "pulse:pbr".
 @group(0) @binding(0) var<uniform> object: Object;
-@group(0) @binding(1) var shadow_map: texture_2d<f32>;
+// The material's texture, white without one.
+@group(0) @binding(1) var base_texture: texture_2d<f32>;
+@group(0) @binding(2) var base_sampler: sampler;
+@group(0) @binding(3) var shadow_map: texture_2d<f32>;
+@group(0) @binding(4) var point_shadow_map: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -97,6 +116,7 @@ struct Surface {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
+    @location(3) uv: vec2<f32>,
 }
 
 @vertex
@@ -106,6 +126,7 @@ fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @lo
     s.world = (object.world_from_local * vec4(position, 1.0)).xyz;
     s.normal = (object.normal_from_local * vec4(normal, 0.0)).xyz;
     s.color = color;
+    s.uv = uv;
     return s;
 }
 
@@ -166,6 +187,38 @@ fn sunlit(world: vec3<f32>, n: vec3<f32>) -> f32 {
     return lit / 9.0;
 }
 
+// How much of point light `i` reaches a point, as sunlit() does for the far light, from its shadow map.
+fn lamplit(i: i32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let place = object.point_lights[i * 2];
+    let away = world - place.xyz;
+    let a = abs(away);
+    var f: i32 = 4;
+    if a.x >= a.y && a.x >= a.z {
+        f = select(1i, 0i, away.x > 0.0);
+    } else if a.y >= a.z {
+        f = select(3i, 2i, away.y > 0.0);
+    } else {
+        f = select(5i, 4i, away.z > 0.0);
+    }
+    let tile = vec2<i32>(textureDimensions(point_shadow_map)) / vec2<i32>(6, 4);
+    // One texel of the face where the point is, which grows with the distance.
+    let texel = 2.0 * max(a.x, max(a.y, a.z)) / f32(tile.x);
+    let v = cube_face(f) * (away + n * texel * 1.5);
+    let uv = vec2(v.x / v.z * 0.5 + 0.5, 0.5 - v.y / v.z * 0.5);
+    let corner = tile * vec2(f, i);
+    let middle = vec2<i32>(uv * vec2<f32>(tile));
+    let distance = length(v) / place.w;
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y += 1) {
+        for (var x = -1; x <= 1; x += 1) {
+            let at = corner + clamp(middle + vec2(x, y), vec2(0), tile - vec2(1));
+            let stored = textureLoad(point_shadow_map, at, 0).rg;
+            lit += select(0.0, 1.0, distance - 0.002 <= stored.r + stored.g / 1024.0);
+        }
+    }
+    return lit / 9.0;
+}
+
 // The light from everywhere, from the direction `d`: the sky above, and below, ground of albedo 0.3 in the far
 // light and the sky.
 fn sky(d: vec3<f32>) -> vec3<f32> {
@@ -185,7 +238,8 @@ fn reflected(f0: vec3<f32>, roughness: f32, n_v: f32) -> vec3<f32> {
 fn fs_main(s: Surface) -> @location(0) vec4<f32> {
     let n = normalize(s.normal);
     let v = normalize(object.camera_position.xyz - s.world);
-    let base = object.base_color.rgb * s.color;
+    let texel = textureSample(base_texture, base_sampler, s.uv);
+    let base = object.base_color.rgb * s.color * texel.rgb;
     let metallic = clamp(object.surface.x, 0.0, 1.0);
     // Smoother than this, the highlight of a point light is smaller than a pixel.
     let roughness = clamp(object.surface.y, 0.045, 1.0);
@@ -198,9 +252,89 @@ fn fs_main(s: Surface) -> @location(0) vec4<f32> {
         let to = place.xyz - s.world;
         let d2 = max(dot(to, to), 0.0001);
         let fade = clamp(1.0 - pow(d2 / max(place.w * place.w, 0.0001), 2.0), 0.0, 1.0);
-        color += shade(n, v, to * inverseSqrt(d2), object.point_lights[i * 2 + 1].rgb * fade * fade / d2, diffuse, f0, a);
+        let light = object.point_lights[i * 2 + 1];
+        if fade <= 0.0 {
+            continue;
+        }
+        let shadow = select(1.0, lamplit(i, s.world, n), light.w != 0.0);
+        color += shade(n, v, to * inverseSqrt(d2), light.rgb * fade * fade / d2 * shadow, diffuse, f0, a);
     }
     color += sky(n) * diffuse + sky(reflect(-v, n)) * reflected(f0, roughness, max(dot(n, v), 0.0));
-    return vec4(color, object.base_color.a);
+    return vec4(color, object.base_color.a * texel.a);
+}
+
+// The six faces of a point light's shadow map, +x, -x, +y, -y, +z, -z: the rows are the directions that are right
+// and up in face `f` and the one it looks along.
+fn cube_face(f: i32) -> mat3x3<f32> {
+    switch f {
+        case 0: { return transpose(mat3x3<f32>(vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0))); }
+        case 1: { return transpose(mat3x3<f32>(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(-1.0, 0.0, 0.0))); }
+        case 2: { return transpose(mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0))); }
+        case 3: { return transpose(mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, -1.0, 0.0))); }
+        case 4: { return transpose(mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0))); }
+        default: { return transpose(mat3x3<f32>(vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0))); }
+    }
+}
+"""
+
+/// The shadow map of the point lights with [[PointLight.shadows]]: each caster is drawn in 6 instances for each of
+/// the [[MAX_POINT_LIGHTS]] lights, instance `6 * light + face` into tile (face, light) of a map of 6 x 4 faces of
+/// [[POINT_SHADOW_SIZE]] texels. A face looks 90 degrees each way. What it keeps is the distance from the light over
+/// its range, packed as in [[SHADOW_SHADER]].
+pub const POINT_SHADOW_SHADER: str = """
+// Pulse's point light shadows: pulse.POINT_SHADOW_SHADER. clip_from_local is not used.
+@group(0) @binding(0) var<uniform> object: Object;
+
+struct Seen {
+    @builtin(position) position: vec4<f32>,
+    // The point from the light, in the face: right, up and along.
+    @location(0) face: vec3<f32>,
+    @location(1) @interpolate(flat) light: i32,
+}
+
+@vertex
+fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) color: vec3<f32>, @builtin(instance_index) instance: u32) -> Seen {
+    var s: Seen;
+    let light = i32(instance / 6u);
+    let f = i32(instance % 6u);
+    s.light = light;
+    let place = object.point_lights[light * 2];
+    if object.point_lights[light * 2 + 1].w == 0.0 {
+        // No shadows for this light: nothing is drawn.
+        s.position = vec4(0.0, 0.0, 2.0, 1.0);
+        return s;
+    }
+    let world = (object.world_from_local * vec4(position, 1.0)).xyz;
+    let v = cube_face(f) * (world - place.xyz);
+    s.face = v;
+    let near = 0.02;
+    let far = max(place.w, near * 2.0);
+    // The tile of the face: column f of 6, row `light` of 4 from the top.
+    let middle = vec2(-1.0 + (2.0 * f32(f) + 1.0) / 6.0, 1.0 - (2.0 * f32(light) + 1.0) / 4.0);
+    s.position = vec4(middle * v.z + v.xy * vec2(1.0 / 6.0, 1.0 / 4.0), far / (far - near) * (v.z - near), v.z);
+    return s;
+}
+
+@fragment
+fn fs_main(s: Seen) -> @location(0) vec4<f32> {
+    // What falls outside the face belongs to another tile.
+    if abs(s.face.x) > s.face.z || abs(s.face.y) > s.face.z {
+        discard;
+    }
+    let scaled = min(length(s.face) / object.point_lights[s.light * 2].w, 1.0) * 1024.0;
+    return vec4(floor(scaled) / 1024.0, fract(scaled), 0.0, 1.0);
+}
+
+// The six faces of a point light's shadow map, +x, -x, +y, -y, +z, -z: the rows are the directions that are right
+// and up in face `f` and the one it looks along.
+fn cube_face(f: i32) -> mat3x3<f32> {
+    switch f {
+        case 0: { return transpose(mat3x3<f32>(vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0))); }
+        case 1: { return transpose(mat3x3<f32>(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(-1.0, 0.0, 0.0))); }
+        case 2: { return transpose(mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0))); }
+        case 3: { return transpose(mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, -1.0, 0.0))); }
+        case 4: { return transpose(mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0))); }
+        default: { return transpose(mat3x3<f32>(vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0))); }
+    }
 }
 """

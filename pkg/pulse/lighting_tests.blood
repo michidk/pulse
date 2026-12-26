@@ -26,6 +26,26 @@ test "only lit frames with shadows have casters, and only opaque meshes cast" {
     assert Frame { light: shadowed, draws: [mesh.clone(), sky.clone(), mesh.clone()] }.shadow_casters() == [0u64, 2]
     assert Frame { draws: [mesh.clone()] }.shadow_casters().is_empty() && Frame { draws: [mesh.clone()] }.lit()
     assert Frame { light: shadowed, draws: [sky.clone()] }.shadow_casters().is_empty()
+    let bulb = Draw { material: Material { shader: "lamp.wgsl", cast_shadows: false }, mesh: .Some(MeshId { index: 0 }) }
+    assert Frame { light: shadowed, draws: [mesh.clone(), bulb] }.shadow_casters() == [0u64]
+    // A point light with shadows makes casters too, but only among the first four.
+    let lamp = PointLight { position: math.Vec3.ZERO, shadows: true }
+    assert Frame { draws: [mesh.clone()], point_lights: [lamp] }.shadow_casters() == [0u64]
+    let fifth: Vec<PointLight> = [PointLight { position: math.Vec3.ZERO } for _ in 0..4]
+    fifth.push(lamp)
+    assert !Frame { draws: [mesh.clone()], point_lights: fifth }.point_shadows()
+}
+
+/// The body of `cube_face` in a shader.
+priv fn cube_face_of(wgsl: str) -> str {
+    let after = std.text.splitn(wgsl, "fn cube_face", 2)
+    if after.len() < 2 { return "" }
+    std.text.splitn(after[1], "\n}\n", 2)[0].clone()
+}
+
+test "the lit shader finds a point light's shadow on the faces the shadow map drew them on" {
+    let face = cube_face_of(POINT_SHADOW_SHADER)
+    assert face.len() > 100 && face == cube_face_of(PBR_SHADER)
 }
 
 test "the uniform carries the camera, the material, the shadow matrix and the first four point lights" {

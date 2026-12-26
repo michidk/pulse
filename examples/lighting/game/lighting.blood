@@ -1,6 +1,7 @@
 /// Balls of red plastic and of gold on a stone floor, from mirror smooth on the left to rough on the right, lit
 /// physically by Pulse's lit shader ([[pulse.PBR_SHADER_PATH]]): a low evening sun whose shadows have soft edges, three
-/// colored lamps that circle the balls, and the light of the sky, brighter from above. The picture is drawn in HDR
+/// colored lamps that circle the balls and cast shadows of their own, a checkered crate whose texture the lit shader
+/// reads, and the light of the sky, brighter from above. The picture is drawn in HDR
 /// and finished with bloom and the ACES curve. The arrows turn the camera, the wheel zooms, and J, L, I and K turn the
 /// sun.
 namespace lighting
@@ -28,6 +29,21 @@ pub const GOLD: math.Vec3 = math.Vec3 { x: 1.0, y: 0.71, z: 0.29 }
 /// its size.
 pub const PILLAR: math.Vec3 = math.Vec3 { x: -5.0, y: 1.5, z: -2.0 }
 pub const PILLAR_HALF: math.Vec3 = math.Vec3 { x: 0.35, y: 1.5, z: 0.35 }
+
+/// A crate in front, checkered by [[checker]]: where it stands, and half its size.
+pub const CRATE: math.Vec3 = math.Vec3 { x: -0.9, y: 0.4, z: 2.5 }
+pub const CRATE_HALF: f32 = 0.4
+/// The crate's texture: 4 x 4 squares of light and dark wood, 16 pixels each.
+pub fn checker() -> pulse.Texture {
+    let pixels: Vec<u8> = []
+    for y in 0..64u64 {
+        for x in 0..64u64 {
+            let light = (x / 16 + y / 16) % 2 == 0
+            for c in if light { [214u8, 178, 122, 255] } else { [92u8, 60, 38, 255] } { pixels.push(c) }
+        }
+    }
+    pulse.Texture { name: "checker", width: 64, height: 64, pixels }
+}
 
 /// The lamps go around the middle at this distance and height, a full turn in 12 seconds.
 pub const LAMP_ORBIT: f32 = 3.4
@@ -61,7 +77,7 @@ pub fn Studio.lamps(s: Studio) -> Vec<pulse.PointLight> {
     let out: Vec<pulse.PointLight> = []
     for i in 0..LAMP_COLORS.len() {
         let a = s.turn + i.to_f32() * 2.0943952
-        out.push(pulse.PointLight { position: math.Vec3.new(LAMP_ORBIT * std.f32.sin(a), LAMP_HEIGHT, LAMP_ORBIT * std.f32.cos(a)), color: LAMP_COLORS[i], range: 8.0 })
+        out.push(pulse.PointLight { position: math.Vec3.new(LAMP_ORBIT * std.f32.sin(a), LAMP_HEIGHT, LAMP_ORBIT * std.f32.cos(a)), color: LAMP_COLORS[i], range: 8.0, shadows: true })
     }
     out
 }
@@ -87,7 +103,7 @@ impl pulse.App for Studio {
         Studio { orbit: pulse.Orbit { target: math.Vec3.new(0.0, 0.6, -0.3), yaw: 0.35, pitch: 0.42, distance: 8.5 }, sun: math.Vec2.new(-0.9, 0.45), turn: 1.0471976 }
     }
     fn meshes(_s: Studio) -> Vec<pulse.Mesh> { [pulse.Mesh.cube(1.0, [math.Vec3.ONE; 6]), pulse.Mesh.sphere(1.0, math.Vec3.ONE, 48)] }
-    fn textures(_s: Studio) -> Vec<pulse.Texture> { [] }
+    fn textures(_s: Studio) -> Vec<pulse.Texture> { [checker()] }
     fn bodies(_s: Studio) -> Vec<pulse.Body> { [] }
     fn systems() -> Vec<str> { ["orbit", "sun", "lamps"] }
     fn actions() -> Vec<pulse.ActionSpec> { pulse.input_actions_named(["camera.orbit", "camera.zoom", "light.turn"]) }
@@ -115,8 +131,10 @@ impl pulse.App for Studio {
             f.draws.push(pulse.Draw { material: lit(PLASTIC, 0.0, roughness_of(i)), mesh: .Some(ball), transform: placed(ball_at(0, i), math.Vec3.ONE.scale(RADIUS)) })
             f.draws.push(pulse.Draw { material: lit(GOLD, 1.0, roughness_of(i)), mesh: .Some(ball), transform: placed(ball_at(1, i), math.Vec3.ONE.scale(RADIUS)) })
         }
+        let wood = pulse.Material { shader: pulse.PBR_SHADER_PATH, texture: .Some(pulse.TextureId { index: 0 }), roughness: 0.7 }
+        f.draws.push(pulse.Draw { material: wood, mesh: .Some(floor), transform: placed(CRATE, math.Vec3.ONE.scale(CRATE_HALF)) })
         for l in f.point_lights {
-            let bulb = pulse.Material { shader: LAMP_SHADER, base_color: l.color.scale(2.0).extend(1.0) }
+            let bulb = pulse.Material { shader: LAMP_SHADER, base_color: l.color.scale(2.0).extend(1.0), cast_shadows: false }
             f.draws.push(pulse.Draw { material: bulb, mesh: .Some(ball), transform: placed(l.position, math.Vec3.ONE.scale(0.08)) })
         }
         f
