@@ -14,5 +14,5 @@ Package {
         Dep { name: "pulse.platform", allow_ffi: true, caps: [.Env, .Fs] }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock, .Process, .Net, .Random, .Scheduler]
-    ffi: Ffi {}
+    ffi: Ffi {} // only so main can install the native providers
 }

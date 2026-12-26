@@ -8,5 +8,5 @@ Package {
         Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env, .Fs]
-    ffi: Ffi { symbols: ["dlopen", "dlsym", "@indirect"] }
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "@indirect"] } // loads ALSA at run time for sound
 }

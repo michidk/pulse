@@ -9,5 +9,5 @@ Package {
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env]
-    ffi: Ffi {}
+    ffi: Ffi {} // bgpu calls the system's GPU driver: Vulkan, Direct3D 12, Metal or GL
 }

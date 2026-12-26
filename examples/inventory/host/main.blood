@@ -5,6 +5,7 @@ namespace inventory.host
 pub const GAME: str = "inventory"
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    // std.Unsafe lets the GPU, window and physics providers call native code: bgpu and the Rapier shim.
     provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null, std.tasks.PoolTasks } { run(std.os.args()) } }
 }
 

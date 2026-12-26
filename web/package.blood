@@ -21,7 +21,7 @@ Package {
         Dep { name: "lighting" }
     ]
     caps: [.Scheduler]
-    ffi: Ffi {
+    ffi: Ffi { // the page's exports, and Rapier's five functions imported from physics.wasm
         symbols: ["pulse_web_*"]
         common: Link { ld_flags: ["--allow-undefined"] }
     }

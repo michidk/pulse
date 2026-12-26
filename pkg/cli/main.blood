@@ -18,6 +18,7 @@ pub const SCHEMA_VERSION: u64 = pulse.host.SCHEMA_VERSION
 pub bundle Sys = { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random }
 
 pub fn main() -> u8 needs { Sys } {
+    // std.Unsafe lets the GPU, window and physics providers call native code: bgpu and the Rapier shim.
     provide { std.Unsafe } { provide { pulse.gpu.Driver, pulse.platform.System, pulse.physics.Engine, std.Log.Null, std.tasks.PoolTasks } { run(std.os.args()) } }
 }
 

@@ -69,6 +69,7 @@ priv fn start(demo: u32, scene: pulse.Scene) -> Running needs { pulse.physics.En
 /// whether it started.
 @export("pulse_web_open")
 pub fn pulse_web_open(demo: u32, asset: [u8]) -> u64 {
+    // std.Unsafe lets the physics provider call Rapier, which the page imports from physics.wasm.
     provide { std.Unsafe } { provide { pulse.physics.Engine } {
         let running = if asset.is_empty() { start(demo, pulse.Scene {}) } else {
             try { start(demo, pulse.gltf.load(asset)?) } catch { pulse.gltf.Error { message, .. } => .Failed(message) }
@@ -80,6 +81,7 @@ pub fn pulse_web_open(demo: u32, asset: [u8]) -> u64 {
 
 @export("pulse_web_close")
 pub fn pulse_web_close(handle: u64) {
+    // std.Unsafe lets the physics provider call Rapier, which the page imports from physics.wasm.
     provide { std.Unsafe } { provide { pulse.physics.Engine } {
         let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
         match s.running {
@@ -170,6 +172,7 @@ pub fn pulse_web_assets(handle: u64) -> u32 {
 /// and a click (1 the left button, 2 the right, 0 none).
 @export("pulse_web_step")
 pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, light_y: f32, choice: u32, has_pointer: u32, pointer_x: f32, pointer_y: f32, aspect: f32, walk_x: f32, walk_y: f32, jump: u32, click: u32) {
+    // std.Unsafe lets the physics provider call Rapier, which the page imports from physics.wasm.
     provide { std.Unsafe } { provide { pulse.physics.Engine, std.tasks.PoolTasks } {
         let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
         defer { std.hot.box_put<State>(handle, move s) }
@@ -197,6 +200,7 @@ pub fn pulse_web_step(handle: u64, orbit_x: f32, orbit_y: f32, light_x: f32, lig
 /// Goes back to tick 0.
 @export("pulse_web_reset")
 pub fn pulse_web_reset(handle: u64) {
+    // std.Unsafe lets the physics provider call Rapier, which the page imports from physics.wasm.
     provide { std.Unsafe } { provide { pulse.physics.Engine } {
         let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
         defer { std.hot.box_put<State>(handle, move s) }

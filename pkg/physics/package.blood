@@ -7,7 +7,7 @@ Package {
     src: "."
     deps: [Dep { name: "pulse" }, Dep { name: "math", source: .Blood }]
     caps: []
-    ffi: Ffi {
+    ffi: Ffi { // the C functions of native/src/lib.rs, the Rapier shim
         symbols: ["pulse_physics_*"]
         linux: Link { libs: ["pulse_physics"], lib_dirs: ["native/lib"] }
         macos: Link { libs: ["pulse_physics"], lib_dirs: ["native/lib"] }
