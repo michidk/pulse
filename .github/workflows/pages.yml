@@ -58,7 +58,7 @@ jobs:
         run: |
           for _ in $(seq 1 30); do
             if curl -fsS --max-time 20 "${PAGE_URL}deployment.json?commit=$REVISION" | grep -q "\"$REVISION\""; then
-              for file in index.html main.js pulse.wasm physics.wasm assets/demo.glb examples/scene/scene.wgsl; do
+              for file in index.html examples.html main.js pulse.wasm physics.wasm assets/demo.glb examples/scene/scene.wgsl; do
                 curl -fsS --head --max-time 20 "${PAGE_URL}${file}" -o /dev/null
               done
               exit 0

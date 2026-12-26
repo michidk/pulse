@@ -1,4 +1,4 @@
-// The examples page: a list of the six examples, the same keys as `pulse run`, and dragging to turn the camera.
+// The examples page: a list of the examples, the same keys as `pulse run`, and dragging to turn the camera.
 import { ASSETS, DEMOS, Demo, loadEngine, trapOf } from './engine.js'
 import { Renderer, openGpu } from './render.js'
 

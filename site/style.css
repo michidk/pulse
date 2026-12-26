@@ -30,8 +30,11 @@ a:hover { color: #fff; }
 .side { background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 12px; }
 .side header { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 19px; text-decoration: none; }
-.source { color: var(--muted); font-size: 13px; text-decoration: none; }
-.source:hover { color: var(--text); }
+.source {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 7px;
+  color: var(--text); font-size: 13px; text-decoration: none;
+}
+.source:hover { border-color: var(--accent); }
 .tagline { margin: 6px 6px 18px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }

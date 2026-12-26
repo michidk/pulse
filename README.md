@@ -8,7 +8,7 @@
 
 [![Test](https://github.com/michidk/pulse/actions/workflows/test.yml/badge.svg)](https://github.com/michidk/pulse/actions/workflows/test.yml) [![Live demo](https://github.com/michidk/pulse/actions/workflows/pages.yml/badge.svg)](https://michidk.github.io/pulse/) [![Blood](https://img.shields.io/badge/Blood-0.0.23-dc1f3a)](https://github.com/anomalyco/blood/releases/tag/v0.0.23) [![License](https://img.shields.io/badge/license-MIT-dc1f3a)](LICENSE)
 
-### [▶ Play the live demo](https://michidk.github.io/pulse/)
+### [▶ Play the live demo](https://michidk.github.io/pulse/examples.html)
 
 [Demos](#demos) · [Quick start](#quick-start) · [Drive it from the command line](#drive-it-from-the-command-line) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
@@ -26,7 +26,7 @@ Pulse runs on Windows, macOS, Linux and the web, drawing through [bgpu](https://
 
 ## Demos
 
-Frames Pulse drew on Vulkan and read back. **[Run them in your browser](https://michidk.github.io/pulse/)**: the same examples compiled to WebAssembly and drawn with WebGPU, pixel for pixel these pictures.
+Frames Pulse drew on Vulkan and read back. **[Run them in your browser](https://michidk.github.io/pulse/examples.html)**: the same examples compiled to WebAssembly and drawn with WebGPU, pixel for pixel these pictures.
 
 | [Triangle](examples/triangle) | [Cube](examples/cube) | [Scene](examples/scene) | [Particles](examples/particles) | [Crates](examples/crates) | [Blocks](examples/blocks) | [Lighting](examples/lighting) |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: |

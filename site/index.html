@@ -3,51 +3,74 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pulse examples</title>
-  <meta name="description" content="Examples of Pulse, a cross-platform 3D game engine in Blood, running in the browser on WebAssembly and WebGPU.">
+  <title>Pulse, the AI-native game engine</title>
+  <meta name="description" content="Pulse is a cross-platform 3D game engine in Blood that people and coding agents drive, inspect and test from the command line. Its examples run in the browser on WebAssembly and WebGPU.">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="landing.css">
+  <!-- Links from before this page existed, such as #lighting, named an example: send them to it. -->
+  <script>if (location.hash.length > 1) location.replace('examples.html' + location.hash)</script>
 </head>
 <body>
-  <aside class="side">
-    <header>
-      <a class="brand" href="https://github.com/michidk/pulse" aria-label="Pulse on GitHub"><img src="icon.svg" alt="" width="26" height="26"><span>Pulse</span></a>
-      <a class="source" href="https://github.com/michidk/pulse">GitHub</a>
-    </header>
-    <p class="tagline">3D engine in <a href="https://github.com/anomalyco/blood">Blood</a>, on WebAssembly and WebGPU</p>
-    <nav aria-label="Examples"><ul class="list" id="list"></ul></nav>
-  </aside>
+  <header class="top">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="26" height="26"><span>Pulse</span></a>
+    <nav aria-label="Site">
+      <a href="examples.html">Examples</a>
+      <a class="wide" href="https://github.com/michidk/pulse/blob/main/docs/architecture.md">Architecture</a>
+      <a class="source" href="https://github.com/michidk/pulse"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a>
+    </nav>
+  </header>
 
-  <main class="stage">
-    <div class="view" id="view">
-      <canvas id="canvas" tabindex="0" aria-label="Example picture. Arrow keys turn the camera."></canvas>
-      <div class="stats" aria-live="off">
-        <dl>
-          <dt>FPS</dt><dd id="fps">–</dd>
-          <dt title="Time spent per frame stepping the example and building the draws, in WebAssembly and JavaScript">CPU</dt><dd id="cpu">–</dd>
-          <dt>Draws</dt><dd id="draws">–</dd>
-          <dt>Tick</dt><dd id="tick">0</dd>
-        </dl>
-        <canvas class="graph" id="graph" width="120" height="28" aria-hidden="true"></canvas>
+  <main>
+    <section class="hero">
+      <div class="pitch">
+        <h1>The AI-native game engine</h1>
+        <p class="lead">Pulse is a cross-platform 3D engine in <a href="https://github.com/anomalyco/blood">Blood</a> that people and coding agents drive, inspect and test from the command line.</p>
+        <p>It runs on Windows, macOS, Linux and the web, drawing with Direct3D 12, Metal, Vulkan or OpenGL, and with WebGPU in the browser. Every command runs without a display and prints one JSON object, so a script or an agent can play, check and capture a running game as easily as a person.</p>
+        <div class="actions">
+          <a class="button primary" href="examples.html">Try the examples</a>
+          <a class="button" href="https://github.com/michidk/pulse">View on GitHub</a>
+        </div>
       </div>
-      <div class="notice" id="notice" hidden></div>
-    </div>
+      <a class="shot" href="examples.html#lighting"><img src="screenshots/lighting.png" alt="Rows of red plastic and gold balls, smooth to rough, and a checkered crate, with long evening shadows and colored lamp light" width="800" height="600"></a>
+    </section>
 
-    <section class="info">
-      <div class="about">
-        <h1 id="title"></h1>
-        <p id="summary"></p>
-        <p class="keys" id="keys"></p>
+    <section class="points" aria-label="What Pulse is">
+      <div><h2>Driven from the command line</h2><p>A game runs in a named session. Step it, send it its own actions, read its state and capture frames, one JSON result per call, with no network and no model in the loop.</p></div>
+      <div><h2>Checked by pixels</h2><p>Every render check reads the frame back from the GPU, with a negative control. Software Vulkan in the dev container means no GPU or display is needed.</p></div>
+      <div><h2>Small layers</h2><p>One package knows the GPU, one binary holds the native rights, and gameplay code can reach neither. The compiler checks it.</p></div>
+      <div><h2>Same frames on the web</h2><p>The examples compile to WebAssembly and draw with WebGPU, pixel for pixel the pictures Pulse draws on Vulkan.</p></div>
+    </section>
+
+    <section class="demos">
+      <h2>Examples</h2>
+      <ul>
+        <li><a href="examples.html#triangle"><img src="screenshots/triangle.png" alt="" width="800" height="600" loading="lazy"><b>Triangle</b><small>One draw call</small></a></li>
+        <li><a href="examples.html#cube"><img src="screenshots/cube.png" alt="" width="800" height="600" loading="lazy"><b>Rotating cube</b><small>Mesh, camera, depth</small></a></li>
+        <li><a href="examples.html#scene"><img src="screenshots/scene.png" alt="" width="800" height="600" loading="lazy"><b>glTF scene</b><small>GLB, texture, light</small></a></li>
+        <li><a href="examples.html#particles"><img src="screenshots/particles.png" alt="" width="800" height="600" loading="lazy"><b>Particles</b><small>Instanced, additive</small></a></li>
+        <li><a href="examples.html#crates"><img src="screenshots/crates.png" alt="" width="800" height="600" loading="lazy"><b>Crates</b><small>Rapier physics</small></a></li>
+        <li><a href="examples.html#blocks"><img src="screenshots/blocks.png" alt="" width="800" height="600" loading="lazy"><b>Blocks</b><small>Voxels, first person</small></a></li>
+        <li><a href="examples.html#lighting"><img src="screenshots/lighting.png" alt="" width="800" height="600" loading="lazy"><b>Lighting</b><small>PBR, shadows, lamps</small></a></li>
+      </ul>
+    </section>
+
+    <section class="cli">
+      <div>
+        <h2>Play it from a script</h2>
+        <p>Start a game headless, move time on, act, and save the frame. <a href="https://github.com/michidk/pulse#quick-start">The quick start</a> builds it; <a href="https://github.com/michidk/pulse/blob/main/docs/agents.md">docs/agents.md</a> is the reference.</p>
       </div>
-      <div class="buttons">
-        <span class="choices" id="choices"></span>
-        <button id="pause" type="button" aria-keyshortcuts="Space">Pause</button>
-        <button id="step" type="button" aria-keyshortcuts="N">Step</button>
-        <button id="reset" type="button" aria-keyshortcuts="R">Reset</button>
-      </div>
+      <pre><code>pulse session start cube --name orbit --headless --paused --json
+pulse step 59 --session orbit --json
+pulse input camera.orbit --args '{"yaw":15}' --session orbit --json
+pulse step 1 --session orbit --json
+pulse capture --session orbit --out cube-60.png --json
+pulse session stop orbit --json</code></pre>
     </section>
   </main>
 
-  <script type="module" src="main.js"></script>
+  <footer>
+    <span>MIT licensed</span>
+    <a href="https://github.com/michidk/pulse">github.com/michidk/pulse</a>
+  </footer>
 </body>
 </html>
