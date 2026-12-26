@@ -2,44 +2,44 @@
 import { ASSETS, DEMOS, Demo, loadEngine, trapOf } from './engine.js'
 import { Renderer, openGpu } from './render.js'
 
-const ORBIT_KEYS = 'Drag or <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> to orbit the camera'
+const ORBIT_KEYS = 'Drag or <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> to orbit'
 const INFO = {
   triangle: {
     title: 'Triangle', tag: 'One draw call',
-    summary: 'A single draw with no vertex buffer. The vertex shader derives the three corners from the vertex index.',
+    summary: 'One draw and no vertex buffer: the shader makes the three corners.',
     keys: '',
   },
   cube: {
     title: 'Rotating cube', tag: 'Mesh, camera, depth',
-    summary: 'An indexed mesh, a perspective camera and a depth test. The cube turns a fixed angle per tick, so a given tick looks the same on every machine.',
+    summary: 'A mesh, a perspective camera and a depth test.',
     keys: '',
   },
   scene: {
     title: 'glTF scene', tag: 'GLB, texture, light',
-    summary: 'A GLB file loaded by Pulse\'s own glTF reader: a node hierarchy, shared meshes, a checker texture and a directional light.',
-    keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> to move the light`,
+    summary: 'A GLB file read by Pulse\'s own glTF loader, with a texture and a light.',
+    keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> move the light`,
   },
   particles: {
     title: 'Particles', tag: 'Instanced, additive',
-    summary: 'Particles simulated on the CPU in WebAssembly and drawn in one instanced, additive draw. The pointer attracts them.',
-    keys: 'Point at the picture to attract them · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> for 1k, 10k or 100k particles',
+    summary: 'Particles moved in WebAssembly and drawn in one instanced draw. The pointer pulls them.',
+    keys: '<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> for 1k, 10k or 100k',
     choices: ['1k', '10k', '100k'],
   },
   crates: {
     title: 'Crates', tag: 'Rapier physics',
-    summary: 'Rigid bodies simulated by Rapier, which runs as a second WebAssembly module. A ball knocks down a wall of 20 crates.',
-    keys: `${ORBIT_KEYS} · <kbd>R</kbd> to throw again`,
+    summary: 'Rapier physics: a ball knocks down a wall of crates.',
+    keys: `${ORBIT_KEYS} · <kbd>R</kbd> throw again`,
   },
   blocks: {
     title: 'Blocks', tag: 'Voxels, first person',
-    summary: 'An endless world of blocks, 160 blocks out, that grows chunk by chunk as you walk, new chunks in parallel, with pigs wandering about. Every block with an open face is one instance of a single draw; the ring and the outline are gizmos. Digging, building and the pigs make sounds, mixed in Blood and heard from where they are.',
-    keys: 'Click to take the mouse (<kbd>Esc</kbd> gives it back) · mouse or arrows to look · <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk · <kbd>Space</kbd> to jump · <kbd>3</kbd> to fly or land · click to dig · right click to build · <kbd>4</kbd>–<kbd>9</kbd> to choose a block · <kbd>P</kbd> to pause',
+    summary: 'An endless world of blocks with pigs. Dig and build.',
+    keys: 'Click to look (<kbd>Esc</kbd> stops) · <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk · <kbd>Space</kbd> jump · click dig · right click build · <kbd>4</kbd>–<kbd>9</kbd> block',
     walks: true,
   },
   lighting: {
     title: 'Lighting', tag: 'PBR, shadows, lamps',
-    summary: 'Pulse\'s lit shader: metallic and rough surfaces after Cook and Torrance, a low sun whose shadow map gives soft-edged shadows, three colored lamps that circle the balls and cast their own shadows, a checkered crate whose texture the lit shader reads, and light from the sky. Roughness rises from left to right, plastic in front and gold behind; the picture is drawn in HDR and finished with bloom and the ACES curve.',
-    keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> to turn the sun`,
+    summary: 'Metal and plastic balls under a low sun and three lamps, with shadows and bloom.',
+    keys: `${ORBIT_KEYS} · <kbd>J</kbd> <kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd> turn the sun`,
   },
 }
 
@@ -77,12 +77,6 @@ function escape(text) {
 const state = {
   engine: null, renderer: null, demo: null, name: null, paused: false,
   held: new Set(), drag: null, dragTurn: [0, 0], dragFrom: null, pointer: null, choice: 0, chosen: 0, click: 0, owed: 0, last: 0, failed: false,
-}
-
-function setPaused(paused) {
-  state.paused = paused
-  $('pause').textContent = paused ? 'Play' : 'Pause'
-  $('pause').setAttribute('aria-pressed', String(paused))
 }
 
 function renderList() {
@@ -124,7 +118,7 @@ async function select(name) {
   state.demo = null
   state.name = name
   state.choice = state.chosen = 0
-  setPaused(false)
+  state.paused = false
   if (!state.engine) return
   try {
     const asset = ASSETS[name] ? await fetchBytes(ASSETS[name]) : undefined
@@ -278,7 +272,7 @@ function wireInput() {
       state.held.add(e.code)
       e.preventDefault()
     } else if (e.code === 'Space' || (walks && e.code === 'KeyP')) {
-      setPaused(!state.paused)
+      state.paused = !state.paused
       e.preventDefault()
     } else if (e.code === 'KeyN' && demo) {
       demo.step(input())
@@ -291,9 +285,6 @@ function wireInput() {
   })
   window.addEventListener('keyup', (e) => state.held.delete(e.code))
   window.addEventListener('blur', () => state.held.clear())
-  $('pause').addEventListener('click', () => setPaused(!state.paused))
-  $('step').addEventListener('click', () => state.demo?.step(input()))
-  $('reset').addEventListener('click', () => { state.demo?.reset(); state.choice = state.chosen })
 
   const pointAt = (e) => {
     const r = canvas.getBoundingClientRect()

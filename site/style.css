@@ -97,8 +97,7 @@ kbd {
 .buttons button:hover { border-color: #3a4252; }
 .buttons button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .choices { display: inline-flex; gap: 6px; }
-.choices:empty { display: none; }
-.choices:not(:empty)::after { content: ""; width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.choices:empty, .buttons:not(:has(button)) { display: none; }
 
 /* Phones stack everything: a slim header, the picture across the whole width, the examples as a strip that scrolls
    sideways, then what the example is. The page scrolls instead of squeezing the picture. */
