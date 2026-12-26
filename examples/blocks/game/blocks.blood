@@ -12,6 +12,8 @@
 namespace blocks
 
 pub const SHADER: str = "examples/blocks/blocks.wgsl"
+/// Draws [[pig_mesh]], lit as the blocks are, with its legs swung.
+pub const PIG_SHADER: str = "examples/blocks/pig.wgsl"
 /// Must match `SKY` in the shader, where far blocks fade into it.
 pub const SKY: pulse.Color = pulse.Color { r: 0.38, g: 0.62, b: 0.95 }
 pub const SEED: u64 = 7
@@ -79,6 +81,10 @@ pub const PIG_LEASH: f32 = 120.0
 pub const PIG_HALF_WIDTH: f32 = 0.4
 pub const PIG_HEIGHT: f32 = 0.9
 pub const PIG_SPEED: f32 = 1.6
+/// How high a pig's hips are, where its legs turn, and how far they swing, in radians, and how fast, in radians a meter.
+pub const PIG_HIP: f32 = 0.34
+pub const PIG_SWING: f32 = 0.5
+pub const PIG_STRIDE: f32 = 9.0
 
 /// A block's place in the world. The block spans x to x + 1, and so on.
 @derive(Copy, Eq, std.Json) pub struct Cell {
@@ -95,8 +101,8 @@ pub const PIG_SPEED: f32 = 1.6
     pub kind: str
 }
 
-/// A pig: where its feet are, which way it faces (in radians, turned right from -z), how fast it falls, and whether it
-/// walks or stands until tick `until`, when it chooses again.
+/// A pig: where its feet are, which way it faces (in radians, turned right from -z), how fast it falls, whether it
+/// walks or stands until tick `until`, when it chooses again, and where its legs are in their swing, in radians.
 @derive(Copy, std.Json) pub struct Pig {
     pub x: f32
     pub y: f32
@@ -105,6 +111,7 @@ pub const PIG_SPEED: f32 = 1.6
     pub fall: f32 = 0.0
     pub walking: bool = false
     pub until: u64 = 0
+    pub stride: f32 = 0.0
 }
 
 pub fn Pig.feet(p: Pig) -> math.Vec3 { math.Vec3.new(p.x, p.y, p.z) }
@@ -516,22 +523,71 @@ priv fn pigs(mut w: World, step: pulse.Step) {
         p.x = at.x
         p.y = at.y
         p.z = at.z
+        // The legs swing as the pig walks, and come to rest under it when it stands.
+        let rest = std.f32.floor(p.stride / 3.1415927 + 0.5) * 3.1415927
+        p.stride = if p.walking { p.stride + speed * PIG_STRIDE } else { p.stride + (rest - p.stride) * 0.2 }
+        if p.stride > 6.2831855 { p.stride -= 6.2831855 }
     }
     w.pigs = herd
     for o in oinks { w.sounds.push(o) }
 }
 
-/// A pig as cubes of the block shader: a body, a head and a snout ahead of it, and four legs.
-priv fn draw_pig(p: Pig, mut out: pulse.Instances) {
-    let ahead = math.Vec3.new(std.f32.sin(p.heading), 0.0, 0.0 - std.f32.cos(p.heading))
-    let side = math.Vec3.new(std.f32.cos(p.heading), 0.0, std.f32.sin(p.heading))
-    let feet = p.feet()
-    let pink = math.Vec4.new(0.85, 0.42, 0.48, 1.0)
-    let dark = math.Vec4.new(0.62, 0.24, 0.3, 1.0)
-    for a in [-0.22f32, 0.22] { out.push(feet.add(ahead.scale(a)).add(math.Vec3.new(0.0, 0.5, 0.0)), 0.56, pink) }
-    out.push(feet.add(ahead.scale(0.6)).add(math.Vec3.new(0.0, 0.66, 0.0)), 0.44, pink)
-    out.push(feet.add(ahead.scale(0.86)).add(math.Vec3.new(0.0, 0.6, 0.0)), 0.18, dark)
-    for a in [-0.3f32, 0.3] { for b in [-0.18f32, 0.18] { out.push(feet.add(ahead.scale(a)).add(side.scale(b)).add(math.Vec3.new(0.0, 0.11, 0.0)), 0.22, pink) } }
+/// The pig the game draws, facing -z with its feet at the origin: a body, a head with a snout, eyes and ears, four legs
+/// with hooves, and a tail. On a leg, uv.x is the way it swings, 1 for front left and back right and -1 for the
+/// others, and uv.y is where along the pig it stands; elsewhere both are 0 ([[PIG_SHADER]] reads them).
+pub fn pig_mesh() -> pulse.Mesh {
+    let m = pulse.Mesh { name: "pig", vertices: [], indices: [] }
+    let pink = math.Vec3.new(0.86, 0.46, 0.52)
+    let light = math.Vec3.new(0.95, 0.6, 0.64)
+    let dark = math.Vec3.new(0.66, 0.28, 0.35)
+    let black = math.Vec3.new(0.05, 0.03, 0.04)
+    let white = math.Vec3.new(0.95, 0.95, 0.95)
+    let hoof = math.Vec3.new(0.3, 0.16, 0.12)
+    for x in [-0.16f32, 0.16] {
+        for z in [-0.26f32, 0.26] {
+            let swing: f32 = if (x < 0.0) == (z < 0.0) { 1.0 } else { -1.0 }
+            add_box(mut m, v3(x - 0.075, 0.06, z - 0.075), v3(x + 0.075, PIG_HIP, z + 0.075), pink, swing, z)
+            add_box(mut m, v3(x - 0.08, 0.0, z - 0.08), v3(x + 0.08, 0.06, z + 0.08), hoof, swing, z)
+        }
+    }
+    add_box(mut m, v3(-0.27, 0.3, -0.4), v3(0.27, 0.76, 0.42), pink)
+    add_box(mut m, v3(-0.22, 0.4, -0.72), v3(0.22, 0.82, -0.36), pink)
+    add_box(mut m, v3(-0.12, 0.46, -0.8), v3(0.12, 0.62, -0.72), light)
+    for x in [-0.07f32, 0.03] { add_box(mut m, v3(x, 0.52, -0.805), v3(x + 0.04, 0.57, -0.8), dark) }
+    for x in [-0.19f32, 0.09] {
+        add_box(mut m, v3(x, 0.66, -0.725), v3(x + 0.1, 0.74, -0.72), white)
+        // The pupil on the side away from the middle.
+        let pupil = if x < 0.0 { x } else { x + 0.05 }
+        add_box(mut m, v3(pupil, 0.66, -0.73), v3(pupil + 0.05, 0.74, -0.725), black)
+    }
+    for x in [-0.21f32, 0.1] { add_box(mut m, v3(x, 0.82, -0.62), v3(x + 0.11, 0.9, -0.5), dark) }
+    add_box(mut m, v3(-0.03, 0.62, 0.42), v3(0.03, 0.68, 0.5), dark)
+    add_box(mut m, v3(-0.03, 0.68, 0.46), v3(0.03, 0.74, 0.5), dark)
+    m
+}
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// Adds a box from corner `low` to corner `high`, in one color, with uv (`swing`, `along`) at every corner.
+priv fn add_box(mut m: pulse.Mesh, low: math.Vec3, high: math.Vec3, color: math.Vec3, swing: f32 = 0.0, along: f32 = 0.0) {
+    let base = m.vertices.len().to_u32()
+    let size = high.sub(low)
+    let unit = pulse.Mesh.cube(0.5, [color; 6])
+    for c in unit.vertices {
+        let p = c.position.add(math.Vec3.splat(0.5))
+        m.vertices.push(pulse.Vertex { position: v3(low.x + p.x * size.x, low.y + p.y * size.y, low.z + p.z * size.z), normal: c.normal, uv: math.Vec2.new(swing, along), color })
+    }
+    for i in unit.indices { m.indices.push(base + i) }
+}
+
+/// The draw of one pig: [[pig_mesh]] turned to its heading at its feet, its legs swung by its stride.
+pub fn pig_draw(e: pulse.Entity, p: Pig) -> pulse.Draw {
+    pulse.Draw {
+        material: pulse.Material { shader: PIG_SHADER, base_color: math.Vec4.new(1.0, 1.0, 1.0, std.f32.sin(p.stride) * PIG_SWING) },
+        mesh: .Some(pulse.MeshId { index: 0 }),
+        transform: math.Mat4.from_translation(p.feet()).mul(math.Mat4.from_rotation_y(0.0 - p.heading)),
+        entity: .Some(e.index.to_u64()),
+    }
 }
 
 /// Looks for the block in the middle of the view.
@@ -637,7 +693,7 @@ impl pulse.App for World {
     fn asset() -> str { "" }
     fn new(_scene: pulse.Scene) -> World { World.seeded(SEED) }
     fn seeded(_scene: pulse.Scene, seed: u64) -> World { World.seeded(seed) }
-    fn meshes(_w: World) -> Vec<pulse.Mesh> { [] }
+    fn meshes(_w: World) -> Vec<pulse.Mesh> { [pig_mesh()] }
     fn textures(_w: World) -> Vec<pulse.Texture> { [] }
     fn clips(_w: World) -> Vec<pulse.Clip> { clips() }
     fn take_sounds(mut w: World) -> Vec<pulse.Sound> { std.mem.take(mut w.sounds) }
@@ -741,8 +797,8 @@ impl pulse.App for World {
             all.bytes.append_copy(ch.drawn)
             all.count += ch.count
         }
-        w.pigs.each { (_e: pulse.Entity, p: Pig) -> () => draw_pig(p, mut all) }
         frame.draws.push(pulse.Draw { material: pulse.Material { shader: SHADER }, vertices: 36, instances: .Some(all) })
+        w.pigs.each { (e: pulse.Entity, p: Pig) -> () => frame.draws.push(pig_draw(e, p)) }
         // The outline of the block in the middle of the view, a hair outside it, and a ring in the middle of the view.
         if w.aim is .Some(a) {
             let low = math.Vec3.new(a.block.x.to_f32(), a.block.y.to_f32(), a.block.z.to_f32())

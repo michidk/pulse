@@ -121,6 +121,37 @@ test "the pigs are entities that wander on the ground near the player, and never
     }
 }
 
+test "a pig is drawn turned to where it walks, snout first, its legs swinging in pairs and still when it stands" {
+    let p = Pig { x: 1.0, y: 2.0, z: 3.0, heading: 1.0 }
+    let d = pig_draw(pulse.Entity { index: 4 }, p)
+    let snout = d.transform.mul_vec4(math.Vec4.new(0.0, 0.6, -0.8, 1.0))
+    let ahead = math.Vec3.new(std.f32.sin(1.0), 0.0, 0.0 - std.f32.cos(1.0))
+    let want = p.feet().add(ahead.scale(0.8)).add(math.Vec3.new(0.0, 0.6, 0.0))
+    assert math.Vec3.new(snout.x, snout.y, snout.z).sub(want).length() < 0.001
+    // The negative control: the tail end is not there.
+    let tail = d.transform.mul_vec4(math.Vec4.new(0.0, 0.6, 0.8, 1.0))
+    assert math.Vec3.new(tail.x, tail.y, tail.z).sub(want).length() > 1.0
+    assert d.entity == .Some(4) && d.material.base_color.w == 0.0
+    // Two legs and their hooves swing one way and two the other; nothing else does.
+    let ways: Vec<u64> = [0, 0, 0]
+    for c in pig_mesh().vertices { ways[(c.uv.x + 1.0).to_i64().to_u64()] += 1 }
+    assert ways[0] == 96 && ways[2] == 96 && ways[1] == pig_mesh().vertices.len() - 192
+    provide { std.tasks.PoolTasks } {
+        let s = sim()
+        // Walking, the legs swing; some time after a pig stops, they hang straight down again.
+        let (swung, still) = (false, false)
+        for _ in 0..400 {
+            s.step()
+            s.app.pigs.each { (e: pulse.Entity, q: Pig) -> () =>
+                let swing = std.f32.abs(pig_draw(e, q).material.base_color.w)
+                if q.walking && swing > 0.1 { swung = true }
+                if !q.walking && swing < 0.001 { still = true }
+            }
+        }
+        assert swung && still
+    }
+}
+
 test "3 flies through a wall and up with Space, and 3 again lands on the ground" {
     provide { std.tasks.PoolTasks } {
         let s = sim()
